@@ -38,7 +38,7 @@ const TYPE_PREF: Record<string, NotificationPrefKey> = {
 export const NOTIFICATION_CATEGORIES = ['payments', 'bookings', 'maintenance', 'messages', 'reviews', 'account'] as const;
 export type NotificationCategory = typeof NOTIFICATION_CATEGORIES[number];
 const CATEGORY_TYPES: Record<Exclude<NotificationCategory, 'account'>, string[]> = {
-  payments: ['payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'subscription_active', 'subscription_expired', 'rentsave', 'payment_released', 'revision_requested', 'revision_approved', 'revision_rejected'],
+  payments: ['payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'subscription_active', 'subscription_expiring', 'subscription_expired', 'rentsave', 'payment_released', 'revision_requested', 'revision_approved', 'revision_rejected'],
   bookings: ['booking_request', 'booking_confirmed', 'booking_cancelled', 'inspection_done'],
   maintenance: ['maintenance_request', 'maintenance_update', 'maintenance_escalated', 'job_alert', 'new_quote', 'quote_accepted', 'job_started', 'job_complete', 'report_submitted', 'report_approved', 'report_rejected', 'report_countered'],
   messages: ['message', 'incoming_call', 'missed_call'],

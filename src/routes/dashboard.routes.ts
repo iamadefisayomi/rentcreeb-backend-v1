@@ -5,6 +5,7 @@ import { db } from '../lib/supabase';
 import { authenticate, requireRole } from '../middleware/auth';
 import { fullName, uuid } from '../lib/common';
 import { rentKeepaInsights } from '../services/rentkeepa';
+import { BASIC_ANALYTICS_MONTHS, entitlements } from '../services/plans';
 import { currentMonth, financeOverview, maintenanceReport, rentCollection, transactions } from '../services/finance';
 
 const r = Router();
@@ -207,7 +208,11 @@ r.get('/agent', requireRole('agent', 'landlord', 'estate_manager'), async (req, 
  * `months` sets the window for the series, status counts, views and ledger.
  */
 r.get('/agent/analytics', requireRole('agent', 'landlord', 'estate_manager'), async (req, res) => {
-  const { months } = z.object({ months: z.coerce.number().int().min(1).max(24).default(6) }).parse(req.query);
+  const { months: asked } = z.object({ months: z.coerce.number().int().min(1).max(24).default(6) }).parse(req.query);
+  // Plan privilege: basic analytics covers the last few months; full analytics up to 24 (services/plans).
+  const ent = await entitlements(req.user);
+  const maxMonths = ent.analytics === 'full' ? 24 : BASIC_ANALYTICS_MONTHS;
+  const months = Math.min(asked, maxMonths);
   const keys = lastMonths(months);
   const since = `${keys[0]}-01`;
   const [bk, esc, props, wd, wallet] = await Promise.all([
@@ -234,6 +239,7 @@ r.get('/agent/analytics', requireRole('agent', 'landlord', 'estate_manager'), as
   ].sort((x, y) => String(y.date).localeCompare(String(x.date)));
 
   res.json({
+    level: ent.analytics === 'full' ? 'full' : 'basic', months, maxMonths, limited: asked > maxMonths,
     series: keys.map((m) => ({ month: m,
       bookings: counted.filter((x) => monthKey(x.created_at) === m).length,
       completed: b.filter((x) => x.status === 'completed' && monthKey(x.created_at) === m).length,

@@ -133,7 +133,9 @@ r.post('/nin/pay', async (req, res) => {
   if (!fee) throw badRequest('NIN verification is free', 'NO_FEE');
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
   if (await unusedCredits(req.user.id)) return res.json({ alreadyPaid: true });
-  const payment = await createPayment(req.user, 'nin_verification', fee);
+  // The website passes its own page so Paystack brings the payer back there; the app uses the default.
+  const { callbackUrl } = z.object({ callbackUrl: z.string().url().optional() }).parse(req.body ?? {});
+  const payment = await createPayment(req.user, 'nin_verification', fee, {}, { callbackUrl });
   res.status(201).json({ payment });
 });
 

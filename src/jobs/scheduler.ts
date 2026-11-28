@@ -10,6 +10,7 @@ import { markOverdueBills } from '../routes/bills.routes';
 import { requeryProcessing } from '../services/utilities';
 import { runRentReminders } from '../services/rentRules';
 import { runRentKeepaReminders } from '../services/rentkeepaNotify';
+import { runPlanExpiryReminders } from '../services/plans';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -55,6 +56,8 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
     try { await runRentReminders(); } catch (err) { logger.error({ err }, 'cron: rent reminders failed'); }
     // RentKeepa: savings reminders, rent countdown and weekly "behind plan" nudges (services/rentkeepaNotify.ts).
     try { await runRentKeepaReminders(); } catch (err) { logger.error({ err }, 'cron: rentkeepa reminders failed'); }
+    // Agent plans: reminders 7, 3 and 1 days before the plan ends (services/plans.ts).
+    try { await runPlanExpiryReminders(); } catch (err) { logger.error({ err }, 'cron: plan reminders failed'); }
 
     // Leases whose termination notice has run out end today; their unit becomes vacant.
     try {

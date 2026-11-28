@@ -225,6 +225,7 @@ export function mountContent(r: Router) {
     const f = z.object({ status: z.string().optional(), kind: z.string().optional(), q: z.string().optional(), awaiting: z.enum(['staff', 'user']).optional(), assigned: z.enum(['me', 'none']).optional() }).parse(req.query);
     // Newest activity first, so a user's reply brings their ticket back to the top.
     let q = db.from('support_tickets').select(`*, user:profiles!support_tickets_user_id_fkey(${PERSON}), assignee:profiles!support_tickets_assigned_to_fkey(id, first_name, last_name)`, { count: 'exact' })
+      .order('priority', { ascending: true }) // 'high' (priority-support plans) before 'normal'
       .order('last_message_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).range(from, to);
     if (f.status) q = q.eq('status', f.status);
     if (f.awaiting) q = q.eq('awaiting', f.awaiting);

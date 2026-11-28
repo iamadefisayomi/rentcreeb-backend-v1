@@ -11,6 +11,7 @@ import { env } from '../config/env';
 import { responseTime } from '../services/responseTime';
 
 import { ownerListingReport, queueIfPending, queueListingReview } from '../services/listingReview';
+import { entitlements } from '../services/plans';
 import { alertPriceDrop } from '../services/listingInsights';
 
 const r = Router();
@@ -138,16 +139,11 @@ async function assertOwner(propertyId: string, userId: string) {
 
 /** Agents need an active subscription and must be within their plan's listing limit. */
 async function assertCanList(user: Profile) {
-  if (user.role !== 'agent') return;
-  const { data: sub } = await db.from('subscriptions').select('*, subscription_plans(listing_limit)')
-    .eq('agent_id', user.id).eq('status', 'active').gt('expires_at', new Date().toISOString()).maybeSingle();
-  if (!sub) throw forbidden('An active subscription is required to list properties', 'SUBSCRIPTION_REQUIRED');
-  const limit = (sub as any).subscription_plans.listing_limit;
-  if (limit != null) {
-    const { count } = await db.from('properties').select('id', { count: 'exact', head: true })
-      .eq('owner_id', user.id).in('status', ['pending', 'approved']);
-    if ((count ?? 0) >= limit) throw forbidden(`Your plan allows ${limit} listings. Upgrade to add more.`, 'LISTING_LIMIT_REACHED');
-  }
+  const ent = await entitlements(user);
+  if (!ent.needsPlan) return;
+  if (!ent.active) throw forbidden('An active subscription is required to list properties', 'SUBSCRIPTION_REQUIRED');
+  if (ent.listingLimit != null && ent.listingsUsed >= ent.listingLimit)
+    throw forbidden(`Your ${ent.plan?.name ?? ''} plan allows ${ent.listingLimit} active listings. Upgrade to add more.`.replace('  ', ' '), 'LISTING_LIMIT_REACHED');
 }
 
 // ── Search & discovery (public) ──

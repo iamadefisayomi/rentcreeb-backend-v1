@@ -9,7 +9,14 @@ import { phoneSchema } from '../lib/common';
 import { NOTIFICATION_DEFAULTS, resolvePrefs, type NotificationPrefKey } from '../services/notify';
 
 const r = Router();
-const PUBLIC_COLS = 'id, role, first_name, last_name, avatar_url, bio, rating_avg, rating_count, nin_verified, created_at';
+const PUBLIC_COLS = 'id, role, first_name, last_name, avatar_url, bio, rating_avg, rating_count, nin_verified, created_at, agency_name, license_number, location, professional';
+const LISTERS = ['agent', 'estate_manager', 'landlord'] as const;
+/** Only the public parts of website "professional details" (never an address or anything else stored there). */
+const publicProfile = (p: any) => {
+  if (!p) return p;
+  const pro = p.professional ?? {};
+  return { ...p, professional: { experience: pro.experience ?? null, specializations: Array.isArray(pro.specializations) ? pro.specializations : pro.specialization ? [pro.specialization] : [] } };
+};
 
 r.get('/me', authenticate, async (req, res) => {
   const wallet = (await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle()).data;
@@ -104,12 +111,44 @@ r.put('/me/push-token', authenticate, async (req, res) => {
   res.status(204).end();
 });
 
+/**
+ * Public: agent directory for the website's "Find an agent" (and the app). Agents and estate managers by default;
+ * suspended, closed and unfinished accounts are never listed. Verified first, then by rating.
+ * ?q= name / agency  ?location=  ?role=agent|estate_manager|landlord  ?verified=true  ?page= ?limit=
+ */
+r.get('/agents', async (req, res) => {
+  const f = z.object({
+    q: z.string().trim().max(60).optional(), location: z.string().trim().max(60).optional(),
+    role: z.enum(LISTERS).optional(), verified: z.enum(['true', 'false']).optional(),
+    page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(48).default(24),
+  }).parse(req.query);
+  const clean = (v?: string) => (v ?? '').replace(/[%_,()]/g, ' ').trim();
+  let q = db.from('profiles').select(PUBLIC_COLS, { count: 'exact' })
+    .in('role', f.role ? [f.role] : ['agent', 'estate_manager']).eq('onboarding_completed', true).eq('is_suspended', false).is('closed_at', null)
+    .order('nin_verified', { ascending: false }).order('rating_avg', { ascending: false, nullsFirst: false }).order('rating_count', { ascending: false })
+    .range((f.page - 1) * f.limit, f.page * f.limit - 1);
+  if (f.verified === 'true') q = q.eq('nin_verified', true);
+  const term = clean(f.q);
+  if (term) q = q.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%,agency_name.ilike.%${term}%`);
+  const where = clean(f.location);
+  if (where) q = q.ilike('location', `%${where}%`);
+  const { data, count } = await q;
+  const ids = (data ?? []).map((p: any) => p.id);
+  const { data: live } = ids.length
+    ? await db.from('properties').select('owner_id').in('owner_id', ids).eq('status', 'approved')
+    : { data: [] as { owner_id: string }[] };
+  const listings = new Map<string, number>();
+  for (const p of live ?? []) listings.set(p.owner_id, (listings.get(p.owner_id) ?? 0) + 1);
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json({ agents: (data ?? []).map((p: any) => ({ ...publicProfile(p), listingsCount: listings.get(p.id) ?? 0 })), total: count ?? 0, page: f.page, limit: f.limit });
+});
+
 r.get('/:id', async (req, res) => {
   const { data } = await db.from('profiles').select(PUBLIC_COLS).eq('id', req.params.id).maybeSingle();
   if (!data) throw notFound('User not found');
   // Chat reply speed for people tenants message about listings.
   const rt = ['agent', 'landlord', 'estate_manager'].includes((data as any).role) ? await responseTime((data as any).id).catch(() => null) : null;
-  res.json({ profile: { ...(data as object), responseTime: rt } });
+  res.json({ profile: { ...publicProfile(data), responseTime: rt } });
 });
 
 export default r;

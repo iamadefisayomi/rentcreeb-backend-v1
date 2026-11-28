@@ -15,7 +15,8 @@ import { fullName } from '../lib/common';
 const r = Router();
 r.use(authenticate);
 
-const CATEGORY = z.enum(['lease', 'id', 'receipt', 'utility', 'letter', 'other']);
+// cac / license / agreement / certificate: business documents (migration 039).
+const CATEGORY = z.enum(['lease', 'id', 'receipt', 'utility', 'letter', 'other', 'cac', 'license', 'agreement', 'certificate']);
 const LINK_TTL = 10 * 60;
 
 /** The tenancy must be the caller's own (as tenant) to share a document into it. */

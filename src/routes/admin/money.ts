@@ -254,10 +254,14 @@ export function mountMoney(r: Router) {
     const counts = await Promise.all((data ?? []).map(async (p: any) => (await db.from('subscriptions').select('id', { count: 'exact', head: true }).eq('plan_id', p.id).eq('status', 'active')).count ?? 0));
     res.json({ plans: (data ?? []).map((p: any, i: number) => ({ ...p, activeSubscribers: counts[i] })) });
   });
-  const planBody = z.object({ name: z.string().trim().min(2).max(40), priceKobo: z.number().int().min(0), intervalDays: z.number().int().min(1).max(730), listingLimit: z.number().int().min(0).nullable(), active: z.boolean().default(true) });
+  const planBody = z.object({
+    name: z.string().trim().min(2).max(40), priceKobo: z.number().int().min(0), intervalDays: z.number().int().min(1).max(730), listingLimit: z.number().int().min(0).nullable(), active: z.boolean().default(true),
+    analytics: z.enum(['basic', 'full']).default('basic'), prioritySupport: z.boolean().default(false), description: z.string().trim().max(120).nullable().optional(), sortOrder: z.number().int().min(0).max(100).default(0),
+  });
   r.post('/plans', async (req, res) => {
     const b = planBody.parse(req.body);
-    const p = unwrap(await db.from('subscription_plans').insert({ name: b.name, price_kobo: b.priceKobo, interval_days: b.intervalDays, listing_limit: b.listingLimit, active: b.active }).select().single());
+    const p = unwrap(await db.from('subscription_plans').insert({ name: b.name, price_kobo: b.priceKobo, interval_days: b.intervalDays, listing_limit: b.listingLimit, active: b.active,
+      analytics: b.analytics, priority_support: b.prioritySupport, description: b.description ?? null, sort_order: b.sortOrder }).select().single());
     await audit(req, 'plan.create', 'plan', p.id, b);
     res.status(201).json({ plan: p });
   });
@@ -270,6 +274,10 @@ export function mountMoney(r: Router) {
     if (b.intervalDays !== undefined) patch.interval_days = b.intervalDays;
     if (b.listingLimit !== undefined) patch.listing_limit = b.listingLimit;
     if (b.active !== undefined) patch.active = b.active;
+    if (b.analytics !== undefined) patch.analytics = b.analytics;
+    if (b.prioritySupport !== undefined) patch.priority_support = b.prioritySupport;
+    if (b.description !== undefined) patch.description = b.description;
+    if (b.sortOrder !== undefined) patch.sort_order = b.sortOrder;
     const p = unwrap(await db.from('subscription_plans').update(patch).eq('id', id).select().single());
     await audit(req, 'plan.edit', 'plan', id, b);
     res.json({ plan: p });
