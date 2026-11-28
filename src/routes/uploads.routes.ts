@@ -23,12 +23,11 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 
 /**
  * POST /uploads?folder=properties   (multipart, field "files", up to 10)
  * Public folders return CDN urls. `artisan-docs` goes to the private zone and returns only a storage path.
- * Optional image processing (public folders only): `optimize=1` → WebP, max 1080px; `watermark=1` → RentCreeb
- * watermark (properties folder). The website sends both for listing photos; the app sends neither (unchanged).
+ * Optional image processing (public folders only): `optimize=1` → WebP, max 1080px (the website's profile photos).
  */
 const flag = z.preprocess((v) => v === '1' || v === 'true', z.boolean()).default(false);
 r.post('/', upload.array('files', 10), async (req, res) => {
-  const { folder, optimize, watermark } = z.object({ folder: z.enum([...PUBLIC_FOLDERS, ...PRIVATE_FOLDERS]), optimize: flag, watermark: flag }).parse(req.query);
+  const { folder, optimize } = z.object({ folder: z.enum([...PUBLIC_FOLDERS, ...PRIVATE_FOLDERS]), optimize: flag }).parse(req.query);
   const files = (req.files as Express.Multer.File[]) ?? [];
   if (!files.length) throw badRequest('No files uploaded');
   const isPrivate = (PRIVATE_FOLDERS as readonly string[]).includes(folder);
@@ -36,7 +35,7 @@ r.post('/', upload.array('files', 10), async (req, res) => {
   if (!isPrivate && files.some((f) => f.mimetype === 'application/pdf') && folder !== 'chat') throw badRequest('PDFs are not allowed here');
 
   const out = await Promise.all(files.map(async (f) => {
-    const p = isPrivate ? { buffer: f.buffer, mime: f.mimetype, ext: null } : await processImage(f.buffer, f.mimetype, { optimize, watermark: watermark && folder === 'properties' }).catch(() => { throw badRequest(`Could not read the image ${f.originalname}`, 'BAD_IMAGE'); });
+    const p = isPrivate ? { buffer: f.buffer, mime: f.mimetype, ext: null } : await processImage(f.buffer, f.mimetype, { optimize }).catch(() => { throw badRequest(`Could not read the image ${f.originalname}`, 'BAD_IMAGE'); });
     const name = p.ext ? f.originalname.replace(/.[^.]+$/, '') + '.' + p.ext : f.originalname;
     const { url, path } = await uploadToBunny(p.buffer, `${folder}/${req.user.id}`, name, isPrivate, p.mime);
     return { url, path, name, size: p.buffer.length, type: p.mime.startsWith('video') ? 'video' : p.mime.startsWith('image') ? 'image' : 'document', mime: p.mime };

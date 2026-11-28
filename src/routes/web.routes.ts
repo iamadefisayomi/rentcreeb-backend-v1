@@ -10,7 +10,6 @@ import { sendEmail } from '../lib/email';
 import { logger } from '../lib/logger';
 import { markWaitlistContacted, sendWaitlistWelcome } from '../services/mailing';
 import { isWebUrl, makeLinkToken, readLinkToken } from '../lib/webAuth';
-import { aiChat, aiEnabled } from '../lib/ai';
 
 /**
  * Endpoints only the rentcreeb.com website needs. The website signs people up with email + password (no phone),
@@ -235,19 +234,6 @@ r.post('/contact', limiter, async (req, res) => {
   ]), { replyTo: b.email });
   await sendEmail(b.email, `Dear ${first}, we got your message.`, emailHtml(first, `Thanks for contacting RentCreeb. We received your message and will reply soon.\n\nYour message: "${b.message.slice(0, 500)}"`, env.WEB_BASE_URL, 'Visit RentCreeb'));
   res.json({ success: true });
-});
-
-// ── AI: polish a listing description (website "Generate description") ──
-r.post('/ai/property-description', authenticate, requireRole('agent', 'landlord', 'estate_manager', 'admin'), async (req, res) => {
-  const b = z.object({ description: z.string().trim().min(20, 'Write at least 20 characters first').max(5000), property: z.unknown().optional() }).parse(req.body);
-  if (!aiEnabled()) throw new HttpError(503, 'AI writing is not available right now', 'AI_DISABLED');
-  const facts = JSON.stringify(b.property ?? {}).slice(0, 4000);
-  const text = await aiChat([
-    { role: 'system', content: 'You write property listing descriptions for RentCreeb, a Nigerian rental marketplace. Rewrite the description to be polished, detailed and professional, clearly highlighting the key features, easy for renters or buyers to understand. Use only facts given; never invent amenities, prices or locations. Reply with the description text only: no title, no preamble, no markdown headings.' },
-    { role: 'user', content: `Property data: ${facts}\n\nCurrent description: """${b.description}"""` },
-  ], { maxTokens: 900, temperature: 0.5, timeoutMs: 60_000 });
-  if (!text?.trim()) throw new HttpError(503, 'Could not write a description right now. Please try again.', 'AI_FAILED');
-  res.json({ description: text.replace(/<\|[^|]*\|>/g, '').trim() });
 });
 
 /** Website admin → Waitlist. */
