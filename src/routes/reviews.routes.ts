@@ -25,6 +25,22 @@ async function list(column: 'property_id' | 'agent_id', id: string, query: unkno
 r.get('/property/:propertyId', async (req, res) => res.json(await list('property_id', req.params.propertyId, req.query)));
 r.get('/agent/:agentId', async (req, res) => res.json(await list('agent_id', req.params.agentId, req.query)));
 
+/** Public: recent well-rated reviews with a real comment, for the website's testimonials section. */
+r.get('/featured', async (req, res) => {
+  const limit = Math.min(12, Math.max(1, Number(req.query.limit) || 6));
+  const { data } = await db
+    .from('reviews')
+    .select('id, rating, comment, created_at, reviewer:profiles!reviews_reviewer_id_fkey(first_name, last_name, avatar_url), properties(area)')
+    .eq('hidden', false)
+    .gte('rating', 4)
+    .not('comment', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(limit * 3);
+  const reviews = (data ?? []).filter((x: any) => String(x.comment ?? '').trim().length >= 40).slice(0, limit);
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ reviews });
+});
+
 /** Reviews received by the logged-in agent/landlord (for responding). */
 r.get('/received', authenticate, requireRole('agent', 'landlord', 'estate_manager'), async (req, res) =>
   // Agent "My Reviews" (Figma 4549:326) also shows the property and whether a review has been flagged.
@@ -38,14 +54,29 @@ r.get('/mine', authenticate, async (req, res) => {
   res.json({ reviews: data ?? [], total: count ?? 0, page, limit });
 });
 
-/** Only verified tenants who completed an inspection of that property can review. */
+/**
+ * Only verified tenants who completed an inspection of that property can review.
+ * Send `bookingId` (the app, from a finished inspection) or `propertyId` (the website, from the listing page):
+ * with a property, the newest completed inspection of it that has no review yet is used.
+ */
 r.post('/', authenticate, requireRole('tenant'), requireVerified, async (req, res) => {
-  const b = z.object({ bookingId: uuid, rating: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), agentRating: z.number().int().min(1).max(5).optional() }).parse(req.body);
-  const { data: bk } = await db.from('bookings').select('*').eq('id', b.bookingId).eq('tenant_id', req.user.id).maybeSingle();
-  if (!bk) throw notFound('Booking not found');
-  if (bk.status !== 'completed') throw forbidden('You can review after your inspection is completed', 'REVIEW_NOT_ALLOWED');
-  const { data: dup } = await db.from('reviews').select('id').eq('booking_id', bk.id).maybeSingle();
-  if (dup) throw conflict('You already reviewed this inspection');
+  const b = z.object({ bookingId: uuid.optional(), propertyId: uuid.optional(), rating: z.number().int().min(1).max(5), comment: z.string().max(1000).optional(), agentRating: z.number().int().min(1).max(5).optional() })
+    .refine((x) => x.bookingId || x.propertyId, 'bookingId or propertyId is required').parse(req.body);
+  let bk: any = null;
+  if (b.bookingId) {
+    ({ data: bk } = await db.from('bookings').select('*').eq('id', b.bookingId).eq('tenant_id', req.user.id).maybeSingle());
+    if (!bk) throw notFound('Booking not found');
+    if (bk.status !== 'completed') throw forbidden('You can review after your inspection is completed', 'REVIEW_NOT_ALLOWED');
+    const { data: dup } = await db.from('reviews').select('id').eq('booking_id', bk.id).maybeSingle();
+    if (dup) throw conflict('You already reviewed this inspection');
+  } else {
+    const { data: done } = await db.from('bookings').select('*').eq('property_id', b.propertyId!).eq('tenant_id', req.user.id).eq('status', 'completed').order('scheduled_at', { ascending: false });
+    if (!done?.length) throw forbidden('You can review this property after you inspect it through RentCreeb', 'REVIEW_NOT_ALLOWED');
+    const { data: reviewed } = await db.from('reviews').select('booking_id').in('booking_id', done.map((x) => x.id));
+    const used = new Set((reviewed ?? []).map((x) => x.booking_id));
+    bk = done.find((x) => !used.has(x.id));
+    if (!bk) throw conflict('You already reviewed this property');
+  }
   const review = unwrap(await db.from('reviews').insert({
     property_id: bk.property_id, booking_id: bk.id, agent_id: bk.host_id, reviewer_id: req.user.id, rating: b.rating, comment: b.comment, ...(b.agentRating ? { agent_rating: b.agentRating } : {}),
   }).select().single());

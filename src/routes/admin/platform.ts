@@ -122,17 +122,44 @@ export function mountPlatform(r: Router) {
   });
 
   // ───────── Global search ─────────
+  /**
+   * Searches people (name, "first last", email, phone in any format, username), listings (title, address, area, city),
+   * payments (reference), support tickets (subject), mailing contacts and, for an ID, bookings, tenancies and jobs.
+   * ?limit= (default 8, max 25). Payments and mailing contacts are for full admins only (managers can't open them).
+   */
   r.get('/search', async (req, res) => {
-    const { q } = z.object({ q: z.string().trim().min(2).max(100) }).parse(req.query);
+    const { q, limit } = z.object({ q: z.string().trim().min(2).max(100), limit: z.coerce.number().int().min(1).max(25).default(8) }).parse(req.query);
+    const full = req.user.role === 'admin';
     const t = like(q);
     const id = isUuid(q) ? q : null;
-    const [users, properties, payments, bookings] = await Promise.all([
-      (id ? db.from('profiles').select(PERSON).eq('id', id) : db.from('profiles').select(PERSON).or(`first_name.ilike.${t},last_name.ilike.${t},email.ilike.${t},phone.ilike.${t}`)).limit(8),
-      (id ? db.from('properties').select('id, title, area, status').eq('id', id) : db.from('properties').select('id, title, area, status').or(`title.ilike.${t},address.ilike.${t}`)).limit(8),
-      (id ? db.from('payments').select('id, reference, amount_kobo, status, purpose').eq('id', id) : db.from('payments').select('id, reference, amount_kobo, status, purpose').ilike('reference', t)).limit(8),
-      id ? db.from('bookings').select('id, status, scheduled_at, properties(title)').eq('id', id).limit(1) : Promise.resolve({ data: [] }),
+    const none = Promise.resolve({ data: [] as any[] });
+    // "Ada Okafor" → first name like Ada and last name like Okafor (either order).
+    const words = q.split(/\s+/).filter((w) => w.length > 1);
+    const pair = words.length >= 2 ? `and(first_name.ilike.${like(words[0])},last_name.ilike.${like(words[words.length - 1])}),and(first_name.ilike.${like(words[words.length - 1])},last_name.ilike.${like(words[0])}),` : '';
+    // 0803 123 4567 / +234 803… / 234803… all reach the same stored number.
+    const digits = q.replace(/\D/g, '');
+    const phone = digits.length >= 7 && /^[\d\s()+-]+$/.test(q) ? `phone.ilike.%${digits.replace(/^(234|0)/, '')}%,` : '';
+    const ok = (x: any) => (x?.error ? [] : x?.data ?? []);
+    const [users, properties, payments, bookings, tickets, contacts, tenancies, jobs] = await Promise.all([
+      (id ? db.from('profiles').select(`${PERSON}, nin_verified, is_suspended`).eq('id', id)
+        : db.from('profiles').select(`${PERSON}, nin_verified, is_suspended`).or(`${pair}${phone}first_name.ilike.${t},last_name.ilike.${t},email.ilike.${t},phone.ilike.${t},username.ilike.${t}`).order('created_at', { ascending: false })).limit(limit),
+      (id ? db.from('properties').select('id, title, area, city, status, price_kobo').eq('id', id)
+        : db.from('properties').select('id, title, area, city, status, price_kobo').or(`title.ilike.${t},address.ilike.${t},area.ilike.${t},city.ilike.${t}`).order('created_at', { ascending: false })).limit(limit),
+      full ? (id ? db.from('payments').select('id, reference, amount_kobo, status, purpose, created_at').eq('id', id)
+        : db.from('payments').select('id, reference, amount_kobo, status, purpose, created_at').ilike('reference', t).order('created_at', { ascending: false })).limit(limit) : none,
+      id ? db.from('bookings').select('id, status, scheduled_at, properties(title)').eq('id', id).limit(1) : none,
+      (id ? db.from('support_tickets').select('id, subject, status, kind, created_at').eq('id', id)
+        : db.from('support_tickets').select('id, subject, status, kind, created_at').ilike('subject', t).order('created_at', { ascending: false })).limit(limit),
+      full ? (id ? db.from('mailing_contacts').select('id, email, first_name, last_name, status, tags').eq('id', id)
+        : db.from('mailing_contacts').select('id, email, first_name, last_name, status, tags').or(`email.ilike.${t},first_name.ilike.${t},last_name.ilike.${t}`).is('user_id', null)).limit(limit) : none,
+      id ? db.from('tenancies').select('id, status, lease_start, properties(title)').eq('id', id).limit(1) : none,
+      (id ? db.from('jobs').select('id, status, title, created_at').eq('id', id)
+        : db.from('jobs').select('id, status, title, created_at').ilike('title', t).order('created_at', { ascending: false })).limit(limit),
     ]);
-    res.json({ users: users.data ?? [], properties: properties.data ?? [], payments: payments.data ?? [], bookings: (bookings as any).data ?? [] });
+    res.json({
+      users: ok(users), properties: ok(properties), payments: ok(payments), bookings: ok(bookings),
+      tickets: ok(tickets), contacts: ok(contacts), tenancies: ok(tenancies), jobs: ok(jobs),
+    });
   });
 
   // ───────── System health ─────────

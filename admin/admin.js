@@ -51,14 +51,32 @@
       .finally(function () { refreshing = null; });
     return refreshing;
   }
-  function api(path, opts, retried) {
+  /**
+   * Speed: identical GETs already on their way share one request, and slow-changing reference data
+   * (mailing lists, templates, set-up status, search results, video previews) is reused for a short while.
+   * Any change (POST/PATCH/PUT/DELETE) clears the reuse cache, so what you see after an action is always fresh.
+   */
+  var inflight = {}; var getCache = {};
+  var CACHE_RULES = [[/^\/admin\/mailing\/(lists|templates|status)$/, 60000], [/^\/admin\/search\?/, 20000], [/^\/properties\/video-preview\?/, 600000]];
+  function cacheTtl(path) { for (var i = 0; i < CACHE_RULES.length; i++) if (CACHE_RULES[i][0].test(path)) return CACHE_RULES[i][1]; return 0; }
+  function api(path, opts) {
+    var method = (opts && opts.method) || 'GET';
+    if (method !== 'GET') { if (!opts.keepCache) getCache = {}; return rawApi(path, opts); }
+    var hit = getCache[path]; if (hit && Date.now() - hit.at < cacheTtl(path)) return Promise.resolve(hit.data);
+    if (inflight[path]) return inflight[path];
+    var p = rawApi(path, opts).then(function (d) { if (cacheTtl(path)) getCache[path] = { at: Date.now(), data: d }; return d; });
+    inflight[path] = p;
+    var clear = function () { delete inflight[path]; }; p.then(clear, clear);
+    return p;
+  }
+  function rawApi(path, opts, retried) {
     opts = opts || {};
     var headers = { 'Content-Type': 'application/json' };
     if (session && session.access_token) headers.Authorization = 'Bearer ' + session.access_token;
     return fetch(API + path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
       .then(function (res) {
         if (res.status === 401 && !retried && session && session.refresh_token && path.indexOf('/auth/') !== 0) {
-          return refreshSession().then(function () { return api(path, opts, true); })
+          return refreshSession().then(function () { return rawApi(path, opts, true); })
             .catch(function () { logout('Your session expired. Please sign in again.'); throw new Error('Session expired'); });
         }
         if (res.status === 204) return null;
@@ -262,12 +280,7 @@
   }
   applyTheme(getTheme());
 
-  // "/" jumps to search from anywhere (except while typing).
-  document.addEventListener('keydown', function (e) {
-    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-    var t = e.target; if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
-    var s = document.querySelector('#gsearch input'); if (s) { e.preventDefault(); s.focus(); s.select(); }
-  });
+  // "/" or Ctrl+K opens search & commands from anywhere (see openPalette).
 
   function shell(section, title, sub, actions) {
     var group = '';
@@ -287,9 +300,9 @@
       '<main class="main"><div class="head"><div>' + (group ? '<div class="crumb">' + esc(group) + '</div>' : '') +
       '<div class="row"><button class="btn sm menu-btn" id="menu" aria-label="Open menu">' + icon('menu', '') + '</button><h1>' + esc(title) + '</h1></div>' +
       (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="row">' + (actions || '') +
-      '<form class="head-search" id="gsearch" role="search">' + icon('search', '') + '<input class="input" name="q" placeholder="Search people, listings, references…" aria-label="Search"><kbd>/</kbd></form></div></div>' +
+      '<form class="head-search" id="gsearch" role="search">' + icon('search', '') + '<input class="input" name="q" placeholder="Search or jump to…" aria-label="Search and commands" autocomplete="off"><kbd>Ctrl K</kbd></form></div></div>' +
       (counts.maintenanceMode ? '<div class="alert bad" style="margin-bottom:16px"><b>Maintenance mode is ON.</b> The app is blocked for everyone except admins. <a href="#/system">Turn it off</a></div>' : '') +
-      '<div id="view"><div class="spinner" role="status" aria-label="Loading">Loading…</div></div></main></div>';
+      viewsBar(section) + '<div id="view"><div class="spinner" role="status" aria-label="Loading">Loading…</div></div></main></div>';
     $('#logout').onclick = function () { setAvailable(false, true); api('/auth/logout', { method: 'POST' }).catch(function () {}); logout(); };
     $('#avail').onclick = function () { setAvailable(!agent.available); };
     $('#theme').onclick = function () { var order = ['auto', 'light', 'dark']; applyTheme(order[(order.indexOf(getTheme()) + 1) % 3]); var b = $('#theme'); var t = getTheme(); b.innerHTML = icon(t, '') + THEMES[t]; b.title = 'Theme: ' + THEMES[t] + ' (click to change)'; };
@@ -298,6 +311,8 @@
     $('#scrim').onclick = closeSide;
     $$('.side .nav').forEach(function (a) { a.addEventListener('click', closeSide); });
     $('#gsearch').onsubmit = function (e) { e.preventDefault(); var q = e.target.q.value.trim(); if (q.length >= 2) location.hash = '#/search' + qs({ q: q }); };
+    $('#gsearch input').onfocus = function (e) { var v = e.target.value; e.target.value = ''; e.target.blur(); openPalette(v); };
+    bindViewsBar(section); rememberPage(section, title);
     return $('#view');
   }
   function view(html) { var v = $('#view'); if (v) v.innerHTML = html; return v; }
@@ -389,7 +404,12 @@
   var PAGES = {};
   var pageTimer = null; // per-page polling (support thread, sending campaign); cleared on every navigation
   var pageStream = null; // live updates for the current page (server-sent events); closed on every navigation
-  function stopPage() { if (pageTimer) { clearInterval(pageTimer); pageTimer = null; } if (pageStream) { pageStream.close(); pageStream = null; } }
+  var pageLeave = null; // called once when you leave the current page (e.g. the campaign editor saves unsaved edits)
+  function stopPage() {
+    if (pageLeave) { var f = pageLeave; pageLeave = null; try { f(); } catch (e) { /* never block navigation */ } }
+    ED.dirty = false; ED.onSave = null;
+    if (pageTimer) { clearInterval(pageTimer); pageTimer = null; } if (pageStream) { pageStream.close(); pageStream = null; }
+  }
 
   /**
    * Server-sent events from GET /admin/live, read with fetch so the token goes in a header. Reconnects by itself
@@ -446,6 +466,190 @@
   }
   window.addEventListener('hashchange', route);
   function logout(msg) { save(null); me = null; renderLogin(msg); }
+
+  // ═════════ Command palette (Ctrl+K), shortcuts, recent records, saved views ═════════
+  var RECENT_KEY = 'rc_admin_recent', VIEWS_KEY = 'rc_admin_views';
+  function store(key, fallback) { try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; } catch (e) { return fallback; } }
+  function keep(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* private mode: not remembered */ } }
+  /** Detail pages you open are remembered (this browser only) so the palette can take you back. */
+  var GENERIC_TITLES = /^(User|Campaign|Contact|Automation|Template|Listing|Booking|Job|Tenancy|Ticket|Not available|New (campaign|template|automation))$/;
+  function rememberPage(section, title) {
+    var h = location.hash || ''; var p = parse();
+    if (!p.path[1] || p.path[1] === 'new' || !title || GENERIC_TITLES.test(title)) return;
+    var list = store(RECENT_KEY, []).filter(function (x) { return x.hash !== h; });
+    var navItem = ALL_NAV.filter(function (n) { return n[0] === section; })[0];
+    list.unshift({ hash: h, title: String(title).slice(0, 80), section: navItem ? navItem[1] : section, at: Date.now() });
+    keep(RECENT_KEY, list.slice(0, 12));
+  }
+  /** Quick actions offered by the palette (filtered by what this admin may do). */
+  function paletteActions() {
+    var full = !isManager();
+    return [
+      full && ['New email campaign', 'mail-campaigns', function () { location.hash = '#/mail-campaigns/new'; }],
+      full && ['New email template', 'mail-templates', function () { location.hash = '#/mail-templates/new'; }],
+      full && ['New automation', 'mail-automations', function () { location.hash = '#/mail-automations/new'; }],
+      full && ['Email the waitlist', 'waitlist', function () { location.hash = '#/mail-campaigns/new?for=waitlist'; }],
+      full && ['Send an announcement', 'announcements', function () { location.hash = '#/announcements'; }],
+      full && ['Upload images & files', 'media', function () { location.hash = '#/media'; }],
+      full && ['Export users (CSV)', 'users', function () { download('/admin/users/export', 'rentcreeb-users.csv'); }],
+      ['Listings waiting for approval', 'listings', function () { location.hash = '#/listings?tab=pending'; }],
+      ['Users joined today', 'users', function () { var d = new Date(); var t = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); location.hash = '#/users' + qs({ since: t }); }],
+      ['Suspended users', 'users', function () { location.hash = '#/users?status=suspended'; }],
+      ['Refresh the overview', 'overview', function () { location.hash = '#/overview'; api('/admin/overview?fresh=1').then(function (o) { counts = Object.assign({}, o.queues, { maintenanceMode: o.settings && o.settings.maintenanceMode }); lastOverview = o; route(); }).catch(function () {}); }],
+      [agent.available ? 'Go away from live chats' : 'Become available for live chats', 'support', function () { setAvailable(!agent.available); }],
+      ['Switch theme (system / light / dark)', 'light', function () { var b = $('#theme'); if (b) b.click(); }],
+      ['Keyboard shortcuts', 'menu', function () { shortcutsHelp(); }],
+      ['Sign out', 'logout', function () { var b = $('#logout'); if (b) b.click(); }],
+    ].filter(Boolean);
+  }
+  var SEARCH_GROUPS = [
+    ['users', 'People', function (u) { return [name(u), esc(u.email || u.phone || '') + ' · ' + label(u.role) + (u.is_suspended ? ' · suspended' : ''), '#/users/' + u.id]; }],
+    ['properties', 'Listings', function (p) { return [esc(p.title), esc([p.area, p.city].filter(Boolean).join(', ')) + ' · ' + label(p.status) + (p.price_kobo ? ' · ' + naira(p.price_kobo) : ''), '#/listings/' + p.id]; }],
+    ['payments', 'Payments', function (p) { return [esc(p.reference), naira(p.amount_kobo) + ' · ' + label(p.purpose) + ' · ' + label(p.status), null, function () { paymentDialog(p.id); }]; }],
+    ['tickets', 'Support', function (t) { return [esc(t.subject), label(t.kind) + ' · ' + label(t.status) + ' · ' + ago(t.created_at), '#/support/' + t.id]; }],
+    ['contacts', 'Mailing contacts', function (c) { return [esc(c.email), esc([c.first_name, c.last_name].filter(Boolean).join(' ')) + ' · ' + label(c.status), '#/mail-contacts/' + c.id]; }],
+    ['bookings', 'Bookings', function (b) { return [esc((b.properties && b.properties.title) || 'Booking'), label(b.status) + ' · ' + when(b.scheduled_at), '#/bookings/' + b.id]; }],
+    ['tenancies', 'Tenancies', function (t) { return [esc((t.properties && t.properties.title) || 'Tenancy'), label(t.status), '#/tenancies/' + t.id]; }],
+    ['jobs', 'Jobs', function (j) { return [esc(j.title || 'Job'), label(j.status) + ' · ' + ago(j.created_at), '#/jobs/' + j.id]; }],
+  ];
+  function openPalette(initial) {
+    if ($('#palette')) return;
+    var wrap = document.createElement('div'); wrap.id = 'palette'; wrap.className = 'backdrop palette-bg';
+    wrap.innerHTML = '<div class="palette card" role="dialog" aria-modal="true" aria-label="Search and commands"><div class="pal-in">' + icon('search', '') +
+      '<input id="pal-q" autocomplete="off" spellcheck="false" placeholder="Search people, listings, payments, tickets… or type a command"><kbd>Esc</kbd></div><div class="pal-list" id="pal-list" role="listbox"></div>' +
+      '<div class="pal-foot faint"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> all results</span><span><kbd>g</kbd> then a letter jumps to a section · <kbd>?</kbd> shortcuts</span></div></div>';
+    document.body.appendChild(wrap);
+    var q = $('#pal-q'), list = $('#pal-list'); var items = []; var active = 0; var timer = null; var seq = 0; var server = null;
+    var close = function () { wrap.remove(); document.removeEventListener('keydown', onKey, true); };
+    var go = function (it) { close(); if (it.run) it.run(); else if (it.hash) location.hash = it.hash; };
+    var paint = function () {
+      var t = q.value.trim().toLowerCase(); items = []; var html = '';
+      var add = function (group, rows) {
+        if (!rows.length) return;
+        html += '<div class="pal-group">' + esc(group) + '</div>';
+        rows.forEach(function (it) { var i = items.length; items.push(it); html += '<button type="button" class="pal-item" data-i="' + i + '" role="option">' + (it.icon ? icon(it.icon, 'pal-ico') : '<span class="pal-ico"></span>') + '<span class="pal-txt"><b>' + it.title + '</b>' + (it.sub ? '<span class="faint">' + it.sub + '</span>' : '') + '</span>' + (it.kbd ? '<kbd>' + esc(it.kbd) + '</kbd>' : '') + '</button>'; });
+      };
+      var match = function (s) { if (!t) return true; s = s.toLowerCase(); return t.split(/\s+/).every(function (w) { return s.indexOf(w) >= 0; }); };
+      if (!t) add('Recent', store(RECENT_KEY, []).slice(0, 6).map(function (x) { return { title: esc(x.title), sub: esc(x.section) + ' · ' + ago(new Date(x.at).toISOString()), hash: x.hash, icon: 'audit' }; }));
+      if (server && server.q === q.value.trim()) SEARCH_GROUPS.forEach(function (g) {
+        add(g[1], (server.data[g[0]] || []).map(function (x) { var r = g[2](x); return { title: r[0], sub: r[1], hash: r[2], run: r[3], icon: g[0] === 'properties' ? 'listings' : g[0] === 'tickets' ? 'support' : g[0] === 'contacts' ? 'mail-contacts' : g[0] }; }));
+      });
+      var groupOf = {}; visibleNav().forEach(function (g) { g[1].forEach(function (n) { groupOf[n[0]] = g[0]; }); });
+      add('Go to', visibleNav().reduce(function (a, g) { return a.concat(g[1]); }, []).filter(function (n) { return match(n[1] + ' ' + groupOf[n[0]] + ' ' + n[0]); }).slice(0, t ? 8 : 6)
+        .map(function (n) { var k = Object.keys(GO_KEYS).filter(function (x) { return GO_KEYS[x] === n[0]; })[0]; return { title: esc(n[1]), sub: esc(groupOf[n[0]]) + (n[2] && counts[n[2]] ? ' · ' + num(counts[n[2]]) + ' waiting' : ''), hash: '#/' + n[0], icon: n[0], kbd: k ? 'g ' + k : '' }; }));
+      add('Actions', paletteActions().filter(function (a) { return match(a[0]); }).slice(0, t ? 8 : 5).map(function (a) { return { title: esc(a[0]), icon: a[1], run: a[2] }; }));
+      if (t.length >= 2) add('Search', [{ title: 'See all results for “' + esc(q.value.trim()) + '”', icon: 'search', hash: '#/search' + qs({ q: q.value.trim() }), kbd: 'Ctrl+Enter' }]);
+      if (server && server.loading && server.q === q.value.trim()) html += '<div class="pal-empty faint">Searching…</div>';
+      list.innerHTML = html || '<div class="pal-empty faint">Nothing matches. Try a name, email, phone number, listing title, payment reference or an ID.</div>';
+      active = Math.min(active, Math.max(0, items.length - 1)); mark();
+    };
+    var mark = function () { $$('.pal-item', list).forEach(function (b, i) { b.classList.toggle('on', i === active); if (i === active) b.scrollIntoView({ block: 'nearest' }); }); };
+    var search = function () {
+      var v = q.value.trim(); clearTimeout(timer);
+      if (v.length < 2) { server = null; paint(); return; }
+      if (!server || server.q !== v) server = { q: v, data: {}, loading: true };
+      paint();
+      timer = setTimeout(function () {
+        var my = ++seq;
+        api('/admin/search' + qs({ q: v, limit: 5 })).then(function (j) { if (my !== seq || !$('#palette')) return; server = { q: v, data: j, loading: false }; active = 0; paint(); })
+          .catch(function () { if (my === seq && server) { server.loading = false; paint(); } });
+      }, 220);
+    };
+    var onKey = function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); mark(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); return; }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if ((e.ctrlKey || e.metaKey) && q.value.trim().length >= 2) { close(); location.hash = '#/search' + qs({ q: q.value.trim() }); return; }
+        if (items[active]) go(items[active]);
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    q.oninput = function () { active = 0; search(); };
+    list.onclick = function (e) { var b = e.target.closest('[data-i]'); if (b) go(items[Number(b.dataset.i)]); };
+    list.onmousemove = function (e) { var b = e.target.closest('[data-i]'); if (b && Number(b.dataset.i) !== active) { active = Number(b.dataset.i); mark(); } };
+    wrap.onclick = function (e) { if (e.target === wrap) close(); };
+    q.value = initial || ''; search(); setTimeout(function () { q.focus(); }, 10);
+  }
+
+  // "g" then a letter jumps to a section; "?" lists the shortcuts.
+  var GO_KEYS = { o: 'overview', u: 'users', l: 'listings', v: 'verifications', r: 'reports', s: 'support', p: 'payments', b: 'bookings', w: 'withdrawals', f: 'finance', m: 'mailing', c: 'mail-campaigns', t: 'mail-templates', k: 'mail-contacts', a: 'audit', y: 'system', i: 'waitlist' };
+  function shortcutsHelp() {
+    var row = function (k, d) { return '<tr><td>' + k + '</td><td>' + esc(d) + '</td></tr>'; };
+    var goRows = Object.keys(GO_KEYS).filter(function (k) { return canSee(GO_KEYS[k]); }).map(function (k) { var n = ALL_NAV.filter(function (x) { return x[0] === GO_KEYS[k]; })[0]; return row('<kbd>g</kbd> <kbd>' + k + '</kbd>', n ? n[1] : GO_KEYS[k]); }).join('');
+    form({ title: 'Keyboard shortcuts', wide: true, confirm: false, html: '<div class="grid cols-2"><table class="kbd-table"><tbody>' +
+      row('<kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd>', 'Search & commands') + row('<kbd>?</kbd>', 'This list') + row('<kbd>Ctrl</kbd> <kbd>S</kbd>', 'Save the open email or template') +
+      row('<kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd>', 'Bold / italic / link in the email editor') + row('<kbd>Esc</kbd>', 'Close a dialog') +
+      '</tbody></table><table class="kbd-table"><tbody>' + goRows + '</tbody></table></div>' });
+  }
+  var gPending = 0;
+  document.addEventListener('keydown', function (e) {
+    var t = e.target; if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { if (!me) return; e.preventDefault(); openPalette(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || !me || $('#palette') || $('#modal-root').innerHTML) return;
+    if (e.key === '/') { e.preventDefault(); openPalette(); return; }
+    if (e.key === '?') { e.preventDefault(); shortcutsHelp(); return; }
+    if (e.key === 'g') { gPending = Date.now(); return; }
+    if (gPending && Date.now() - gPending < 1200 && GO_KEYS[e.key] && canSee(GO_KEYS[e.key])) { e.preventDefault(); location.hash = '#/' + GO_KEYS[e.key]; }
+    gPending = 0;
+  });
+  // Ctrl+K also works while typing in a field.
+  document.addEventListener('keydown', function (e) {
+    var t = e.target; if (!t || !/^(input|textarea|select)$/i.test(t.tagName) || t.id === 'pal-q' || t.id === 'ed-html') return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k' && me) { e.preventDefault(); openPalette(); }
+  });
+
+  /** Saved views: any filtered list (users, listings, payments, contacts…) can be saved with a name and reopened in one click. */
+  function viewsBar(section) {
+    var p = parse(); if (p.path[1] || !section || ['overview', 'system', 'search', 'mailing'].indexOf(section) >= 0) return '';
+    var all = store(VIEWS_KEY, {}); var mine = all[section] || [];
+    var cur = '#' + p.raw.replace(/([?&])page=\d+&?/, '$1').replace(/[?&]$/, '');
+    var hasQuery = cur.indexOf('?') >= 0;
+    if (!mine.length && !hasQuery) return '';
+    return '<div class="views-bar row">' + (mine.length ? '<span class="faint">Saved views</span>' : '') + mine.map(function (v, i) {
+      return '<span class="view-chip' + (v.hash === cur ? ' on' : '') + '"><a href="' + esc(v.hash) + '">' + esc(v.name) + '</a><button type="button" data-vdel="' + i + '" aria-label="Remove saved view ' + esc(v.name) + '">×</button></span>';
+    }).join('') + (hasQuery && !mine.some(function (v) { return v.hash === cur; }) ? '<button type="button" class="btn sm" id="view-save">☆ Save this view</button><a class="btn sm" href="#/' + esc(section) + '">Clear filters</a>' : '') + '</div>';
+  }
+  function bindViewsBar(section) {
+    on('view-save', function () {
+      var p = parse(); var cur = '#' + p.raw.replace(/([?&])page=\d+&?/, '$1').replace(/[?&]$/, '');
+      var guess = Object.keys(p.q).filter(function (k) { return k !== 'page' && p.q[k]; }).map(function (k) { return p.q[k]; }).join(' · ').slice(0, 40);
+      form({ title: 'Save this view', body: 'Saved in this browser. It appears above this list.', fields: [{ name: 'name', label: 'Name', value: guess, required: true }], confirm: 'Save view' }).then(function (v) {
+        if (!v) return; var all = store(VIEWS_KEY, {}); all[section] = (all[section] || []).concat([{ name: v.name.slice(0, 40), hash: cur }]).slice(-12); keep(VIEWS_KEY, all); toast('View saved'); route();
+      });
+    });
+    bind('[data-vdel]', function (i) { var all = store(VIEWS_KEY, {}); (all[section] || []).splice(Number(i), 1); keep(VIEWS_KEY, all); route(); });
+  }
+
+  /** Runs one request per id, a few at a time, with a progress toast. Resolves to { ok, failed: [[id, message]] }. */
+  function runBulk(ids, fn, labelText) {
+    var i = 0, ok = 0, failed = [], live = 0, CONC = 3;
+    var el = document.createElement('div'); el.className = 't'; $('#toast').appendChild(el);
+    var paint = function () { el.textContent = labelText + ': ' + (ok + failed.length) + ' of ' + ids.length + '…'; };
+    paint();
+    return new Promise(function (resolve) {
+      var next = function () {
+        if (i >= ids.length && !live) { el.remove(); resolve({ ok: ok, failed: failed }); return; }
+        while (live < CONC && i < ids.length) {
+          var id = ids[i++]; live++;
+          fn(id).then(function () { ok++; }, (function (x) { return function (e) { failed.push([x, e.message]); }; })(id)).then(function () { live--; paint(); next(); });
+        }
+      };
+      next();
+    });
+  }
+  function bulkReport(r, what) {
+    if (!r.failed.length) { toast(what + ': done for ' + r.ok); return; }
+    form({ title: what + ': ' + r.ok + ' done, ' + r.failed.length + ' failed', confirm: false, html: '<ul class="stack" style="margin:0;padding-left:18px">' + r.failed.slice(0, 20).map(function (f) { return '<li><span class="faint">' + esc(f[0].slice(0, 8)) + '…</span> ' + esc(f[1]) + '</li>'; }).join('') + '</ul>' });
+  }
+  /** Spreadsheet-safe CSV of rows already on screen. */
+  function csvDownload(filename, cols, rows) {
+    var cell = function (v) { var s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    var text = '﻿' + [cols.map(function (c) { return cell(c[1]); }).join(',')].concat(rows.map(function (r) { return cols.map(function (c) { return cell(typeof c[0] === 'function' ? c[0](r) : r[c[0]]); }).join(','); })).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' })); a.download = filename; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
 
   // ───────── login (Google) ─────────
   // Google through Supabase OAuth with PKCE: the verifier stays in this tab, Supabase sends Google back to this page with
@@ -658,16 +862,21 @@
 
   // ═════════ Search ═════════
   PAGES.search = function (r) {
-    shell('', 'Search', 'Results for “' + (r.q.q || '') + '”');
-    if (String(r.q.q || '').trim().length < 2) { view('<div class="card empty">Type at least 2 characters to search.</div>'); return; }
-    api('/admin/search' + qs({ q: r.q.q })).then(function (j) {
-      var any = j.users.length + j.properties.length + j.payments.length + j.bookings.length;
-      view(!any ? '<div class="card empty">Nothing matches. Try a name, email, phone, listing title, payment reference or an ID.</div>' : '<div class="grid cols-2">' +
-        (j.users.length ? section('People', table(['Name', 'Role', 'Contact'], j.users, function (u) { return '<tr class="click" data-go="#/users/' + esc(u.id) + '"><td><div class="row">' + avatar(u) + name(u) + '</div></td><td>' + label(u.role) + '</td><td>' + esc(u.email || '') + '<div class="faint">' + esc(u.phone || '') + '</div></td></tr>'; })) : '') +
-        (j.properties.length ? section('Listings', table(['Title', 'Area', 'Status'], j.properties, function (p) { return '<tr class="click" data-go="#/listings/' + esc(p.id) + '"><td>' + esc(p.title) + '</td><td>' + esc(p.area || '') + '</td><td>' + statusBadge(p.status) + '</td></tr>'; })) : '') +
-        (j.payments.length ? section('Payments', table(['Reference', 'Purpose', 'Amount', 'Status'], j.payments, function (p) { return '<tr class="click" data-pay="' + esc(p.id) + '"><td class="faint">' + esc(p.reference) + '</td><td>' + label(p.purpose) + '</td><td class="num">' + naira(p.amount_kobo) + '</td><td>' + statusBadge(p.status) + '</td></tr>'; })) : '') +
-        (j.bookings.length ? section('Bookings', table(['Property', 'Status', 'Date'], j.bookings, function (b) { return '<tr class="click" data-go="#/bookings/' + esc(b.id) + '"><td>' + esc(b.properties && b.properties.title || '—') + '</td><td>' + statusBadge(b.status) + '</td><td class="num">' + when(b.scheduled_at) + '</td></tr>'; })) : '') + '</div>');
-      bindGo(); bind('[data-pay]', paymentDialog);
+    var term = String(r.q.q || '').trim();
+    shell('', 'Search', term ? 'Results for “' + term + '”' : '');
+    if (term.length < 2) { view('<div class="card empty">Type at least 2 characters to search. Tip: press Ctrl+K anywhere for instant results.</div>'); return; }
+    api('/admin/search' + qs({ q: term, limit: 25 })).then(function (j) {
+      var groups = SEARCH_GROUPS.filter(function (g) { return (j[g[0]] || []).length; });
+      var more = { users: '#/users' + qs({ q: term }), properties: '#/listings' + qs({ q: term }), contacts: '#/mail-contacts' + qs({ q: term }), tickets: '#/support' + qs({ q: term }) };
+      var payActions = [];
+      view(!groups.length ? '<div class="card empty">Nothing matches “' + esc(term) + '”. Try a name, “first last”, email, phone (any format), listing title or area, payment reference, ticket subject or an ID.</div>' :
+        '<div class="row chips" style="margin-bottom:12px">' + groups.map(function (g) { return '<a class="btn sm" href="#sr-' + g[0] + '">' + esc(g[1]) + ' <b>' + j[g[0]].length + (j[g[0]].length >= 25 ? '+' : '') + '</b></a>'; }).join('') + '</div>' +
+        '<div class="grid cols-2">' + groups.map(function (g) {
+          var rows = j[g[0]].map(function (x) { var it = g[2](x); if (it[3]) payActions.push(it[3]); return '<tr class="click"' + (it[2] ? ' data-go="' + esc(it[2]) + '"' : ' data-srun="' + (payActions.length - 1) + '"') + '><td><b>' + it[0] + '</b><div class="faint">' + it[1] + '</div></td></tr>'; }).join('');
+          return '<div id="sr-' + g[0] + '">' + section(g[1], '<div class="table-wrap"><table><tbody>' + rows + '</tbody></table></div>', more[g[0]] && j[g[0]].length >= 25 ? '<a class="btn sm" href="' + more[g[0]] + '">See all →</a>' : '<span class="faint">' + j[g[0]].length + '</span>') + '</div>';
+        }).join('') + '</div>');
+      bindGo(); bind('[data-srun]', function (i) { payActions[Number(i)](); });
+      $$('.chips a[href^="#sr-"]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); var t = document.getElementById(a.getAttribute('href').slice(1)); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
     }).catch(fail);
   };
   function bindGo() { bind('[data-go]', function (h) { location.hash = h; }); }
@@ -1896,14 +2105,8 @@
   // ═════════ Mailing ═════════
   // Contacts, lists, templates, campaigns and automations. Rules (consent, suppression) live in services/mailing.ts.
   var ROLE_OPTS = [['tenant', 'Tenants'], ['landlord', 'Landlords'], ['estate_manager', 'Estate managers'], ['agent', 'Agents'], ['artisan', 'Artisans'], ['admin', 'Admins']];
-  var MERGE_TAGS = [['{{first_name|there}}', 'First name'], ['{{full_name}}', 'Full name'], ['{{email}}', 'Email'], ['{{attributes.city}}', 'Custom field (city)'], ['{{preferences_url}}', 'Preferences link'], ['{{unsubscribe_url}}', 'Unsubscribe link'], ['{{app_url}}', 'Website link']];
+  var MERGE_TAGS = [['{{first_name|there}}', 'First name'], ['{{last_name}}', 'Last name'], ['{{full_name|there}}', 'Full name'], ['{{email}}', 'Email address'], ['{{attributes.city|your area}}', 'Custom field: city'], ['{{app_url}}', 'Link: RentCreeb app/website'], ['{{preferences_url}}', 'Link: email preferences'], ['{{unsubscribe_url}}', 'Link: unsubscribe'], ['{{view_url}}', 'Link: view in browser']];
   var BTN_STYLE = 'display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:9px;font-weight:600';
-  var SNIPPETS = {
-    heading: '<h1>Your headline</h1>\n', para: '<p>Write something here.</p>\n',
-    button: '<p><a href="https://rentcreeb.com" style="' + BTN_STYLE + '">Call to action</a></p>\n',
-    image: '<p><img src="https://" alt="" style="max-width:100%;border-radius:10px"></p>\n',
-    divider: '<hr style="border:0;border-top:1px solid #e3e7f0;margin:22px 0">\n',
-  };
   var STARTER = 'Hi {{first_name|there}},\n\nWrite your message here. Plain text works: blank lines become paragraphs, **bold** and [links](https://rentcreeb.com) are supported, or switch to HTML any time.\n\nThe RentCreeb team';
   function pct(n) { return (n || 0).toLocaleString('en-NG', { maximumFractionDigits: 1 }) + '%'; }
   function num(n) { return Number(n || 0).toLocaleString('en-NG'); }
@@ -1919,38 +2122,281 @@
   function mailMissing(e) { return e && (e.code === 'FEATURE_UNAVAILABLE' || /mailing_/.test(e.message || '')); }
   function mailFail(e) { view('<div class="err">' + esc(mailMissing(e) ? 'Run migration 018_support_chat_and_mailing.sql in Supabase to turn on the mailing list.' : e.message) + '</div>'); }
 
-  // ── content + audience editors (shared by campaigns and automations) ──
-  function contentEditor(d) {
-    var tools = '<div class="row toolbar">' + [['heading', 'Heading'], ['para', 'Paragraph'], ['button', 'Button'], ['image', 'Image'], ['divider', 'Divider']].map(function (x) { return '<button type="button" class="btn sm" data-snip="' + x[0] + '">+ ' + x[1] + '</button>'; }).join('') +
-      '<select class="input sm" id="ed-tag" aria-label="Insert personalisation"><option value="">Insert personalisation…</option>' + MERGE_TAGS.map(function (t) { return '<option value="' + esc(t[0]) + '">' + esc(t[1]) + '</option>'; }).join('') + '</select></div>';
-    return '<div class="grid cols-2 tight"><label class="field"><span>Subject line</span><input class="input" id="ed-subject" maxlength="200" value="' + esc(d.subject || '') + '" placeholder="e.g. New homes in Lekki this week, {{first_name|there}}"></label>' +
+  // ── content + audience editors (shared by campaigns, automations and templates) ──
+  /*
+   * The body is plain text (Markdown-style: **bold**, *italic*, # headings, - lists, > quotes, [links](https://…))
+   * or HTML. The look (colours, font, width, buttons…) lives in a first line `<!--rc:design {…}-->`, edited in the
+   * Design panel and applied by the server (services/mailing.ts layout()), so the textarea only shows the words.
+   */
+  var DESIGN_RE = /^\s*<!--\s*rc:design\s+(\{[\s\S]*?\})\s*-->[ \t]*\r?\n?/;
+  function splitDesign(src) {
+    src = String(src || ''); var m = DESIGN_RE.exec(src);
+    if (!m) return { design: {}, body: src };
+    var d = {}; try { d = JSON.parse(m[1]) || {}; } catch (e) { d = {}; }
+    return { design: d, body: src.slice(m[0].length) };
+  }
+  function joinDesign(d, body) {
+    var o = {}; Object.keys(d || {}).forEach(function (k) { if (d[k] !== undefined && d[k] !== null && d[k] !== '') o[k] = d[k]; });
+    if (!Object.keys(o).length) return body;
+    return '<!--rc:design ' + JSON.stringify(o).replace(/--/g, '-\\u002d') + '-->\n' + body;
+  }
+  var DESIGN_DEFAULT = { accent: '#2563eb', bg: '#f4f6fb', card: '#ffffff', text: '#111a33', font: 'arial', width: 600, radius: 14, button: 'rounded', header: 'logo', align: 'left', footer: '' };
+  var DESIGN_PRESETS = [
+    ['RentCreeb', {}],
+    ['Ocean', { accent: '#0e7490', bg: '#ecfeff' }],
+    ['Emerald', { accent: '#047857', bg: '#ecfdf5', button: 'pill' }],
+    ['Sunset', { accent: '#ea580c', bg: '#fff7ed', button: 'pill' }],
+    ['Royal', { accent: '#6d28d9', bg: '#f5f3ff' }],
+    ['Midnight', { accent: '#3b82f6', bg: '#0b1533', header: 'text' }],
+    ['Minimal', { accent: '#111827', bg: '#ffffff', radius: 0, button: 'square', font: 'helvetica', header: 'text', width: 560 }],
+    ['Festive', { accent: '#b91c1c', bg: '#fef2f2', button: 'pill', align: 'center', font: 'georgia' }],
+  ];
+  var FONT_OPTS = [['arial', 'Arial'], ['helvetica', 'Helvetica'], ['verdana', 'Verdana'], ['trebuchet', 'Trebuchet'], ['tahoma', 'Tahoma'], ['georgia', 'Georgia (serif)'], ['times', 'Times (serif)'], ['system', 'System (phone font)']];
+  var ED = { design: {}, dirty: false, onSave: null, seq: 0, lastHtml: '' };
+
+  /** Plain text → HTML, the same rules as the server's textToHtml (used when a block is added to a plain-text body). */
+  function textToHtml(src) {
+    var inline = function (s) {
+      return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>').replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2">$2</a>');
+    };
+    return String(src || '').trim().split(/\n{2,}/).map(function (p) {
+      var lines = p.split('\n');
+      var all = function (re) { return lines.every(function (l) { return re.test(l); }); };
+      if (all(/^\s*[-*•]\s+/)) return '<ul>' + lines.map(function (l) { return '<li>' + inline(l.replace(/^\s*[-*•]\s+/, '')) + '</li>'; }).join('') + '</ul>';
+      if (all(/^\s*\d+[.)]\s+/)) return '<ol>' + lines.map(function (l) { return '<li>' + inline(l.replace(/^\s*\d+[.)]\s+/, '')) + '</li>'; }).join('') + '</ol>';
+      if (all(/^>\s?/)) return '<blockquote>' + lines.map(function (l) { return inline(l.replace(/^>\s?/, '')); }).join('<br>') + '</blockquote>';
+      var m = /^(#{1,3})\s+/.exec(p);
+      if (m) return '<h' + m[1].length + '>' + inline(p.slice(m[0].length)).replace(/\n/g, '<br>') + '</h' + m[1].length + '>';
+      return '<p>' + inline(p).replace(/\n/g, '<br>') + '</p>';
+    }).join('\n');
+  }
+  function isHtml(s) { return /<[a-z!/][\s\S]*>/i.test(s || ''); }
+
+  var FMT = [['bold', '<b>B</b>', 'Bold (Ctrl+B)'], ['italic', '<i>I</i>', 'Italic (Ctrl+I)'], ['link', 'Link', 'Link (Ctrl+K)'], ['h1', 'H1', 'Big heading'], ['h2', 'H2', 'Sub-heading'],
+    ['ul', '• List', 'Bullet list'], ['ol', '1. List', 'Numbered list'], ['quote', '❝ Quote', 'Quote']];
+  var INS = [['button', 'Button'], ['image', 'Image'], ['callout', 'Highlight box'], ['columns', 'Two columns'], ['listing', 'Listing card'], ['divider', 'Divider'], ['spacer', 'Space'], ['signature', 'Sign-off']];
+  function designPanel() {
+    var color = function (k, l) { return '<label class="field"><span>' + l + '</span><input type="color" class="input color" data-dk="' + k + '"></label>'; };
+    var sel = function (k, l, opts) { return '<label class="field"><span>' + l + '</span><select class="input" data-dk="' + k + '">' + opts.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>'; };
+    return '<details class="design card-2" id="ed-design"><summary><b>Design</b> <span class="faint">colours, font, width, buttons</span><span class="swatch" id="ed-swatch"></span></summary>' +
+      '<div class="presets">' + DESIGN_PRESETS.map(function (p, i) { var d = Object.assign({}, DESIGN_DEFAULT, p[1]); return '<button type="button" class="preset" data-preset="' + i + '" title="' + esc(p[0]) + '"><span style="background:' + d.bg + '"><i style="background:' + d.accent + '"></i></span>' + esc(p[0]) + '</button>'; }).join('') + '</div>' +
+      '<div class="grid cols-4 tight">' + color('accent', 'Brand colour') + color('bg', 'Background') + color('card', 'Card') + color('text', 'Text') + '</div>' +
+      '<div class="grid cols-4 tight">' + sel('font', 'Font', FONT_OPTS) + sel('button', 'Buttons', [['rounded', 'Rounded'], ['pill', 'Pill'], ['square', 'Square']]) +
+        sel('header', 'Header', [['logo', 'Logo'], ['text', 'Text wordmark'], ['none', 'None']]) + sel('align', 'Text alignment', [['left', 'Left'], ['center', 'Centred']]) + '</div>' +
+      '<div class="grid cols-2 tight"><label class="field"><span>Width <b data-dv="width"></b></span><input type="range" min="480" max="760" step="10" data-dk="width"></label>' +
+        '<label class="field"><span>Card corners <b data-dv="radius"></b></span><input type="range" min="0" max="28" step="1" data-dk="radius"></label></div>' +
+      '<label class="field"><span>Extra footer line <span class="faint">(optional, e.g. “You’re getting this because you joined our waitlist.”)</span></span><input class="input" maxlength="300" data-dk="footer"></label>' +
+      '<div class="row"><button type="button" class="btn sm" id="ed-dreset">Reset to RentCreeb style</button><span class="faint">Buttons, links and the highlight colour follow the brand colour.</span></div></details>';
+  }
+  /** opts: { sender: false } hides sender name / reply-to (templates don't store them). */
+  function contentEditor(d, opts) {
+    opts = opts || {};
+    var parts = splitDesign(d.html || STARTER); ED.design = parts.design; ED.dirty = false;
+    var tools = '<div class="toolbar-wrap"><div class="row toolbar" role="toolbar" aria-label="Formatting">' + FMT.map(function (x) { return '<button type="button" class="btn sm" data-fmt="' + x[0] + '" title="' + esc(x[2]) + '">' + x[1] + '</button>'; }).join('') +
+      '<span class="tsep"></span>' + INS.map(function (x) { return '<button type="button" class="btn sm" data-ins="' + x[0] + '">+ ' + x[1] + '</button>'; }).join('') +
+      '<select class="input sm" id="ed-tag" aria-label="Insert personalisation"><option value="">Personalise…</option>' + MERGE_TAGS.map(function (t) { return '<option value="' + esc(t[0]) + '">' + esc(t[1]) + '</option>'; }).join('') + '</select></div></div>';
+    return '<div class="grid cols-2 tight"><label class="field"><span>Subject line <span class="faint" id="ed-scount"></span></span><input class="input" id="ed-subject" maxlength="200" value="' + esc(d.subject || '') + '" placeholder="e.g. New homes in Lekki this week, {{first_name|there}}"></label>' +
       '<label class="field"><span>Preview text <span class="faint">(shown after the subject in the inbox)</span></span><input class="input" id="ed-preheader" maxlength="200" value="' + esc(d.preheader || '') + '"></label>' +
-      '<label class="field"><span>Sender name</span><input class="input" id="ed-from" maxlength="80" value="' + esc(d.from_name || '') + '" placeholder="RentCreeb"></label>' +
-      '<label class="field"><span>Reply-to email <span class="faint">(optional)</span></span><input class="input" id="ed-reply" type="email" value="' + esc(d.reply_to || '') + '" placeholder="hello@rentcreeb.com"></label></div>' +
-      '<div class="editor"><div class="stack"><div class="row between"><b>Email body</b><span class="faint">Plain text or HTML</span></div>' + tools +
-      '<textarea class="input code" id="ed-html" spellcheck="true">' + esc(d.html || STARTER) + '</textarea></div>' +
-      '<div class="stack"><div class="row between"><b>Preview</b><span class="faint" id="ed-pstatus"></span></div><iframe id="ed-preview" class="preview" sandbox="" title="Email preview"></iframe><div class="faint" id="ed-psubject"></div></div></div>';
+      (opts.sender === false ? '' : '<label class="field"><span>Sender name</span><input class="input" id="ed-from" maxlength="80" value="' + esc(d.from_name || '') + '" placeholder="RentCreeb"></label>' +
+      '<label class="field"><span>Reply-to email <span class="faint">(optional)</span></span><input class="input" id="ed-reply" type="email" value="' + esc(d.reply_to || '') + '" placeholder="hello@rentcreeb.com"></label>') + '</div>' +
+      '<div class="editor"><div class="stack"><div class="row between"><b>Email body</b><span class="faint" id="ed-mode"></span></div>' + tools +
+      '<textarea class="input code" id="ed-html" spellcheck="true">' + esc(parts.body) + '</textarea>' + designPanel() + '</div>' +
+      '<div class="stack"><div class="row between"><div class="seg" role="group" aria-label="Preview size"><button type="button" class="on" data-dev="desktop">Desktop</button><button type="button" data-dev="mobile">Phone</button></div>' +
+      '<div class="row"><span class="faint" id="ed-pstatus"></span><button type="button" class="btn sm" id="ed-full">Full size</button></div></div>' +
+      '<div class="preview-box"><iframe id="ed-preview" class="preview" sandbox="" title="Email preview"></iframe></div><div class="faint" id="ed-psubject"></div><div id="ed-checks" class="checks-list"></div></div></div>';
   }
   function readContent() {
-    return { subject: $('#ed-subject').value.trim(), preheader: $('#ed-preheader').value.trim() || null, from_name: $('#ed-from').value.trim() || null, reply_to: $('#ed-reply').value.trim() || null, html: $('#ed-html').value };
+    var f = $('#ed-from'), r = $('#ed-reply');
+    return { subject: $('#ed-subject').value.trim(), preheader: $('#ed-preheader').value.trim() || null, from_name: f ? f.value.trim() || null : null, reply_to: r ? r.value.trim() || null : null,
+      html: joinDesign(ED.design, $('#ed-html').value) };
   }
-  function bindEditor(kindOf) {
+  /** Replace the editor's content (e.g. from a template). */
+  function setEditorContent(t) {
+    var parts = splitDesign(t.html || '');
+    $('#ed-subject').value = t.subject || ''; $('#ed-preheader').value = t.preheader || ''; $('#ed-html').value = parts.body; ED.design = parts.design;
+    if (parts.design.kind && $('#c-kind')) $('#c-kind').value = parts.design.kind;
+    if (parts.design.kind && $('#au-kind')) $('#au-kind').value = parts.design.kind;
+    ED.dirty = true; paintDesign(); if (ED.refresh) ED.refresh();
+  }
+  function paintDesign() {
+    var d = Object.assign({}, DESIGN_DEFAULT, ED.design);
+    $$('[data-dk]').forEach(function (el) { el.value = d[el.dataset.dk] == null ? '' : d[el.dataset.dk]; });
+    $$('[data-dv]').forEach(function (el) { el.textContent = d[el.dataset.dv] + 'px'; });
+    var sw = $('#ed-swatch'); if (sw) sw.innerHTML = '<i style="background:' + esc(d.bg) + '"></i><i style="background:' + esc(d.accent) + '"></i>';
+  }
+
+  /** Quality checks shown under the preview. Returns [[level, text]] (bad | warn | tip). */
+  var KNOWN_TAGS = /^(first_name|last_name|full_name|email|app_url|unsubscribe_url|preferences_url|view_url|attributes\.[a-z0-9_]+)$/i;
+  function contentChecks(c, renderedHtml, kind) {
+    var out = []; var s = c.subject || ''; var body = splitDesign(c.html).body;
+    if (!s.trim()) out.push(['bad', 'Add a subject line.']);
+    else {
+      if (s.length > 70) out.push(['warn', 'The subject is ' + s.length + ' characters: phones cut it off after about 40–60.']);
+      if (s.replace(/\{\{[^}]*\}\}/g, '').length > 8 && s === s.toUpperCase() && /[A-Z]/.test(s)) out.push(['warn', 'An all-capitals subject looks like spam to many inboxes.']);
+      if ((s.match(/!/g) || []).length > 1) out.push(['warn', 'More than one “!” in the subject can trigger spam filters.']);
+      if (/\b(free money|100% (free|guaranteed)|act now|winner|urgent|risk[- ]free|click here)\b/i.test(s + ' ' + body)) out.push(['warn', 'Words like “act now”, “winner” or “click here” can send emails to spam.']);
+    }
+    if (!c.preheader) out.push(['tip', 'Add preview text: it shows next to the subject and lifts opens.']);
+    var ph = body.replace(/\[[^\]\n]+\]\(/g, '(').match(/\[[^\]\n<>]{2,80}\]/g);
+    if (ph) out.push(['bad', 'Replace the placeholder' + (ph.length > 1 ? 's ' : ' ') + ph.slice(0, 4).map(function (x) { return '“' + x + '”'; }).join(', ') + (ph.length > 4 ? ' and ' + (ph.length - 4) + ' more' : '') + '.']);
+    if (/href="(https?:\/\/)?"|href="#"|href="\[/i.test(body)) out.push(['bad', 'A button or link has no address yet.']);
+    if (/href="http:\/\//i.test(body)) out.push(['warn', 'Use https:// links: http:// links can be flagged as unsafe.']);
+    if (/<img(?![^>]*\balt=)[^>]*>/i.test(body)) out.push(['warn', 'Give every image a description (alt text) for people whose email hides images.']);
+    if (/<img[^>]*src="(https?:\/\/)?"/i.test(body)) out.push(['bad', 'An image has no address: upload one or paste its link.']);
+    var tags = (s + ' ' + (c.preheader || '') + ' ' + body).match(/\{\{\s*[^}|\s]+/g) || [];
+    var bad = tags.map(function (t) { return t.replace(/^\{\{\s*/, ''); }).filter(function (t) { return !KNOWN_TAGS.test(t); });
+    if (bad.length) out.push(['bad', 'Unknown personalisation: ' + bad.slice(0, 3).map(function (t) { return '{{' + t + '}}'; }).join(', ') + '. Use the Personalise menu.']);
+    if (/\{\{\s*attributes\.[a-z0-9_]+\s*\}\}/i.test(body + s)) out.push(['tip', 'Custom fields can be empty: add a fallback like {{attributes.city|your area}}.']);
+    if (renderedHtml && renderedHtml.length > 100000) out.push(['warn', 'This email is ' + Math.round(renderedHtml.length / 1024) + ' KB: Gmail cuts off emails over about 100 KB.']);
+    if (kind === 'marketing' && !/href=|https?:\/\/|\{\{\s*app_url/i.test(body)) out.push(['tip', 'No link or button yet: give readers one clear thing to do.']);
+    return out;
+  }
+  function paintChecks(list) {
+    var el = $('#ed-checks'); if (!el) return;
+    var ico = { bad: '✕', warn: '!', tip: 'i' };
+    el.innerHTML = list.length ? list.map(function (x) { return '<div class="chk ' + x[0] + '"><span>' + ico[x[0]] + '</span>' + esc(x[1]) + '</div>'; }).join('')
+      : '<div class="chk ok"><span>✓</span>Looks good: subject, links, images and personalisation all check out.</div>';
+  }
+
+  /** Wires the editor up. opts: { onSave } is called on Ctrl+S. Returns refresh(). */
+  function bindEditor(kindOf, opts) {
+    opts = opts || {};
     var ta = $('#ed-html'); var timer = null;
-    var insert = function (txt) { var a = ta.selectionStart, b = ta.selectionEnd; ta.value = ta.value.slice(0, a) + txt + ta.value.slice(b); ta.focus(); ta.selectionStart = ta.selectionEnd = a + txt.length; refresh(); };
-    bind('[data-snip]', function (k) { insert(SNIPPETS[k]); });
-    $('#ed-tag').onchange = function (e) { if (e.target.value) insert(e.target.value); e.target.value = ''; };
-    var refresh = function () {
-      clearTimeout(timer); $('#ed-pstatus').textContent = 'updating…';
-      timer = setTimeout(function () {
-        post('/admin/mailing/preview', Object.assign(readContent(), { kind: kindOf() })).then(function (p) {
-          var fr = $('#ed-preview'); if (!fr) return; fr.srcdoc = p.html; $('#ed-psubject').textContent = 'Subject: ' + p.subject; $('#ed-pstatus').textContent = 'sample person: Ada Okafor';
-        }).catch(function (e) { var s = $('#ed-pstatus'); if (s) s.textContent = e.message; });
-      }, 500);
+    ED.onSave = opts.onSave || null;
+    var dirty = function () { ED.dirty = true; };
+    var html = function () { return isHtml(ta.value); };
+    var mode = function () { $('#ed-mode').textContent = html() ? 'HTML' : 'Plain text · **bold**, *italic*, # heading, - list'; };
+    var range = function () { return { a: ta.selectionStart, b: ta.selectionEnd, t: ta.value.slice(ta.selectionStart, ta.selectionEnd) }; };
+    var put = function (a, b, txt, selA, selB) {
+      ta.focus(); ta.setSelectionRange(a, b);
+      // execCommand keeps the browser's undo history (Ctrl+Z); fall back to direct assignment.
+      var ok = false; try { ok = document.execCommand('insertText', false, txt); } catch (e) { ok = false; }
+      if (!ok || ta.value.slice(a, a + txt.length) !== txt) ta.value = ta.value.slice(0, a) + txt + ta.value.slice(b);
+      ta.setSelectionRange(a + (selA == null ? txt.length : selA), a + (selB == null ? txt.length : selB));
+      dirty(); refresh();
     };
-    ['#ed-html', '#ed-subject', '#ed-preheader'].forEach(function (s) { $(s).addEventListener('input', refresh); });
+    var wrap = function (pre, post, placeholder) { var r = range(); var t = r.t || placeholder; put(r.a, r.b, pre + t + post, pre.length, pre.length + t.length); };
+    /** Applies a prefix to every line touched by the selection (Markdown headings, lists, quotes). */
+    var lines = function (fn, placeholder) {
+      var r = range(); var a = ta.value.lastIndexOf('\n', r.a - 1) + 1; var b = ta.value.indexOf('\n', r.b); if (b < 0) b = ta.value.length;
+      var block = ta.value.slice(a, b) || placeholder;
+      var out = block.split('\n').map(fn).join('\n');
+      put(a, b, out, 0, out.length);
+    };
+    /** Blocks are HTML: a plain-text body is converted first so its paragraphs keep their shape. */
+    var block = function (snippet) {
+      if (!html() && ta.value.trim()) {
+        var r0 = range(); var before = textToHtml(ta.value.slice(0, r0.a)); var after = textToHtml(ta.value.slice(r0.b));
+        ta.value = before + (before ? '\n' : ''); var at = ta.value.length; ta.value += snippet + (after ? '\n' + after : '');
+        ta.setSelectionRange(at + snippet.length, at + snippet.length); ta.focus(); dirty(); refresh();
+        toast('The body is now HTML so the block keeps its layout. Your text is unchanged.');
+      } else { var r = range(); put(r.a, r.b, snippet); }
+    };
+    var linkDialog = function () {
+      var r = range();
+      form({ title: 'Add a link', fields: [{ name: 'text', label: 'Text to show', value: r.t, required: true }, { name: 'url', label: 'Link address', value: 'https://', required: true, hint: 'https://…, or a personalisation link like {{app_url}}' }], confirm: 'Add link' }).then(function (v) {
+        if (!v) return; if (!/^(https?:\/\/\S+|mailto:\S+|\{\{\s*[a-z_]+_url\s*\}\})$/i.test(v.url) || v.url === 'https://') { toast('Enter a full link starting with https://', true); return; }
+        ta.setSelectionRange(r.a, r.b);
+        put(r.a, r.b, html() ? '<a href="' + esc(v.url) + '">' + esc(v.text) + '</a>' : '[' + v.text.replace(/[[\]]/g, '') + '](' + v.url + ')');
+      });
+    };
+    var FMTS = {
+      bold: function () { html() ? wrap('<strong>', '</strong>', 'bold text') : wrap('**', '**', 'bold text'); },
+      italic: function () { html() ? wrap('<em>', '</em>', 'italic text') : wrap('*', '*', 'italic text'); },
+      link: linkDialog,
+      h1: function () { html() ? wrap('<h1>', '</h1>', 'Your headline') : lines(function (l) { return '# ' + l.replace(/^#{1,3}\s+/, ''); }, 'Your headline'); },
+      h2: function () { html() ? wrap('<h2>', '</h2>', 'Section title') : lines(function (l) { return '## ' + l.replace(/^#{1,3}\s+/, ''); }, 'Section title'); },
+      ul: function () { if (html()) { var r = range(); var items = (r.t || 'First point\nSecond point').split('\n').filter(Boolean); put(r.a, r.b, '<ul>' + items.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'); } else lines(function (l) { return '- ' + l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''); }, 'First point\nSecond point'); },
+      ol: function () { if (html()) { var r = range(); var items = (r.t || 'First step\nSecond step').split('\n').filter(Boolean); put(r.a, r.b, '<ol>' + items.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>'); } else { var n = 0; lines(function (l) { n++; return n + '. ' + l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''); }, 'First step\nSecond step'); } },
+      quote: function () { html() ? wrap('<blockquote>', '</blockquote>', 'A quote from a happy tenant') : lines(function (l) { return '> ' + l.replace(/^>\s?/, ''); }, 'A quote from a happy tenant'); },
+    };
+    var BOX = function (inner, bg) { return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="background:' + bg + ';border-radius:10px;padding:16px 18px">' + inner + '</td></tr></table>'; };
+    var INSERTS = {
+      button: function () {
+        form({ title: 'Add a button', fields: [{ name: 'text', label: 'Button text', value: 'Open RentCreeb', required: true }, { name: 'url', label: 'Link', value: '{{app_url}}', required: true, hint: 'https://… or {{app_url}}' },
+          { name: 'align', label: 'Position', type: 'select', options: [['left', 'Left'], ['center', 'Centre']], value: ED.design.align === 'center' ? 'center' : 'left' }], confirm: 'Add button' }).then(function (v) {
+          if (!v) return; if (!/^(https?:\/\/\S+|\{\{\s*[a-z_]+_url\s*\}\})$/i.test(v.url) || v.url === 'https://') { toast('Enter a full link starting with https://', true); return; }
+          block('<p style="margin:22px 0;text-align:' + v.align + '"><a href="' + esc(v.url) + '" class="btn" style="' + BTN_STYLE + '">' + esc(v.text) + '</a></p>\n');
+        });
+      },
+      image: function () {
+        var file = null;
+        form({ title: 'Add an image', wide: true, html: '<label class="field"><span>Upload from this computer <span class="faint">(saved to Files &amp; images)</span></span><input class="input" type="file" id="img-file" accept="image/png,image/jpeg,image/webp,image/gif"></label><div class="faint" id="img-info"></div>',
+          fields: [{ name: 'url', label: '…or paste an image link', placeholder: 'https://' }, { name: 'alt', label: 'Description (alt text)', required: true, placeholder: 'e.g. Bright 2-bedroom flat in Yaba' },
+            { name: 'width', label: 'Size', type: 'select', options: [['100', 'Full width'], ['60', 'Medium'], ['35', 'Small']] }, { name: 'link', label: 'Opens this link when tapped (optional)', placeholder: 'https://' }], confirm: 'Add image' }).then(function (v) {
+          if (!v) return;
+          var link = v.link && /^https?:\/\/\S+$/i.test(v.link) && v.link !== 'https://' ? v.link : null;
+          var make = function (src) {
+            var img = '<img src="' + esc(src) + '" alt="' + esc(v.alt) + '" style="display:block;width:' + v.width + '%;max-width:100%;height:auto;border:0;border-radius:10px' + (v.width !== '100' ? ';margin:0 auto' : '') + '">';
+            block('<p style="margin:0 0 16px">' + (link ? '<a href="' + esc(link) + '">' + img + '</a>' : img) + '</p>\n');
+          };
+          if (file) { toast('Uploading image…'); uploadFiles([file]).then(function (j) { make(j.files[0].url); toast('Image uploaded'); }).catch(function (e) { toast(e.message, true); }); }
+          else if (v.url && /^https:\/\/\S+$/i.test(v.url)) make(v.url);
+          else toast('Choose an image file or paste an https:// link', true);
+        });
+        var f = $('#img-file'); if (f) f.onchange = function () { file = f.files && f.files[0] || null; if (file && file.size > 5e6) { toast('Images over 5 MB load slowly in email: please resize it', true); } $('#img-info').textContent = file ? file.name + ' · ' + Math.round(file.size / 1024) + ' KB' : ''; };
+      },
+      callout: function () { block(BOX('<p style="margin:0"><strong>Good to know:</strong> write the most important point here.</p>', '#eef4ff') + '\n'); },
+      columns: function () {
+        var col = function (pad, t) { return '<td class="rc-col" width="50%" valign="top" style="padding:' + pad + '">' + BOX('<p style="margin:0"><strong>' + t + '</strong><br>A short line about it.</p>', '#f4f6fb') + '</td>'; };
+        block('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 4px"><tr>' + col('0 6px 0 0', 'First thing') + col('0 0 0 6px', 'Second thing') + '</tr></table>\n');
+      },
+      listing: function () {
+        block(BOX('<p style="margin:0 0 4px;font-weight:700;font-size:16px">[Listing title, e.g. 2-bedroom flat, Yaba]</p><p style="margin:0 0 8px;color:#5b6680;font-size:13px">[Area, City] · [₦ price per year]</p><p style="margin:0"><a href="{{app_url}}" style="color:#2563eb;font-weight:600">View this home →</a></p>', '#f4f6fb') + '\n');
+      },
+      divider: function () { block('<hr style="border:0;border-top:1px solid #e3e7f0;margin:22px 0">\n'); },
+      spacer: function () { block('<div style="height:24px;line-height:24px;font-size:1px">&nbsp;</div>\n'); },
+      signature: function () { block('<p>Warm regards,<br><strong>' + esc(plainName(me) || 'The RentCreeb team') + '</strong><br><span style="color:#5b6680;font-size:13px">RentCreeb</span></p>\n'); },
+    };
+    bind('[data-fmt]', function (k) { FMTS[k](); });
+    bind('[data-ins]', function (k) { INSERTS[k](); });
+    $('#ed-tag').onchange = function (e) { if (e.target.value) { var r = range(); put(r.a, r.b, e.target.value); } e.target.value = ''; };
+    ta.addEventListener('keydown', function (e) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      var k = e.key.toLowerCase();
+      if (k === 'b') { e.preventDefault(); FMTS.bold(); } else if (k === 'i') { e.preventDefault(); FMTS.italic(); } else if (k === 'k') { e.preventDefault(); e.stopPropagation(); FMTS.link(); }
+    });
+
+    // Design panel
+    paintDesign();
+    $$('[data-dk]').forEach(function (el) {
+      el.addEventListener('input', function () {
+        var k = el.dataset.dk; var v = el.type === 'range' ? Number(el.value) : el.value;
+        if (v === DESIGN_DEFAULT[k] || v === '') delete ED.design[k]; else ED.design[k] = v;
+        paintDesign(); dirty(); refresh();
+      });
+    });
+    bind('[data-preset]', function (i) { var keep = ED.design.kind; ED.design = Object.assign({}, DESIGN_PRESETS[Number(i)][1]); if (keep) ED.design.kind = keep; paintDesign(); dirty(); refresh(); });
+    on('ed-dreset', function () { var keep = ED.design.kind; ED.design = keep ? { kind: keep } : {}; paintDesign(); dirty(); refresh(); });
+    if (Object.keys(ED.design).some(function (k) { return k !== 'kind'; })) $('#ed-design').open = true;
+
+    // Preview: desktop / phone, full size; stale responses are dropped so fast typing never flashes old text.
+    bind('[data-dev]', function (dev, el) { $$('[data-dev]').forEach(function (b) { b.classList.toggle('on', b === el); }); $('#ed-preview').classList.toggle('mobile', dev === 'mobile'); });
+    on('ed-full', function () { form({ title: $('#ed-psubject').textContent.replace(/^Subject: /, '') || 'Preview', html: '<iframe class="preview tall" sandbox="" title="Email" id="v-frame"></iframe>', wide: true, confirm: false }); $('#v-frame').srcdoc = ED.lastHtml; });
+    var counter = function () { var n = $('#ed-subject').value.length; var el = $('#ed-scount'); el.textContent = n ? n + ' characters' : ''; el.className = n > 70 ? 'warn-text' : 'faint'; };
+    var refresh = function () {
+      clearTimeout(timer); $('#ed-pstatus').textContent = 'updating…'; mode(); counter();
+      timer = setTimeout(function () {
+        var seq = ++ED.seq; var c = readContent();
+        api('/admin/mailing/preview', { method: 'POST', body: Object.assign({}, c, { kind: kindOf() }), keepCache: true }).then(function (p) {
+          if (seq !== ED.seq) return; var fr = $('#ed-preview'); if (!fr) return;
+          ED.lastHtml = p.html; fr.srcdoc = p.html; $('#ed-psubject').textContent = 'Subject: ' + p.subject; $('#ed-pstatus').textContent = 'sample: Ada Okafor';
+          paintChecks(contentChecks(c, p.html, kindOf()));
+        }).catch(function (e) { var s = $('#ed-pstatus'); if (s && seq === ED.seq) s.textContent = e.message; });
+      }, 400);
+    };
+    ED.refresh = refresh;
+    ['#ed-html', '#ed-subject', '#ed-preheader'].forEach(function (s) { $(s).addEventListener('input', function () { dirty(); refresh(); }); });
+    ['#ed-from', '#ed-reply'].forEach(function (s) { var el = $(s); if (el) el.addEventListener('input', dirty); });
     refresh();
     return refresh;
   }
+  // Ctrl+S saves the open editor; leaving the page with unsaved edits asks first.
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's' && ED.onSave && $('#ed-html')) { e.preventDefault(); ED.onSave(); }
+  });
+  window.addEventListener('beforeunload', function (e) { if (ED.dirty && $('#ed-html')) { e.preventDefault(); e.returnValue = ''; } });
   function audienceEditor(a, lists) {
     a = a || {};
     var checks = function (name, opts, vals) { return '<div class="checks">' + opts.map(function (o) { return '<label class="check"><input type="checkbox" name="' + name + '" value="' + esc(o[0]) + '"' + ((vals || []).indexOf(o[0]) >= 0 ? ' checked' : '') + '><span>' + esc(o[1]) + '</span></label>'; }).join('') + '</div>'; };
@@ -2033,7 +2479,7 @@
 
   function campaignPage(id) {
     shell('mail-campaigns', 'Campaign', '');
-    Promise.all([api('/admin/mailing/campaigns/' + id), api('/admin/mailing/lists'), api('/admin/mailing/templates'), api('/admin/mailing/overview')]).then(function (res) {
+    Promise.all([api('/admin/mailing/campaigns/' + id), api('/admin/mailing/lists'), api('/admin/mailing/templates'), api('/admin/mailing/status')]).then(function (res) {
       var c = res[0].campaign;
       if (c.status === 'draft' || c.status === 'scheduled') return campaignEditor(c, res[1].lists, res[2].templates, res[3].status);
       campaignReport(id, res[0]);
@@ -2044,7 +2490,7 @@
     shell('mail-campaigns', c.status === 'scheduled' ? 'Scheduled campaign' : 'Edit campaign', c.status === 'scheduled' ? 'Goes out ' + when(c.scheduled_at) + '. Unschedule it to make changes.' : 'Changes are saved when you press Save, test or send.');
     var locked = c.status === 'scheduled';
     view(mailNotReady(status) + '<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/mail-campaigns">← Campaigns</a>' +
-      (templates.length ? '<select class="input sm" id="tpl-load"><option value="">Start from a template…</option>' + templates.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') + '</select>' : '') +
+      (templates.length ? '<button class="btn sm" id="tpl-load">Start from a template…</button>' : '') +
       '<button class="btn sm" id="tpl-save">Save as template</button><button class="btn sm" id="c-dup">Duplicate</button><button class="btn sm ghost-danger" id="c-del">Delete</button></div>' +
       '<fieldset class="stack plain"' + (locked ? ' disabled' : '') + '>' +
       '<div class="card stack"><div class="grid cols-2 tight"><label class="field"><span>Campaign name <span class="faint">(only you see this)</span></span><input class="input" id="c-name" maxlength="120" value="' + esc(c.name) + '"></label>' +
@@ -2055,10 +2501,21 @@
       (locked ? '<button class="btn" id="c-unsched">Unschedule</button><button class="btn danger" id="c-cancel">Cancel campaign</button>'
         : '<button class="btn" id="c-save">Save draft</button><button class="btn" id="c-test">Send test</button><button class="btn" id="c-sched">Schedule…</button><button class="btn primary" id="c-send">Send now…</button>') + '</div></div>');
     var kindOf = function () { return $('#c-kind').value; };
-    var refresh = bindEditor(kindOf);
-    $('#c-kind').onchange = refresh;
+    var save = function (quiet) {
+      if (locked) return Promise.resolve();
+      ED.dirty = false;
+      return api('/admin/mailing/campaigns/' + c.id, { method: 'PATCH', body: body() }).then(function () { var el = $('#c-saved'); if (el) el.textContent = 'Saved ' + new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }); if (!quiet) toast('Draft saved'); })
+        .catch(function (e) { ED.dirty = true; toast(e.message, true); throw e; });
+    };
+    var refresh = bindEditor(kindOf, { onSave: function () { save(); } });
+    $('#c-kind').onchange = function () { ED.dirty = true; refresh(); };
     var body = function () { return Object.assign({ name: $('#c-name').value.trim() || 'Untitled campaign', kind: kindOf(), track: $('#c-track').checked, audience: readAudience() }, readContent()); };
-    var save = function (quiet) { return api('/admin/mailing/campaigns/' + c.id, { method: 'PATCH', body: body() }).then(function () { $('#c-saved').textContent = 'Saved ' + new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }); if (!quiet) toast('Draft saved'); }).catch(function (e) { toast(e.message, true); throw e; }); };
+    // Autosave: every 20 seconds while there are unsaved edits, and when you leave the page.
+    var fs = $('fieldset.plain'); if (fs) { fs.addEventListener('input', function () { ED.dirty = true; }); fs.addEventListener('change', function () { ED.dirty = true; }); }
+    if (!locked) {
+      pageTimer = setInterval(function () { if (ED.dirty && !$('#modal-root').innerHTML) { $('#c-saved').textContent = 'Saving…'; save(true).catch(function () {}); } }, 20000);
+      pageLeave = function () { if (ED.dirty) save(true).catch(function () {}); };
+    }
     on('aud-est-btn', function () { estimate(kindOf()).catch(function () {}); });
     on('c-save', function () { save(); });
     on('c-test', function () {
@@ -2092,12 +2549,34 @@
         if (v) post('/admin/mailing/templates', Object.assign(readContent(), { name: v.name })).then(function () { toast('Template saved'); }).catch(function (e) { toast(e.message, true); });
       });
     });
-    var tl = $('#tpl-load'); if (tl) tl.onchange = function () {
-      var t = templates.filter(function (x) { return x.id === tl.value; })[0]; tl.value = ''; if (!t) return;
-      form({ title: 'Replace the content with “' + t.name + '”?', body: 'The subject, preview text and body are replaced.', confirm: 'Use template' }).then(function (v) {
-        if (!v) return; $('#ed-subject').value = t.subject || ''; $('#ed-preheader').value = t.preheader || ''; $('#ed-html').value = t.html || ''; refresh();
+    on('tpl-load', function () {
+      templatePicker(templates).then(function (t) {
+        if (!t) return;
+        var empty = !$('#ed-html').value.trim() || splitDesign($('#ed-html').value).body.trim() === STARTER.trim();
+        (empty ? Promise.resolve(true) : form({ title: 'Replace the content with “' + t.name + '”?', body: 'The subject, preview text, body and design are replaced.', confirm: 'Use template' }))
+          .then(function (v) { if (v) { setEditorContent(t); toast('Template loaded: press Save or keep editing'); } });
       });
-    };
+    });
+  }
+
+  /** Searchable list of templates; resolves to the chosen one (or null). */
+  function templatePicker(templates) {
+    return new Promise(function (resolve) {
+      var chosen = null;
+      var item = function (t) {
+        var d = splitDesign(t.html).design;
+        return '<button type="button" class="tpl-item" data-tpick="' + esc(t.id) + '"><b>' + esc(t.name) + '</b>' + (d.kind === 'service' ? ' ' + badge('service', 'grey') : '') + '<span class="faint">' + esc(t.subject || 'No subject') + '</span></button>';
+      };
+      form({ title: 'Start from a template', wide: true, confirm: false,
+        html: '<input class="input" id="tpl-q" placeholder="Search templates…" autocomplete="off"><div class="tpl-list" id="tpl-list">' + templates.map(item).join('') + '</div>' }).then(function () { resolve(chosen); });
+      var list = $('#tpl-list'); var q = $('#tpl-q');
+      var paint = function () {
+        var t = q.value.trim().toLowerCase();
+        $$('.tpl-item', list).forEach(function (el) { el.hidden = !!t && el.textContent.toLowerCase().indexOf(t) < 0; });
+      };
+      q.oninput = paint; setTimeout(function () { q.focus(); }, 40);
+      list.onclick = function (e) { var b = e.target.closest('[data-tpick]'); if (!b) return; chosen = templates.filter(function (x) { return x.id === b.dataset.tpick; })[0] || null; $('#m-cancel').click(); };
+    });
   }
 
   function campaignReport(id, j) {
@@ -2287,28 +2766,88 @@
   }
 
   // ── templates ──
-  PAGES['mail-templates'] = function () {
-    shell('mail-templates', 'Templates', 'Reusable email designs. Load one into a campaign or automation.', '<button class="btn" id="mt-starters">Add starter templates</button><button class="btn primary" id="mt-add">New template</button>');
-    var tplForm = function (t) {
-      t = t || {};
-      return form({ title: t.id ? 'Edit template' : 'New template', wide: true, fields: [{ name: 'name', label: 'Name', value: t.name, required: true }, { name: 'subject', label: 'Subject line', value: t.subject }, { name: 'preheader', label: 'Preview text', value: t.preheader },
-        { name: 'html', label: 'Body (plain text or HTML; personalisation like {{first_name|there}} works)', type: 'textarea', value: t.html || STARTER }], confirm: 'Save' });
-    };
+  function tplKind(t) { return splitDesign(t && t.html).design.kind === 'service' ? 'service' : 'marketing'; }
+  function campaignFromTemplate(t) {
+    return post('/admin/mailing/campaigns', { name: t.name, subject: t.subject, preheader: t.preheader, html: t.html, kind: tplKind(t) })
+      .then(function (c) { location.hash = '#/mail-campaigns/' + c.campaign.id; }).catch(function (e) { toast(e.message, true); });
+  }
+  function previewTemplate(t) {
+    api('/admin/mailing/preview', { method: 'POST', body: { kind: tplKind(t), subject: t.subject, preheader: t.preheader, html: t.html }, keepCache: true }).then(function (p) {
+      form({ title: p.subject, html: '<iframe class="preview tall" sandbox="" title="Preview" id="v-frame"></iframe>', wide: true, confirm: false }); $('#v-frame').srcdoc = p.html;
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  PAGES['mail-templates'] = function (r) {
+    if (r.path[1]) return templatePage(r.path[1]);
+    var filter = r.q.q || '';
+    shell('mail-templates', 'Templates', 'Reusable email designs. Load one into a campaign or automation.', '<span id="mt-st"></span><a class="btn primary" href="#/mail-templates/new">New template</a>');
     api('/admin/mailing/templates').then(function (j) {
-      view('<div class="card">' + table(['Template', 'Subject', 'Updated', ''], j.templates, function (t) {
-        return '<tr><td><b>' + esc(t.name) + '</b></td><td>' + esc(t.subject || '') + '</td><td class="num">' + ago(t.updated_at) + '</td><td><div class="row" style="justify-content:flex-end"><button class="btn sm" data-prev="' + esc(t.id) + '">Preview</button><button class="btn sm" data-use="' + esc(t.id) + '">New campaign from it</button><button class="btn sm" data-edit="' + esc(t.id) + '">Edit</button><button class="btn sm ghost-danger" data-del="' + esc(t.id) + '">Delete</button></div></td></tr>';
-      }, 'No templates yet. Press “Add starter templates” for 7 ready-made emails, save one from the campaign editor, or create one here.') + '</div>');
+      var miss = j.startersMissing || [];
+      $('#mt-st').outerHTML = miss.length ? '<button class="btn" id="mt-starters" title="' + esc(miss.join(', ')) + '">Add ' + miss.length + ' starter template' + (miss.length === 1 ? '' : 's') + '</button>' : '';
+      var byId = function (id) { return j.templates.filter(function (x) { return x.id === id; })[0]; };
+      var rows = function () {
+        var t = filter.trim().toLowerCase();
+        return j.templates.filter(function (x) { return !t || (x.name + ' ' + (x.subject || '')).toLowerCase().indexOf(t) >= 0; });
+      };
+      var bindRows = function () {
+        bind('[data-del]', function (id) { form({ title: 'Delete “' + byId(id).name + '”?', body: 'Campaigns already made from it keep their content.', confirm: 'Delete', danger: true }).then(function (v) { if (v) act(api('/admin/mailing/templates/' + id, { method: 'DELETE' }), 'Deleted'); }); });
+        bind('[data-prev]', function (id) { previewTemplate(byId(id)); });
+        bind('[data-use]', function (id) { campaignFromTemplate(byId(id)); });
+        bind('[data-dup]', function (id) { var t = byId(id); act(post('/admin/mailing/templates', { name: (t.name + ' (copy)').slice(0, 120), subject: t.subject, preheader: t.preheader, html: t.html }), 'Copy created'); });
+      };
+      var paint = function () {
+        $('#mt-table').innerHTML = table(['Template', 'Subject', 'Type', 'Updated', ''], rows(), function (t) {
+          return '<tr><td class="click" data-go="#/mail-templates/' + esc(t.id) + '"><b>' + esc(t.name) + '</b></td><td class="clamp">' + esc(t.subject || '') + '</td><td>' + badge(tplKind(t), tplKind(t) === 'service' ? 'grey' : '') + '</td><td class="num">' + ago(t.updated_at) + '</td>' +
+            '<td><div class="row" style="justify-content:flex-end"><button class="btn sm" data-prev="' + esc(t.id) + '">Preview</button><button class="btn sm" data-use="' + esc(t.id) + '">Use in campaign</button>' +
+            '<a class="btn sm" href="#/mail-templates/' + esc(t.id) + '">Edit</a><button class="btn sm" data-dup="' + esc(t.id) + '">Duplicate</button><button class="btn sm ghost-danger" data-del="' + esc(t.id) + '">Delete</button></div></td></tr>';
+        }, filter ? 'No templates match “' + filter + '”.' : 'No templates yet. Press “Add starter templates” for ready-made emails, save one from the campaign editor, or create one here.');
+        bindGo(); bindRows();
+      };
+      view('<div class="row" style="margin-bottom:12px"><input class="input" id="mt-q" placeholder="Search templates by name or subject" value="' + esc(filter) + '" style="max-width:340px"><span class="faint">' + num(j.templates.length) + ' templates</span></div><div class="card" id="mt-table"></div>');
+      paint();
+      $('#mt-q').oninput = function (e) { filter = e.target.value; paint(); history.replaceState(null, '', '#/mail-templates' + qs({ q: filter.trim() })); };
       on('mt-starters', function () {
         post('/admin/mailing/templates/starters').then(function (o) { toast(o.added ? 'Added ' + o.added + ' starter template' + (o.added === 1 ? '' : 's') : 'All starter templates are already here'); route(); }).catch(function (e) { toast(e.message, true); });
       });
-      var byId = function (id) { return j.templates.filter(function (x) { return x.id === id; })[0]; };
-      on('mt-add', function () { tplForm().then(function (v) { if (v) act(post('/admin/mailing/templates', v), 'Template saved'); }); });
-      bind('[data-edit]', function (id) { tplForm(byId(id)).then(function (v) { if (v) act(api('/admin/mailing/templates/' + id, { method: 'PATCH', body: v }), 'Saved'); }); });
-      bind('[data-del]', function (id) { form({ title: 'Delete this template?', confirm: 'Delete', danger: true }).then(function (v) { if (v) act(api('/admin/mailing/templates/' + id, { method: 'DELETE' }), 'Deleted'); }); });
-      bind('[data-prev]', function (id) { var t = byId(id); post('/admin/mailing/preview', { subject: t.subject, preheader: t.preheader, html: t.html }).then(function (p) { form({ title: p.subject, html: '<iframe class="preview tall" sandbox="" title="Preview" id="v-frame"></iframe>', wide: true, confirm: false }); $('#v-frame').srcdoc = p.html; }).catch(function (e) { toast(e.message, true); }); });
-      bind('[data-use]', function (id) { var t = byId(id); post('/admin/mailing/campaigns', { name: t.name, subject: t.subject, preheader: t.preheader, html: t.html }).then(function (c) { location.hash = '#/mail-campaigns/' + c.campaign.id; }).catch(function (e) { toast(e.message, true); }); });
     }).catch(mailFail);
   };
+  function templatePage(id) {
+    shell('mail-templates', id === 'new' ? 'New template' : 'Template', '');
+    (id === 'new' ? Promise.resolve({ templates: [] }) : api('/admin/mailing/templates')).then(function (j) {
+      var t = id === 'new' ? { name: '', subject: '', preheader: '', html: STARTER } : j.templates.filter(function (x) { return x.id === id; })[0];
+      if (!t) return view('<div class="err">Template not found. It may have been deleted.</div>');
+      shell('mail-templates', id === 'new' ? 'New template' : t.name, 'Ctrl+S saves. Changes don’t affect campaigns already made from it.');
+      view('<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/mail-templates">← Templates</a>' + (id !== 'new' ? '<button class="btn sm" id="tp-use">Use in campaign</button><button class="btn sm" id="tp-dup">Duplicate</button><button class="btn sm ghost-danger" id="tp-del">Delete</button>' : '') + '</div>' +
+        '<div class="card stack"><div class="grid cols-2 tight"><label class="field"><span>Template name</span><input class="input" id="tp-name" maxlength="120" value="' + esc(t.name) + '" placeholder="e.g. Monthly newsletter"></label>' +
+        '<label class="field"><span>Type</span><select class="input" id="tp-kind"><option value="marketing">Marketing (with unsubscribe footer)</option><option value="service"' + (tplKind(t) === 'service' ? ' selected' : '') + '>Service (campaigns from it start as service emails)</option></select></label></div></div>' +
+        section('Content', contentEditor(t, { sender: false })) +
+        '<div class="card row between sticky-bar"><span class="faint" id="tp-saved"></span><div class="row"><button class="btn" id="tp-test">Send test</button><button class="btn primary" id="tp-save">Save template</button></div></div>');
+      var kindOf = function () { return $('#tp-kind').value; };
+      var body = function () {
+        var c = readContent(); var parts = splitDesign(c.html);
+        if (kindOf() === 'service') parts.design.kind = 'service'; else delete parts.design.kind;
+        return { name: $('#tp-name').value.trim(), subject: c.subject, preheader: c.preheader, html: joinDesign(parts.design, parts.body) };
+      };
+      var save = function () {
+        var b = body(); if (!b.name) { toast('Give the template a name', true); $('#tp-name').focus(); return; }
+        (id === 'new' ? post('/admin/mailing/templates', b) : api('/admin/mailing/templates/' + id, { method: 'PATCH', body: b })).then(function (x) {
+          ED.dirty = false; toast('Template saved'); var el = $('#tp-saved'); if (el) el.textContent = 'Saved ' + new Date().toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
+          if (id === 'new') location.hash = '#/mail-templates/' + x.template.id;
+        }).catch(function (e) { toast(e.message, true); });
+      };
+      var refresh = bindEditor(kindOf, { onSave: save });
+      $('#tp-kind').onchange = function () { ED.dirty = true; refresh(); };
+      $('#tp-name').oninput = function () { ED.dirty = true; };
+      on('tp-save', save);
+      on('tp-test', function () {
+        form({ title: 'Send a test', fields: [{ name: 'to', label: 'Send to (up to 5, comma separated)', value: me.email || '', required: true }], confirm: 'Send test' }).then(function (v) {
+          if (v) post('/admin/mailing/test', Object.assign(readContent(), { kind: kindOf(), to: splitTags(v.to).slice(0, 5) })).then(function () { toast('Test sent'); }).catch(function (e) { toast(e.message, true); });
+        });
+      });
+      on('tp-use', function () { campaignFromTemplate(Object.assign({}, t, body())); });
+      on('tp-dup', function () { var b = body(); post('/admin/mailing/templates', Object.assign(b, { name: (b.name + ' (copy)').slice(0, 120) })).then(function (x) { toast('Copy created'); location.hash = '#/mail-templates/' + x.template.id; }).catch(function (e) { toast(e.message, true); }); });
+      on('tp-del', function () { form({ title: 'Delete this template?', confirm: 'Delete', danger: true }).then(function (v) { if (v) api('/admin/mailing/templates/' + id, { method: 'DELETE' }).then(function () { ED.dirty = false; toast('Deleted'); location.hash = '#/mail-templates'; }).catch(function (e) { toast(e.message, true); }); }); });
+    }).catch(mailFail);
+  }
 
   // ── automations ──
   var TRIGGERS = [['user_signup', 'Someone creates a RentCreeb account'], ['contact_added', 'A new outside contact is added (import, sign-up form, by hand)'], ['list_joined', 'Someone joins a list'], ['waitlist_joined', 'Someone joins the waitlist on the website (sent the moment they sign up)']];
@@ -2330,13 +2869,14 @@
   };
   function automationPage(id) {
     shell('mail-automations', id === 'new' ? 'New automation' : 'Automation', '');
-    Promise.all([id === 'new' ? Promise.resolve(null) : api('/admin/mailing/automations').then(function (j) { return j.automations.filter(function (a) { return a.id === id; })[0] || null; }), api('/admin/mailing/lists'), api('/admin/mailing/overview')]).then(function (res) {
+    Promise.all([id === 'new' ? Promise.resolve(null) : api('/admin/mailing/automations').then(function (j) { return j.automations.filter(function (a) { return a.id === id; })[0] || null; }), api('/admin/mailing/lists'), api('/admin/mailing/status'), api('/admin/mailing/templates').catch(function () { return { templates: [] }; })]).then(function (res) {
+      var templates = res[3].templates || [];
       var a = res[0] || { name: 'Welcome email', trigger: 'user_signup', delay_hours: 0, kind: 'marketing', roles: [], subject: 'Welcome to RentCreeb, {{first_name|there}}', html: STARTER };
       if (id !== 'new' && !res[0]) return view('<div class="err">Automation not found.</div>');
       var lists = res[1].lists;
       shell('mail-automations', id === 'new' ? 'New automation' : a.name, a.active ? 'Running. Changes apply to emails not sent yet.' : 'Off');
       var unit = a.delay_hours && a.delay_hours % 24 === 0 ? 'days' : 'hours'; var amount = unit === 'days' ? a.delay_hours / 24 : a.delay_hours;
-      view(mailNotReady(res[2].status) + '<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/mail-automations">← Automations</a>' + (id !== 'new' ? '<button class="btn sm ghost-danger" id="au-del">Delete</button>' : '') + '</div>' +
+      view(mailNotReady(res[2].status) + '<div class="row" style="margin-bottom:12px"><a class="btn sm" href="#/mail-automations">← Automations</a>' + (templates.length ? '<button class="btn sm" id="au-tpl">Start from a template…</button>' : '') + (id !== 'new' ? '<button class="btn sm ghost-danger" id="au-del">Delete</button>' : '') + '</div>' +
         '<div class="card stack"><div class="grid cols-2 tight"><label class="field"><span>Name</span><input class="input" id="au-name" value="' + esc(a.name) + '"></label>' +
         '<label class="field"><span>Type</span><select class="input" id="au-kind"><option value="marketing"' + (a.kind === 'marketing' ? ' selected' : '') + '>Marketing (needs consent)</option><option value="service"' + (a.kind === 'service' ? ' selected' : '') + '>Service (account onboarding)</option></select></label>' +
         '<label class="field"><span>Starts when</span><select class="input" id="au-trigger">' + TRIGGERS.map(function (t) { return '<option value="' + t[0] + '"' + (a.trigger === t[0] ? ' selected' : '') + '>' + esc(t[1]) + '</option>'; }).join('') + '</select></label>' +
@@ -2349,7 +2889,8 @@
       var sync = function () { var t = $('#au-trigger').value; $('#au-list-wrap').hidden = t !== 'list_joined'; $('#au-roles-wrap').hidden = t !== 'user_signup'; };
       $('#au-trigger').onchange = sync; sync();
       var kindOf = function () { return $('#au-kind').value; };
-      var refresh = bindEditor(kindOf); $('#au-kind').onchange = refresh;
+      var refresh = bindEditor(kindOf, { onSave: function () { save(); } }); $('#au-kind').onchange = refresh;
+      on('au-tpl', function () { templatePicker(templates).then(function (t) { if (t) form({ title: 'Replace the content with “' + t.name + '”?', confirm: 'Use template' }).then(function (v) { if (v) setEditorContent(t); }); }); });
       var body = function () {
         var n = Math.max(0, Number($('#au-amount').value) || 0);
         return Object.assign({ name: $('#au-name').value.trim() || 'Automation', kind: kindOf(), trigger: $('#au-trigger').value, list_id: $('#au-list').value || null,
@@ -2359,7 +2900,7 @@
         var b = Object.assign(body(), extra || {});
         var p = id === 'new' ? post('/admin/mailing/automations', b).then(function (j) { return extra && extra.active ? api('/admin/mailing/automations/' + j.automation.id, { method: 'PATCH', body: { active: true } }).then(function () { return j; }) : j; })
           : api('/admin/mailing/automations/' + id, { method: 'PATCH', body: b });
-        return p.then(function (j) { toast(extra && extra.active ? 'Saved and running' : 'Saved'); if (id === 'new') location.hash = '#/mail-automations/' + j.automation.id; else route(); }).catch(function (e) { toast(e.message, true); });
+        return p.then(function (j) { ED.dirty = false; toast(extra && extra.active ? 'Saved and running' : 'Saved'); if (id === 'new') location.hash = '#/mail-automations/' + j.automation.id; else route(); }).catch(function (e) { toast(e.message, true); });
       };
       on('au-save', function () { save(); });
       on('au-on', function () { form({ title: 'Switch on?', body: 'People who trigger it from now on get this email ' + delayText(body().delay_hours) + '. Nobody from before is back-sent.', confirm: 'Switch on' }).then(function (v) { if (v) save({ active: true }); }); });

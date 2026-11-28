@@ -23,7 +23,11 @@ function userFilters(query: unknown) {
   return z.object({
     q: z.string().optional(), role: z.enum(ROLES).optional().or(z.literal('').transform(() => undefined)),
     status: z.enum(['suspended', 'unverified', 'verified', 'phone_only', 'deleted', 'active']).optional().or(z.literal('').transform(() => undefined)),
-    sort: z.enum(['newest', 'oldest', 'name']).default('newest'),
+    sort: z.enum(['newest', 'oldest', 'name', 'rating']).default('newest'),
+    /** Joined on or after / on or before (YYYY-MM-DD, Lagos days). */
+    since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('').transform(() => undefined)),
+    until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('').transform(() => undefined)),
+    phone: z.enum(['verified', 'unverified', 'none']).optional().or(z.literal('').transform(() => undefined)),
   }).parse(query);
 }
 function applyUserFilters(q: any, f: ReturnType<typeof userFilters>) {
@@ -34,12 +38,18 @@ function applyUserFilters(q: any, f: ReturnType<typeof userFilters>) {
   if (f.status === 'phone_only') q = q.eq('phone_verified', true).eq('nin_verified', false);
   if (f.status === 'deleted') q = q.not('deleted_at', 'is', null);
   if (f.status === 'active') q = q.eq('is_suspended', false);
+  if (f.since) q = q.gte('created_at', `${f.since}T00:00:00+01:00`);
+  if (f.until) q = q.lte('created_at', `${f.until}T23:59:59.999+01:00`);
+  if (f.phone === 'verified') q = q.eq('phone_verified', true);
+  if (f.phone === 'unverified') q = q.eq('phone_verified', false).not('phone', 'is', null);
+  if (f.phone === 'none') q = q.is('phone', null);
   if (f.q?.trim()) {
     const t = like(f.q);
     q = /^[0-9a-f-]{36}$/i.test(f.q.trim()) ? q.eq('id', f.q.trim()) : q.or(`first_name.ilike.${t},last_name.ilike.${t},email.ilike.${t},phone.ilike.${t},username.ilike.${t}`);
   }
   if (f.sort === 'oldest') q = q.order('created_at', { ascending: true });
   else if (f.sort === 'name') q = q.order('first_name', { ascending: true, nullsFirst: false });
+  else if (f.sort === 'rating') q = q.order('rating_avg', { ascending: false, nullsFirst: false }).order('rating_count', { ascending: false });
   else q = q.order('created_at', { ascending: false });
   return q;
 }

@@ -79,17 +79,24 @@ export function merge(html: string, vars: Record<string, unknown>) {
   });
 }
 
-/** Plain text (no "<") becomes simple HTML: paragraphs, line breaks, **bold**, [link](https://…), bare links. */
+/**
+ * Plain text (no "<") becomes simple HTML: paragraphs, line breaks, # / ## / ### headings, **bold**, *italic*,
+ * [link](https://…), bare links, "- " bullet lists, "1. " numbered lists and "> " quotes.
+ */
 export function textToHtml(src: string) {
   if (/<[a-z!/][\s\S]*>/i.test(src)) return src;
+  const inline = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2">$2</a>');
   return src.trim().split(/\n{2,}/).map((p) => {
-    let h = esc(p).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2">$2</a>').replace(/\n/g, '<br>');
-    if (/^#\s/.test(p)) h = `<h1>${h.replace(/^#\s/, '')}</h1>`;
-    else if (/^##\s/.test(p)) h = `<h2>${h.replace(/^##\s/, '')}</h2>`;
-    else h = `<p>${h}</p>`;
-    return h;
+    const lines = p.split('\n');
+    if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) return `<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-*•]\s+/, ''))}</li>`).join('')}</ul>`;
+    if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) return `<ol>${lines.map((l) => `<li>${inline(l.replace(/^\s*\d+[.)]\s+/, ''))}</li>`).join('')}</ol>`;
+    if (lines.every((l) => /^>\s?/.test(l))) return `<blockquote>${lines.map((l) => inline(l.replace(/^>\s?/, ''))).join('<br>')}</blockquote>`;
+    const m = /^(#{1,3})\s+/.exec(p);
+    if (m) return `<h${m[1].length}>${inline(p.slice(m[0].length)).replace(/\n/g, '<br>')}</h${m[1].length}>`;
+    return `<p>${inline(p).replace(/\n/g, '<br>')}</p>`;
   }).join('\n');
 }
 
@@ -109,20 +116,75 @@ const logo = () => env.API_PUBLIC_URL
   ? `<img src="${env.API_PUBLIC_URL}/admin/logo-email.png" width="152" height="23" alt="RentCreeb" style="display:inline-block;border:0;outline:none;text-decoration:none;width:152px;height:23px;vertical-align:middle">`
   : 'Rent<span style="color:#2563eb">Creeb</span>';
 
+// ───────── design (colours, font, width…) ─────────
+/**
+ * Per-email look, chosen in the admin editor's Design panel. Stored as the first line of the body,
+ * `<!--rc:design {"accent":"#0f766e",…}-->`, so it travels with templates, duplicates and automations without a
+ * migration. Every value is checked here before it reaches the HTML: unknown keys and bad values are dropped.
+ */
+export type Design = {
+  accent?: string; bg?: string; card?: string; text?: string; font?: keyof typeof FONTS; width?: number; radius?: number;
+  button?: 'rounded' | 'pill' | 'square'; header?: 'logo' | 'text' | 'none'; align?: 'left' | 'center'; footer?: string;
+  /** Hint for starter templates: open new campaigns from this template as a service email. */
+  kind?: Kind;
+};
+const FONTS = {
+  arial: 'Arial,Helvetica,sans-serif', helvetica: '"Helvetica Neue",Helvetica,Arial,sans-serif', verdana: 'Verdana,Geneva,sans-serif',
+  trebuchet: '"Trebuchet MS",Tahoma,sans-serif', tahoma: 'Tahoma,Verdana,sans-serif', georgia: 'Georgia,"Times New Roman",serif', times: '"Times New Roman",Times,serif',
+  system: '-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+} as const;
+const DESIGN_RE = /^\s*<!--\s*rc:design\s+(\{[\s\S]*?\})\s*-->[ \t]*\r?\n?/;
+const COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const pick = <T extends string>(v: unknown, ok: readonly T[]) => (ok as readonly unknown[]).includes(v) ? (v as T) : undefined;
+const clampInt = (v: unknown, lo: number, hi: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : undefined; };
+export function cleanDesign(raw: any): Design {
+  if (!raw || typeof raw !== 'object') return {};
+  const d: Design = {};
+  for (const k of ['accent', 'bg', 'card', 'text'] as const) if (typeof raw[k] === 'string' && COLOR.test(raw[k])) d[k] = raw[k].toLowerCase();
+  if (typeof raw.font === 'string' && raw.font in FONTS) d.font = raw.font as keyof typeof FONTS;
+  if (raw.width != null) d.width = clampInt(raw.width, 480, 760);
+  if (raw.radius != null) d.radius = clampInt(raw.radius, 0, 28);
+  d.button = pick(raw.button, ['rounded', 'pill', 'square'] as const);
+  d.header = pick(raw.header, ['logo', 'text', 'none'] as const);
+  d.align = pick(raw.align, ['left', 'center'] as const);
+  d.kind = pick(raw.kind, ['marketing', 'service'] as const);
+  if (typeof raw.footer === 'string' && raw.footer.trim()) d.footer = raw.footer.trim().slice(0, 300);
+  for (const k of Object.keys(d) as (keyof Design)[]) if (d[k] === undefined) delete d[k];
+  return d;
+}
+/** Splits the design line off an email body. */
+export function splitDesign(src: string | null | undefined): { design: Design; body: string } {
+  const s = src ?? '';
+  const m = DESIGN_RE.exec(s);
+  if (!m) return { design: {}, body: s };
+  let design: Design = {};
+  try { design = cleanDesign(JSON.parse(m[1])); } catch { /* a hand-edited, broken line: ignore it */ }
+  return { design, body: s.slice(m[0].length) };
+}
+const BTN_RADIUS = { rounded: '9px', pill: '999px', square: '3px' } as const;
+
 /** Branded, email-client-safe wrapper with preheader and footer. */
-export function layout(inner: string, o: { preheader?: string | null; kind: Kind; prefsUrl?: string; unsubUrl?: string; viewUrl?: string }) {
+export function layout(inner: string, o: { preheader?: string | null; kind: Kind; prefsUrl?: string; unsubUrl?: string; viewUrl?: string; design?: Design }) {
+  const d = o.design ?? {};
+  const accent = d.accent ?? '#2563eb', bg = d.bg ?? '#f4f6fb', card = d.card ?? '#ffffff', text = d.text ?? '#111a33';
+  const font = FONTS[d.font ?? 'arial'], width = d.width ?? 600, radius = d.radius ?? 14, btnRadius = BTN_RADIUS[d.button ?? 'rounded'];
+  // Starter blocks and the editor's snippets use the default blue and 9px buttons inline; restyle them to this design.
+  if (d.accent) inner = inner.replace(/#2563eb/gi, accent);
+  if (d.button) inner = inner.replace(/(background:[^;"]+;[^"]*?)border-radius:9px/gi, `$1border-radius:${btnRadius}`);
+  const head = d.header === 'none' ? '' : d.header === 'text' ? `Rent<span style="color:${accent}">Creeb</span>` : logo();
   const foot = o.kind === 'marketing'
     ? `You are receiving this because you subscribed to RentCreeb emails.<br><a href="${o.unsubUrl ?? '#'}" style="color:#5b6680">Unsubscribe</a> · <a href="${o.prefsUrl ?? '#'}" style="color:#5b6680">Email preferences</a>`
     : 'This is a service message about your RentCreeb account.';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">
-<style>body{margin:0;background:#f4f6fb}a{color:#2563eb}h1{font-size:24px;line-height:1.25;margin:0 0 14px}h2{font-size:18px;margin:22px 0 10px}p{margin:0 0 14px}img{max-width:100%;height:auto}
-.btn{display:inline-block;background:#2563eb;color:#fff !important;text-decoration:none;padding:12px 22px;border-radius:9px;font-weight:600}</style></head>
+<style>body{margin:0;background:${bg}}a{color:${accent}}h1{font-size:24px;line-height:1.25;margin:0 0 14px}h2{font-size:18px;margin:22px 0 10px}h3{font-size:16px;margin:18px 0 8px}p{margin:0 0 14px}img{max-width:100%;height:auto}ul,ol{margin:0 0 14px;padding-left:22px}li{margin:0 0 6px}blockquote{margin:0 0 14px;padding:4px 0 4px 14px;border-left:3px solid ${accent};color:#5b6680}
+.btn{display:inline-block;background:${accent};color:#fff !important;text-decoration:none;padding:12px 22px;border-radius:${btnRadius};font-weight:600}
+@media (max-width:620px){.rc-card{padding:22px 18px !important}.rc-col{display:block !important;width:100% !important;padding:0 0 12px !important}}</style></head>
 <body><span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;mso-hide:all">${esc(o.preheader ?? '')}&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</span>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6fb"><tr><td align="center" style="padding:28px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">
-<tr><td style="padding:0 6px 16px;font:700 20px Arial,sans-serif;color:#0b1533">${logo()}${o.viewUrl ? `<span style="float:right;font:400 12px Arial,sans-serif"><a href="${o.viewUrl}" style="color:#98a1b8">View in browser</a></span>` : ''}</td></tr>
-<tr><td style="background:#fff;border-radius:14px;padding:30px 28px;font:15px/1.6 Arial,sans-serif;color:#111a33">${inner}</td></tr>
-<tr><td style="padding:18px 10px;font:12px/1.6 Arial,sans-serif;color:#98a1b8;text-align:center">${foot}<br>${esc(env.MAIL_COMPANY_ADDRESS)}</td></tr>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${bg}"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="${width}" cellpadding="0" cellspacing="0" style="max-width:${width}px;width:100%">
+${head || o.viewUrl ? `<tr><td style="padding:0 6px 16px;font:700 20px ${font};color:#0b1533;text-align:${d.header === 'none' ? 'right' : d.align === 'center' ? 'center' : 'left'}">${head}${o.viewUrl ? `<span style="${head ? 'float:right;' : ''}font:400 12px ${font}"><a href="${o.viewUrl}" style="color:#98a1b8">View in browser</a></span>` : ''}</td></tr>` : ''}
+<tr><td class="rc-card" style="background:${card};border-radius:${radius}px;padding:30px 28px;font:15px/1.6 ${font};color:${text};text-align:${d.align ?? 'left'}">${inner}</td></tr>
+<tr><td style="padding:18px 10px;font:12px/1.6 ${font};color:#98a1b8;text-align:center">${d.footer ? `${esc(d.footer)}<br>` : ''}${foot}<br>${esc(env.MAIL_COMPANY_ADDRESS)}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -145,8 +207,9 @@ function varsFor(c: Pick<Contact, 'email' | 'first_name' | 'last_name' | 'attrib
 /** The final email for one person. `sendId` is omitted for previews and tests (no tracking). */
 export function render(content: Content, c: Pick<Contact, 'email' | 'first_name' | 'last_name' | 'attributes' | 'token'>, sendId?: string) {
   const vars = varsFor(c, sendId);
-  const body = merge(textToHtml(content.html || ''), vars);
-  let html = layout(body, { preheader: merge(content.preheader ?? '', vars), kind: content.kind, prefsUrl: vars.preferences_url, unsubUrl: vars.unsubscribe_url, viewUrl: sendId ? vars.view_url : undefined });
+  const { design, body: src } = splitDesign(content.html);
+  const body = merge(textToHtml(src), vars);
+  let html = layout(body, { preheader: merge(content.preheader ?? '', vars), kind: content.kind, prefsUrl: vars.preferences_url, unsubUrl: vars.unsubscribe_url, viewUrl: sendId ? vars.view_url : undefined, design });
   if (sendId && content.track !== false) html = trackLinks(html, sendId).replace('</body>', `<img src="${links.open(sendId)}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px"></body>`);
   const subject = merge(content.subject || '(no subject)', vars).replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
   return { subject, html, text: htmlToText(body) + (content.kind === 'marketing' ? `\n\nUnsubscribe: ${vars.unsubscribe_url}` : '') };

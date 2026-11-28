@@ -24,11 +24,13 @@
     "helmet": "^8.0.0",
     "multer": "^2.0.0",
     "node-cron": "^3.0.3",
+    "nodemon": "^3.1.14",
     "pdfkit": "^0.15.0",
     "pino": "^9.4.0",
     "pino-http": "^10.3.0",
     "qrcode": "^1.5.4",
     "resend": "^4.0.0",
+    "sharp": "^0.33.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {

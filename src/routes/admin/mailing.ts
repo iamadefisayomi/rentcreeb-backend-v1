@@ -84,6 +84,9 @@ export function mountMailing(r: Router) {
     });
   });
 
+  /** Just the sending set-up (provider, public URL, rate) for the editors: cheaper than the overview. */
+  r.get('/mailing/status', (_req, res) => { res.json({ status: mailStatus() }); });
+
   // ───────── contacts ─────────
   r.get('/mailing/contacts', async (req, res) => {
     const { from, to } = paginate(req.query);
@@ -271,7 +274,8 @@ export function mountMailing(r: Router) {
     if (!aErr && !seeded) await addStarters(req);
     const { data, error } = await db.from('mailing_templates').select('*').order('updated_at', { ascending: false });
     if (error) throw dbError(error);
-    res.json({ templates: data });
+    const have = new Set((data ?? []).map((t: any) => String(t.name).trim().toLowerCase()));
+    res.json({ templates: data, startersMissing: STARTER_TEMPLATES.filter((t) => !have.has(t.name.toLowerCase())).map((t) => t.name) });
   });
   const templateSchema = z.object({ name: z.string().trim().min(1).max(120), subject: z.string().trim().max(200).default(''), preheader: z.string().trim().max(200).nullable().optional(), html: z.string().max(200_000).default('') });
   r.post('/mailing/templates', async (req, res) => {

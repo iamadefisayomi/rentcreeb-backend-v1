@@ -44,6 +44,7 @@ import screeningRoutes from './routes/screening.routes';
 import roommatesRoutes from './routes/roommates.routes';
 import billsRoutes from './routes/bills.routes';
 import utilitiesRoutes from './routes/utilities.routes';
+import locationsRoutes from './routes/locations.routes';
 import { developmentsRouter, developerRouter, investorRouter } from './routes/developments.routes';
 
 export function createApp() {
@@ -106,6 +107,7 @@ export function createApp() {
   v1.use('/verification', verificationRoutes);
   v1.use('/uploads', uploadsRoutes);
   v1.use('/notifications', notificationsRoutes);
+  v1.use('/locations', locationsRoutes); // Nigeria states → LGAs → wards (public)
   v1.use('/properties', propertiesRoutes);
   v1.use('/listings', listingTools);
   v1.use('/rent-rules', rentRules);

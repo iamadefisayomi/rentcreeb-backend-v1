@@ -9,6 +9,8 @@ const BTN = 'display:inline-block;background:#2563eb;color:#ffffff;text-decorati
 const MUTED = 'color:#5b6680;font-size:13px';
 const button = (href: string, text: string) => `<p style="margin:22px 0"><a href="${href}" class="btn" style="${BTN}">${text}</a></p>`;
 const box = (inner: string, bg = '#f4f6fb') => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr><td style="background:${bg};border-radius:10px;padding:16px 18px">${inner}</td></tr></table>`;
+/** First line of service templates: campaigns started from them default to "service" (services/mailing.ts splitDesign). */
+const SERVICE = '<!--rc:design {"kind":"service"}-->\n';
 const item = (title: string, text: string) => `<p style="margin:0 0 12px"><strong>${title}</strong><br>${text}</p>`;
 /** A listing card with placeholder text the admin replaces before sending. */
 const listing = (n: number) => box(
@@ -112,5 +114,178 @@ ${box(item('🏠 More homes', 'New verified listings are added every day across 
   item('🔧 Trusted artisans', 'Book vetted professionals for repairs and moving help.'))}
 ${button('{{app_url}}', 'Come back to RentCreeb')}
 <p style="${MUTED}">Not interested any more? You can <a href="{{preferences_url}}" style="color:#5b6680">change what emails you get</a> or unsubscribe below.</p>`,
+  },
+
+  // ── onboarding ──
+  {
+    name: 'Verify your identity (NIN reminder)',
+    subject: '{{first_name|Hi}}, one quick step to unlock RentCreeb',
+    preheader: 'Verify your NIN in about 2 minutes. Verified users get replies up to 3× faster.',
+    html: `${SERVICE}<h1>Verify your identity, {{first_name|there}}</h1>
+<p>You're almost set up. Verifying your identity with your NIN takes about two minutes and shows landlords, agents and tenants that you're real.</p>
+${box(item('✅ More trust', 'A verified badge appears on your profile and listings.') +
+  item('⚡ Faster replies', 'People answer verified users first.') +
+  item('🔓 Full access', 'Book inspections, pay rent and list properties without limits.'))}
+<p><strong>You'll need:</strong> your 11-digit NIN and a clear selfie in good light.</p>
+${button('{{app_url}}', 'Verify my identity')}
+<p style="${MUTED}">We only keep the last 3 digits of your NIN. Your selfie is used for this check and then deleted.</p>`,
+  },
+  {
+    name: 'Complete your profile',
+    subject: 'Finish setting up your RentCreeb profile',
+    preheader: 'Add a photo and a few details so people know who they are dealing with.',
+    html: `<h1>Your profile is nearly done</h1>
+<p>Hi {{first_name|there}}, complete profiles get noticed. It only takes a minute:</p>
+${box(item('📷 Add a profile photo', 'A friendly, clear photo builds trust straight away.') +
+  item('📱 Confirm your phone number', 'So you never miss an inspection or a payment update.') +
+  item('📝 Tell people about yourself', 'A short bio or your agency details help people choose you.'))}
+${button('{{app_url}}', 'Complete my profile')}
+<p>The RentCreeb team</p>`,
+  },
+
+  // ── waitlist & launches ──
+  {
+    name: "We're live! (launch for the waitlist)",
+    subject: "RentCreeb is live, {{first_name|there}}. You're in! 🎉",
+    preheader: 'Thanks for waiting. Download the app and be among the first to find a home.',
+    html: `<p style="margin:0 0 8px"><span style="display:inline-block;background:#dcfce7;color:#15803d;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px">NOW LIVE</span></p>
+<h1>The wait is over, {{first_name|there}}!</h1>
+<p>Thank you for joining the RentCreeb waitlist. The app is now open, and as one of our earliest supporters you're among the first to get in.</p>
+${box(item('1. Download the app', 'Get RentCreeb from the App Store or Google Play.') +
+  item('2. Sign up with this email', 'Use <strong>{{email}}</strong> so we can recognise you.') +
+  item('3. Verify and start exploring', 'Browse verified homes, chat with landlords and book inspections.'))}
+${button('{{app_url}}', 'Get RentCreeb')}
+<p>Tell a friend who's looking for a place. Good homes go fast.</p>
+<p>With thanks,<br>The RentCreeb team</p>`,
+  },
+
+  // ── product promotion ──
+  {
+    name: 'RentSave: save towards your rent',
+    subject: 'Never scramble for rent again',
+    preheader: 'Put a little aside each week with RentSave and be ready when rent is due.',
+    html: `<h1>Rent day, without the stress</h1>
+<p>Hi {{first_name|there}}, paying a whole year's rent at once is hard. <strong>RentSave</strong> helps you build it up bit by bit.</p>
+${box(item('🎯 Set a goal', 'Pick your rent amount and the date it is due.') +
+  item('📅 Save automatically', 'Choose daily, weekly or monthly savings that fit your income.') +
+  item('📈 Watch it grow', 'Track your progress in the app and pay your rent straight from your savings.'))}
+${button('{{app_url}}', 'Start a RentSave plan')}
+<p style="${MUTED}">You can pause or change your plan at any time.</p>`,
+  },
+  {
+    name: 'Artisans wanted (recruitment)',
+    subject: 'Get more jobs with RentCreeb, {{first_name|there}}',
+    preheader: 'Plumbers, electricians, painters, cleaners: landlords and tenants are looking for you.',
+    html: `<h1>Skilled hands needed</h1>
+<p>Landlords, estate managers and tenants on RentCreeb need reliable artisans every day. Join and start getting jobs near you.</p>
+${box(item('🔧 Jobs come to you', 'Get alerts for repair jobs in the areas you serve.') +
+  item('💰 Paid safely', 'Payment is held securely and released when the job is done.') +
+  item('⭐ Build your name', 'Good reviews bring you more work.'))}
+<p><strong>Who can join:</strong> plumbers, electricians, carpenters, painters, AC technicians, cleaners, movers and more.</p>
+${button('{{app_url}}', 'Register as an artisan')}
+<p>The RentCreeb team</p>`,
+  },
+  {
+    name: 'Upgrade your plan (agents & landlords)',
+    subject: 'Reach more tenants with a RentCreeb plan',
+    preheader: 'More listings, top placement and insights that help you let faster.',
+    html: `<h1>Let your properties faster</h1>
+<p>Hi {{first_name|there}}, a RentCreeb plan gives your listings the visibility they deserve.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px"><tr>
+<td class="rc-col" width="50%" valign="top" style="padding:0 6px 0 0">${box(item('📋 More listings', 'List every property you manage.'))}</td>
+<td class="rc-col" width="50%" valign="top" style="padding:0 0 0 6px">${box(item('🚀 Better placement', 'Show up higher in search results.'))}</td>
+</tr><tr>
+<td class="rc-col" width="50%" valign="top" style="padding:0 6px 0 0">${box(item('📊 Listing insights', 'See views, saves and enquiries.'))}</td>
+<td class="rc-col" width="50%" valign="top" style="padding:0 0 0 6px">${box(item('✅ Verified badge', 'Stand out as a trusted professional.'))}</td>
+</tr></table>
+${button('{{app_url}}', 'See plans')}
+<p style="${MUTED}">[Optional: add a limited-time offer here, e.g. "20% off your first 3 months until 31 December."]</p>`,
+  },
+  {
+    name: 'Refer a friend',
+    subject: 'Know someone looking for a home?',
+    preheader: 'Share RentCreeb with friends and family who are house hunting.',
+    html: `<h1>Share the good news</h1>
+<p>Hi {{first_name|there}}, finding a trustworthy home shouldn't be hard. If you know someone who's house hunting, letting out a property or offering repair services, tell them about RentCreeb.</p>
+${box('<p style="margin:0"><strong>Just forward this email</strong> or share the link below. [Optional: describe your referral reward here.]</p>', '#ecfdf5')}
+${button('{{app_url}}', 'Share RentCreeb')}
+<p>Thank you for helping us make renting safer for everyone.</p>
+<p>The RentCreeb team</p>`,
+  },
+  {
+    name: 'Feedback survey',
+    subject: 'Quick question, {{first_name|there}}: how are we doing?',
+    preheader: 'Two minutes of your time helps us make RentCreeb better.',
+    html: `<h1>How are we doing?</h1>
+<p>Hi {{first_name|there}}, we're building RentCreeb for you, and your opinion shapes what we do next.</p>
+<p><strong>How likely are you to recommend RentCreeb to a friend?</strong></p>
+<p style="margin:0 0 18px">${Array.from({ length: 11 }, (_, i) => `<a href="[survey link]?score=${i}" style="display:inline-block;width:30px;line-height:30px;margin:0 2px 4px 0;text-align:center;border:1px solid #d3d9e5;border-radius:6px;color:#111a33;text-decoration:none;font-weight:600">${i}</a>`).join('')}</p>
+<p style="${MUTED}">0 = not at all likely · 10 = extremely likely</p>
+${button('[survey link]', 'Take the 2-minute survey')}
+<p>Or just reply to this email. We read every answer.</p>`,
+  },
+  {
+    name: 'Moving-in checklist (tenants)',
+    subject: 'Your moving-in checklist 📦',
+    preheader: 'Everything to check before and after you get the keys.',
+    html: `<h1>Moving soon, {{first_name|there}}?</h1>
+<p>Here's a checklist to make your move smooth and protect your deposit.</p>
+<h2>Before you pay</h2>
+<ul><li>Inspect the home in person or by live video in the app.</li><li>Confirm the landlord or agent is verified.</li><li>Read the tenancy agreement and check every fee.</li></ul>
+<h2>On moving day</h2>
+<ul><li>Take dated photos of every room, meter and any damage.</li><li>Test taps, switches, sockets, locks and the water supply.</li><li>Note meter readings and keep them in the app.</li></ul>
+<h2>After you move in</h2>
+<ul><li>Report repairs through the app so there's a record.</li><li>Set a RentSave plan for next year's rent.</li></ul>
+${button('{{app_url}}', 'Open RentCreeb')}`,
+  },
+
+  // ── seasonal ──
+  {
+    name: "Season's greetings",
+    subject: "Season's greetings from RentCreeb 🎄",
+    preheader: 'Thank you for being part of RentCreeb this year.',
+    html: `<div style="text-align:center"><p style="font-size:40px;margin:0 0 8px">🎄✨</p>
+<h1>Happy holidays, {{first_name|there}}!</h1>
+<p>Thank you for being part of RentCreeb this year. Whether you found a home, let one out or fixed one up, we're grateful you trusted us.</p>
+<p>[One or two lines about what's coming in the new year.]</p>
+<p>Wishing you and your family a joyful season and a prosperous New Year.</p>
+${button('{{app_url}}', 'Visit RentCreeb')}
+<p>Warm wishes,<br>The RentCreeb team</p></div>`,
+  },
+
+  // ── service (account news: sent to every app user, even without marketing consent) ──
+  {
+    name: 'Terms & privacy update (service)',
+    subject: "We're updating our Terms and Privacy Policy",
+    preheader: 'A summary of what is changing and when.',
+    html: `${SERVICE}<h1>Updates to our terms</h1>
+<p>Hi {{first_name|there}}, we're updating our Terms of Service and Privacy Policy. The changes take effect on <strong>[date]</strong>.</p>
+<h2>What's changing</h2>
+<ul><li>[Change 1, in plain words]</li><li>[Change 2]</li><li>[Change 3]</li></ul>
+<p>You don't need to do anything. By continuing to use RentCreeb after [date], you agree to the updated terms.</p>
+${button('https://rentcreeb.com/terms', 'Read the full terms')}
+<p style="${MUTED}">Questions? Reply to this email and our team will help.</p>`,
+  },
+  {
+    name: 'Planned maintenance (service)',
+    subject: 'RentCreeb will be briefly unavailable on [date]',
+    preheader: 'Planned maintenance to make the app faster and more reliable.',
+    html: `${SERVICE}<h1>Planned maintenance</h1>
+<p>Hi {{first_name|there}}, we're making improvements to RentCreeb.</p>
+${box(item('🗓️ When', '[Day, date], from [start time] to [end time] (WAT)') + item('📱 What to expect', 'The app may be unavailable or slow during this time. Payments in progress are safe.'), '#fff7ed')}
+<p>Thank you for your patience. We'll be back before you know it.</p>
+<p>The RentCreeb team</p>`,
+  },
+  {
+    name: 'Account security tips (service)',
+    subject: 'Keep your RentCreeb account safe',
+    preheader: 'RentCreeb will never ask for your password, PIN or OTP.',
+    html: `${SERVICE}<h1>Your account, protected</h1>
+<p>Hi {{first_name|there}}, scammers sometimes pretend to be RentCreeb. Here's how to stay safe:</p>
+${box(item('🔐 We never ask for your OTP, PIN or password', 'Not by phone, chat, SMS or email. Anyone who asks is a scammer.') +
+  item('💬 Keep payments in the app', 'Never pay into a personal account because someone asked you to.') +
+  item('🔗 Check links', 'Our emails only link to rentcreeb.com and the RentCreeb app.'), '#fff7ed')}
+<p>If you notice anything strange on your account, reply to this email or contact support in the app straight away.</p>
+${button('{{app_url}}', 'Open RentCreeb')}`,
   },
 ];
