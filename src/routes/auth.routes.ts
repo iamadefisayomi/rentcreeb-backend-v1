@@ -227,7 +227,11 @@ r.post('/oauth/start', async (req, res) => {
 });
 
 r.post('/oauth/finish', async (req, res) => {
-  const b = z.object({ code: z.string().min(10).max(500), codeVerifier: z.string().regex(/^[A-Za-z0-9_~.-]{43,128}$/), source: z.enum(["app", "website", "admin"]).optional() }).parse(req.body);
+  const b = z.object({
+    code: z.string().min(10).max(500), codeVerifier: z.string().regex(/^[A-Za-z0-9_~.-]{43,128}$/), source: z.enum(["app", "website", "admin"]).optional(),
+    /** The role picked before "Continue with Google" on the website sign-up page; applied to new accounts only. */
+    role: z.enum(['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor']).optional(),
+  }).parse(req.body);
   const r1 = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/token?grant_type=pkce`, {
     method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ auth_code: b.code, code_verifier: b.codeVerifier }),
@@ -277,8 +281,11 @@ r.post('/oauth/finish', async (req, res) => {
   if (!existing.last_name && last) patch.last_name = last;
   if (!existing.avatar_url && (meta.avatar_url || meta.picture)) patch.avatar_url = meta.avatar_url ?? meta.picture;
   if (!existing.email && u.email) patch.email = u.email;
+  const isNew = (repaired || Date.now() - Date.parse(u.created_at) < 5 * 60 * 1000) && !existing.onboarding_completed;
+  // A brand-new account takes the role chosen on the sign-up page (never an admin role; existing accounts keep theirs).
+  if (isNew && b.role && existing.role !== b.role && !['admin', 'admin_manager'].includes(existing.role)) patch.role = b.role;
   const profile = Object.keys(patch).length ? unwrap(await db.from('profiles').update(patch).eq('id', u.id).select('*').single()) : existing;
-  const isNewUser = (repaired || Date.now() - Date.parse(u.created_at) < 5 * 60 * 1000) && !profile.onboarding_completed;
+  const isNewUser = isNew;
   // Google accounts created on the website: Google confirmed the email, which counts instead of a phone code there.
   if (isNewUser && b.source === "website" && !meta.signup_source) await db.auth.admin.updateUserById(u.id, { user_metadata: { ...meta, signup_source: "website" } });
   res.json({

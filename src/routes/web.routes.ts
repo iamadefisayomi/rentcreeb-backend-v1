@@ -57,6 +57,8 @@ r.post('/auth/register', limiter, async (req, res) => {
     password: passwordSchema,
     username: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/, 'Username: 3–30 letters, numbers, dots, dashes or underscores').optional(),
     accountType: z.enum(['renter', 'agent', 'landlord']).default('renter'),
+    /** Any public role (same list as the app's role picker); wins over the older accountType. */
+    role: z.enum(['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor']).optional(),
     callbackURL: z.string().max(500).optional(),
   }).parse(req.body);
   const { data: existing } = await db.from('profiles').select('id').ilike('email', like(b.email)).limit(1);
@@ -66,7 +68,7 @@ r.post('/auth/register', limiter, async (req, res) => {
     if (taken?.length) throw conflict('That username is taken', 'USERNAME_TAKEN');
   }
   const [first, ...rest] = b.name.split(/\s+/);
-  const role = b.accountType === 'renter' ? 'tenant' : b.accountType;
+  const role = b.role ?? (b.accountType === 'renter' ? 'tenant' : b.accountType);
   const { data, error } = await db.auth.admin.createUser({
     email: b.email, password: b.password, email_confirm: false,
     user_metadata: { first_name: first, last_name: rest.join(' ') || null, role, signup_source: 'website' },
