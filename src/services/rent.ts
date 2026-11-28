@@ -6,7 +6,7 @@ export type RentMethod = 'paystack' | 'bank_transfer' | 'cash' | 'cheque' | 'esc
 
 /**
  * Marks a rent instalment paid and schedules the next one. Idempotent (a paid instalment is never re-settled).
- * - Paystack / RentSave money flowed through RentCreeb, so the landlord's wallet is credited.
+ * - Paystack / RentKeepa money flowed through RentCreeb, so the landlord's wallet is credited.
  * - Manually recorded payments (bank transfer, cash, cheque, escrow) were paid to the landlord directly: no wallet credit.
  * - `amountKobo` below the instalment records a part-payment: the paid part is settled and the rest stays due.
  */

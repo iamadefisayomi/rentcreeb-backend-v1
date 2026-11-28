@@ -11,6 +11,7 @@ import { logForJob } from './maintenance';
 import { ensureConversation } from './conversations';
 import { settleBillPayment } from '../routes/bills.routes';
 import { tellParties } from './jobOrders';
+import { rentKeepaDeposited } from './rentkeepaNotify';
 import { onUtilityPayment } from './utilities';
 
 /**
@@ -93,7 +94,7 @@ async function onRent(p: any) {
 
 async function onRentSave(p: any) {
   await db.rpc('rentsave_add', { p_plan: p.rentsave_plan_id, p_amount: p.amount_kobo });
-  await notify(p.user_id, 'rentsave', 'Savings added', 'Your RentSave balance has been updated.', { planId: p.rentsave_plan_id });
+  await rentKeepaDeposited(p.user_id, p.rentsave_plan_id, Number(p.amount_kobo));
 }
 
 async function onJobEscrow(p: any) {

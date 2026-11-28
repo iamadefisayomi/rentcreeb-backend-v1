@@ -64,7 +64,7 @@ r.get('/', async (req, res) => {
     ...p,
     // Who the payment went to (the agent for an inspection), for the website's transaction cards.
     counterparty: bookings?.host ? `${bookings.host.first_name ?? ''} ${bookings.host.last_name ?? ''}`.trim() || null : null,
-    subtitle: bookings?.properties?.title ?? (p.tenancy_id ? tenTitle.get(p.tenancy_id) : null) ?? (p.job_id ? jobTitle.get(p.job_id) : null) ?? (p.purpose === 'rentsave' ? 'RentSave wallet' : null),
+    subtitle: bookings?.properties?.title ?? (p.tenancy_id ? tenTitle.get(p.tenancy_id) : null) ?? (p.job_id ? jobTitle.get(p.job_id) : null) ?? (p.purpose === 'rentsave' ? 'RentKeepa wallet' : null),
   }));
 
   let summary: { totalSpentKobo: number; thisMonthKobo: number; pendingKobo: number } | undefined;
@@ -89,7 +89,7 @@ async function ownPayment(id: string, userId: string) {
 }
 
 const who = (x: any) => (x ? `${x.first_name ?? ''} ${x.last_name ?? ''}`.trim() || null : null);
-const PURPOSE: Record<string, string> = { inspection: 'Inspection fee', rent: 'Rent payment', rentsave: 'RentSave deposit', job_escrow: 'Repair payment', job_topup: 'Repair top-up', subscription: 'Subscription', bill: 'Service charge / utility bill', utility: 'Bill payment', wallet_topup: 'Wallet top-up' };
+const PURPOSE: Record<string, string> = { inspection: 'Inspection fee', rent: 'Rent payment', rentsave: 'RentKeepa deposit', job_escrow: 'Repair payment', job_topup: 'Repair top-up', subscription: 'Subscription', bill: 'Service charge / utility bill', utility: 'Bill payment', wallet_topup: 'Wallet top-up' };
 
 /** What the payment was for, who it went to, and whether the money is still held in escrow (Figma Transaction Detail 4508:9319). */
 async function receiptContext(p: any) {

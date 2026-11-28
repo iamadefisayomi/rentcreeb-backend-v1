@@ -23,7 +23,7 @@ import { ADMIN_ROLES, limitManagers } from './admin/access';
  *   waitlist: website waitlist sign-ups (mailing contacts tagged "waitlist")
  *   scam:     scam alerts raised in chats (services/scamGuard.ts)
  *   media:    uploaded images and files with public links (Files & images)
- *   money:    finance, payments, bookings, escrow, withdrawals, subscriptions & plans, tenancies, RentSave, jobs
+ *   money:    finance, payments, bookings, escrow, withdrawals, subscriptions & plans, tenancies, RentKeepa, jobs
  */
 const r = Router();
 r.use(authenticate, requireRole(...ADMIN_ROLES), limitManagers);

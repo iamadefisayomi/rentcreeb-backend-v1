@@ -7,6 +7,7 @@ import { logger } from '../../lib/logger';
 import { notify } from '../../services/notify';
 import { confirmPayment } from '../../services/paymentProcessor';
 import { refundEscrow, releaseEscrow } from '../../services/escrow';
+import { rentKeepaInsights } from '../../services/rentkeepa';
 import { PERSON, audit, dailySeries, isUuid, like, notesFor, sendCsv, sumKobo } from './shared';
 
 const PAY_COLS = `id, purpose, reference, amount_kobo, status, channel, paid_at, created_at, booking_id, subscription_id, job_id, tenancy_id, rentsave_plan_id, user:profiles!payments_user_id_fkey(${PERSON})`;
@@ -274,7 +275,7 @@ export function mountMoney(r: Router) {
     res.json({ plan: p });
   });
 
-  // ───────── Tenancies / RentSave / jobs (oversight) ─────────
+  // ───────── Tenancies / RentKeepa / jobs (oversight) ─────────
   r.get('/tenancies', async (req, res) => {
     const { from, to } = paginate(req.query);
     const { status } = z.object({ status: z.string().optional() }).parse(req.query);
@@ -305,9 +306,39 @@ export function mountMoney(r: Router) {
     const { status } = z.object({ status: z.string().optional() }).parse(req.query);
     let q = db.from('rentsave_plans').select(`*, tenant:profiles!rentsave_plans_tenant_id_fkey(${PERSON})`, { count: 'exact' }).order('created_at', { ascending: false }).range(from, to);
     if (status) q = q.eq('status', status);
-    const [{ data, count: total, error }, all] = await Promise.all([q, db.from('rentsave_plans').select('saved_kobo, status').limit(20000)]);
+    // Aggregated, read-only metrics (RentKeepa definition §12/§16). Staff cannot change balances from here.
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const [{ data, count: total, error }, all, deps, wds] = await Promise.all([
+      q,
+      db.from('rentsave_plans').select('saved_kobo, external_saved_kobo, target_kobo, status, frequency, interval_days, target_date, created_at, contribution_kobo').limit(20000),
+      db.from('payments').select('user_id, status').eq('purpose', 'rentsave').gte('created_at', since).limit(50000),
+      db.from('rentsave_entries').select('amount_kobo').eq('kind', 'withdrawal').eq('status', 'success').gte('created_at', since).limit(50000),
+    ]);
     if (error) throw dbError(error);
-    res.json({ plans: data, total: total ?? 0, summary: { savedKobo: (all.data ?? []).reduce((t: number, p: any) => t + Number(p.saved_kobo), 0), active: (all.data ?? []).filter((p: any) => p.status === 'active').length } });
+    const plans = all.data ?? [];
+    const statuses = plans.filter((p: any) => p.status === 'active').map((p: any) => rentKeepaInsights(p).status);
+    const withDeadline = statuses.filter((st) => st !== 'no_deadline');
+    const onTrack = withDeadline.filter((st) => st === 'on_track' || st === 'ahead' || st === 'completed').length;
+    const okDeps = (deps.data ?? []).filter((p: any) => p.status === 'success');
+    res.json({
+      plans: (data ?? []).map((p: any) => ({ ...p, readiness: rentKeepaInsights(p).status })),
+      total: total ?? 0,
+      summary: {
+        savedKobo: plans.reduce((t: number, p: any) => t + Number(p.saved_kobo), 0),
+        active: plans.filter((p: any) => p.status === 'active').length,
+        completed: plans.filter((p: any) => p.status === 'completed').length,
+        paused: plans.filter((p: any) => p.status === 'paused').length,
+        goals: plans.length,
+        activeSavers30d: new Set(okDeps.map((p: any) => p.user_id)).size,
+        onTrackRate: withDeadline.length ? Math.round((onTrack / withDeadline.length) * 100) : null,
+        behind: statuses.filter((st) => st === 'behind' || st === 'overdue').length,
+        deposits30d: okDeps.length,
+        failedDeposits30d: (deps.data ?? []).filter((p: any) => p.status === 'failed').length,
+        pendingDeposits30d: (deps.data ?? []).filter((p: any) => p.status === 'pending').length,
+        withdrawals30d: (wds.data ?? []).length,
+        withdrawnKobo30d: (wds.data ?? []).reduce((t: number, w: any) => t + Number(w.amount_kobo), 0),
+      },
+    });
   });
   r.get('/jobs', async (req, res) => {
     const { from, to } = paginate(req.query);

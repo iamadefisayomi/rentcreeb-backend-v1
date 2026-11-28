@@ -36,7 +36,7 @@ npm run dev
 
 **Access levels**: `unverified` (browse) → `partially_verified` (phone OTP) → `verified` (NIN + selfie). Book / pay / review / list require `verified` (error code `VERIFICATION_REQUIRED`). 3 failed NIN attempts → `VERIFICATION_LOCKED`; `POST /verification/manual-request` then admin `POST /admin/users/:id/verify`.
 
-**Tenant** — `GET /properties` (q, area, type, minPrice, maxPrice, beds, baths, sort) · `GET /properties/:id` (+agent, review summary, similar) · `/properties/:id/nearby` · save/unsave · `POST /bookings` → Paystack → webhook → OTP SMS to tenant+host → `POST /bookings/:id/confirm` (chat unlocks, inspection code SMS’d) → host `POST /bookings/:id/validate-inspection` (escrow released to host wallet) · `POST /bookings/:id/cancel` (refund minus charge inside the cutoff window) · `POST /reviews` · `POST /reports` · `GET /dashboard/tenant` · `/rentsave` · `/maintenance` (+ `GET /maintenance/:id` repair tracking) · `/payments` history, `/payments/:id/receipt.pdf`.
+**Tenant** — `GET /properties` (q, area, type, minPrice, maxPrice, beds, baths, sort) · `GET /properties/:id` (+agent, review summary, similar) · `/properties/:id/nearby` · save/unsave · `POST /bookings` → Paystack → webhook → OTP SMS to tenant+host → `POST /bookings/:id/confirm` (chat unlocks, inspection code SMS’d) → host `POST /bookings/:id/validate-inspection` (escrow released to host wallet) · `POST /bookings/:id/cancel` (refund minus charge inside the cutoff window) · `POST /reviews` · `POST /reports` · `GET /dashboard/tenant` · RentKeepa `/rentkeepa` (same as `/rentsave`: goals with rent date, already-saved and extras, `POST /preview`, readiness insights, `POST /:id/contribute`, `POST /:id/withdraw` to wallet, `POST /:id/apply-to-rent`, `GET /:id/history` with every status; daily reminders/countdown/behind-plan job; migration 037) · `/maintenance` (+ `GET /maintenance/:id` repair tracking) · `/payments` history, `/payments/:id/receipt.pdf`.
 
 **Agent** — `GET /subscriptions/plans`, `POST /subscriptions/checkout` · `POST /properties` (pending admin approval; rejected → `PATCH` resubmits) · `GET /dashboard/agent`, `/dashboard/agent/analytics` · `/reviews/received`, `/reviews/:id/reply` · `/conversations`.
 
@@ -60,7 +60,7 @@ Error shape: `{ "error": { "code", "message", "details?" } }`. Money is always *
 ## Not built / next steps
 
 - Revised final amount on job completion (the "changes require landlord approval" screen) — only same-as-quote completion is handled.
-- RentSave payout to landlord (contributions accumulate; no disbursement endpoint yet).
+- RentKeepa Phase 2+ (product definition §15): savings-partner integration, automatic deductions, lender referral/financing. Phase 1 (goals, plans, readiness, history, withdrawals, reminders) is in place.
 - Video transcoding: videos go to Bunny Storage as-is. For adaptive streaming, move video to Bunny Stream.
 - Generate typed DB types: `npx supabase gen types typescript` and pass to `createClient<Database>`.
 - Scale: JWT is verified with `auth.getUser` (one round-trip per request). Switch to local JWKS verification (`jose`) when traffic grows. Cron jobs run in-process — run on one instance only.

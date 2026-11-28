@@ -213,7 +213,7 @@
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Escrow'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentSave']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
@@ -755,7 +755,7 @@
       return '<div class="funnel-step"><div class="funnel-bar" style="width:' + Math.max(p, 3) + '%"></div><div class="funnel-txt"><span>' + esc(s[0]) + '</span><span class="num"><b>' + num(s[1]) + '</b> <span class="faint">' + (i ? p + '%' : '') + '</span></span></div></div>';
     }).join('') + '</div>';
   }
-  var PURPOSE = { inspection: 'Inspection fees', subscription: 'Subscriptions', rent: 'Rent', rentsave: 'RentSave', job_escrow: 'Job payments', job_topup: 'Job top-ups', bill: 'Bills', utility: 'Utilities', wallet_topup: 'Wallet top-ups', nin_verification: 'NIN checks' };
+  var PURPOSE = { inspection: 'Inspection fees', subscription: 'Subscriptions', rent: 'Rent', rentsave: 'RentKeepa', job_escrow: 'Job payments', job_topup: 'Job top-ups', bill: 'Bills', utility: 'Utilities', wallet_topup: 'Wallet top-ups', nin_verification: 'NIN checks' };
   var ROLE_NAMES = { tenant: 'Tenants', landlord: 'Landlords', estate_manager: 'Estate managers', agent: 'Agents', artisan: 'Artisans', developer: 'Developers', investor: 'Investors', admin: 'Admins', admin_manager: 'Admin managers' };
   var LISTING_STATUS = { approved: ['Live', 'ok'], pending: ['Awaiting approval', 'warn'], rejected: ['Rejected', 'bad'], rented: ['Rented', 'violet'], archived: ['Archived', 'grey'], unlisted: ['Unlisted', 'grey'] };
 
@@ -1661,7 +1661,7 @@
         unsuspend: function () { act(post('/admin/users/' + u.id + '/suspend', { suspended: false }), 'Suspension lifted'); },
         delete: function () {
           form({ title: 'Delete this account permanently?', danger: true, confirm: 'Delete permanently',
-            body: 'This removes ' + plainName(u) + '\u2019s sign-in, profile, listings, chats, bookings, tenancies, jobs, reviews, documents and photos, including records shared with the other people involved. Payments and escrow records are kept without their name. This cannot be undone. It is refused while they have money in their wallet, RentSave or escrow, a pending withdrawal, an active tenancy or a paid booking.',
+            body: 'This removes ' + plainName(u) + '\u2019s sign-in, profile, listings, chats, bookings, tenancies, jobs, reviews, documents and photos, including records shared with the other people involved. Payments and escrow records are kept without their name. This cannot be undone. It is refused while they have money in their wallet, RentKeepa or escrow, a pending withdrawal, an active tenancy or a paid booking.',
             fields: [{ name: 'reason', label: 'Reason (audit log)', type: 'textarea', required: true, min: 3, placeholder: 'e.g. Data deletion request, ticket #…' }, { name: 'confirm', label: 'Type DELETE to confirm', required: true }] })
             .then(function (v) {
               if (!v) return; if (v.confirm !== 'DELETE') { toast('Type DELETE to confirm', true); return; }
@@ -1900,16 +1900,20 @@
     }).catch(fail);
   }
 
-  // ═════════ RentSave ═════════
+  // ═════════ RentKeepa ═════════
   PAGES.rentsave = function (r) {
     var tab = r.q.tab || 'all'; var page = Number(r.q.page || 1);
-    shell('rentsave', 'RentSave', 'Tenants saving towards rent.');
+    shell('rentsave', 'RentKeepa', 'Tenants saving towards rent. Read-only: balances change only through deposits, withdrawals and rent payments.');
     api('/admin/rentsave' + qs({ status: tab === 'all' ? '' : tab, page: page, limit: PAGE })).then(function (j) {
-      view('<div class="grid cols-4" style="margin-bottom:14px"><div class="card stat"><span class="n">' + naira(j.summary.savedKobo) + '</span><span class="l">Saved in total</span></div><div class="card stat"><span class="n">' + j.summary.active + '</span><span class="l">Active plans</span></div></div>' +
+      var m = j.summary; var stat = function (n, l) { return '<div class="card stat"><span class="n">' + n + '</span><span class="l">' + l + '</span></div>'; };
+      view('<div class="grid cols-4" style="margin-bottom:14px">' +
+        stat(naira(m.savedKobo), 'Saved in total') + stat(m.active, 'Active plans') + stat(m.onTrackRate == null ? '–' : m.onTrackRate + '%', 'On track (plans with a rent date)') + stat(m.behind || 0, 'Behind plan') +
+        stat(m.activeSavers30d || 0, 'Active savers, 30 days') + stat(m.completed || 0, 'Goals completed') + stat((m.deposits30d || 0) + ' / ' + (m.failedDeposits30d || 0) + ' / ' + (m.pendingDeposits30d || 0), 'Deposits ok / failed / pending, 30 days') + stat(naira(m.withdrawnKobo30d || 0), (m.withdrawals30d || 0) + ' withdrawals, 30 days') +
+        '</div>' +
         tabs([['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['completed', 'Completed']], tab, function (t) { return '/rentsave?tab=' + t; }) +
-        '<div class="card">' + table(['Tenant', 'Plan', 'Saved', 'Target', 'Contribution', 'Status', 'Target date'], j.plans, function (p) {
-          var pct = p.target_kobo ? Math.min(100, Math.round(p.saved_kobo / p.target_kobo * 100)) : 0;
-          return '<tr><td>' + userLink(p.tenant) + '</td><td>' + esc(p.name) + '</td><td class="num"><b>' + naira(p.saved_kobo) + '</b> <span class="faint">' + pct + '%</span></td><td class="num">' + naira(p.target_kobo) + '</td><td class="num">' + naira(p.contribution_kobo) + ' ' + label(p.frequency) + '</td><td>' + statusBadge(p.status) + '</td><td class="num">' + day(p.target_date) + '</td></tr>';
+        '<div class="card">' + table(['Tenant', 'Plan', 'Saved', 'Target', 'Contribution', 'Readiness', 'Status', 'Rent date'], j.plans, function (p) {
+          var pct = p.target_kobo ? Math.min(100, Math.floor((Number(p.saved_kobo) + Number(p.external_saved_kobo || 0)) / p.target_kobo * 100)) : 0;
+          return '<tr><td>' + userLink(p.tenant) + '</td><td>' + esc(p.name) + '</td><td class="num"><b>' + naira(p.saved_kobo) + '</b> <span class="faint">' + pct + '%</span></td><td class="num">' + naira(p.target_kobo) + '</td><td class="num">' + naira(p.contribution_kobo) + ' ' + label(p.frequency) + '</td><td>' + esc(label(p.readiness || '')) + '</td><td>' + statusBadge(p.status) + '</td><td class="num">' + day(p.target_date) + '</td></tr>';
         }, 'Nothing here.') + '</div>' + pager(page, j.total, r.raw));
     }).catch(fail);
   };

@@ -9,6 +9,7 @@ import { yearlyPrice } from '../routes/subscriptions.routes';
 import { getSettings } from './settings';
 import { notify } from './notify';
 import { ensureTicketConversation } from './supportChat';
+import { rentKeepaInsights } from './rentkeepa';
 import { aiEnabled, aiToolChat, type AiChatMessage, type AiTool } from '../lib/ai';
 
 /**
@@ -53,7 +54,7 @@ export const SUPPORT_HOURS = FACTS.supportHours ?? 'Mon – Sat, 8am – 8pm WAT
 const SCREENS: Record<string, string> = {
   Explore: 'search properties', Saved: 'saved properties', PropertyDetail: 'one property (params.id)',
   MyBookings: 'my inspection bookings', BookingDetail: 'one booking (params.id)',
-  RentDashboard: 'rent due and history (tenant)', RentSave: 'RentSave savings plans (tenant)', RentSaveSetup: 'start a RentSave plan (tenant)',
+  RentDashboard: 'rent due and history (tenant)', RentSave: 'RentKeepa savings plans (tenant)', RentSaveSetup: 'start a RentKeepa plan (tenant)',
   MaintenanceList: 'repair / maintenance requests', MaintenanceRequest: 'report a new repair (tenant)',
   MaintenanceTracking: 'track a repair request (tenant, params.id)', MaintenanceReview: 'review a repair request (landlord, params.id)',
   Transactions: 'payment history and receipts', WalletScreen: 'wallet balance and withdrawals (agents, landlords)', Earnings: 'earnings and withdrawals (artisans)',
@@ -131,10 +132,10 @@ const noInput = { type: 'object' as const, properties: {}, additionalProperties:
 const TOOLS: Anthropic.Tool[] = [
   { name: 'get_my_account', description: "The person's account: role, verification state and latest ID-check result, wallet balance, member since.", input_schema: noInput },
   { name: 'get_my_bookings', description: "The person's inspection bookings (as tenant, or as host for agents/landlords).", input_schema: { type: 'object', properties: { which: { type: 'string', enum: ['upcoming', 'past', 'all'], description: 'Default upcoming' } }, additionalProperties: false } },
-  { name: 'get_my_payments', description: "The person's recent payments (inspection fees, rent, RentSave, subscriptions, job escrow) with status and reference.", input_schema: noInput },
+  { name: 'get_my_payments', description: "The person's recent payments (inspection fees, rent, RentKeepa, subscriptions, job escrow) with status and reference.", input_schema: noInput },
   { name: 'get_my_wallet', description: 'Wallet balance, recent wallet transactions and withdrawals, saved bank account (agents, landlords, estate managers, artisans).', input_schema: noInput },
   { name: 'get_my_rent', description: 'Tenancies with rent due/overdue/paid: for a tenant their own rent, for a landlord their tenants.', input_schema: noInput },
-  { name: 'get_my_rentsave', description: "The person's RentSave plans: target, saved so far, frequency, status.", input_schema: noInput },
+  { name: 'get_my_rentsave', description: "The person's RentKeepa rent goals: target, saved, remaining, rent date, suggested saving and readiness (on track / behind / ahead). RentCreeb is not a lender: never promise loans or approval.", input_schema: noInput },
   { name: 'get_my_maintenance', description: 'Maintenance / repair requests the person raised (tenant) or received (landlord), with status.', input_schema: noInput },
   { name: 'get_my_jobs', description: 'Repair jobs: posted by the person (landlord) or assigned to / quoted by the person (artisan), with status.', input_schema: noInput },
   { name: 'get_my_listings', description: "Properties the person listed or manages, with status (pending review, approved, rejected with reason, paused…).", input_schema: noInput },
@@ -206,8 +207,15 @@ export async function runTool(name: string, input: any, ctx: TurnCtx): Promise<u
         unpaid: (t.rent_payments ?? []).filter((r: any) => r.status !== 'paid').map((r: any) => ({ amount: naira(r.amount_kobo), due: r.due_date, status: r.status })) }));
     }
     case 'get_my_rentsave': {
-      const { data } = await db.from('rentsave_plans').select('id, name, target_kobo, saved_kobo, contribution_kobo, frequency, target_date, status').eq('tenant_id', me).order('created_at', { ascending: false }).limit(5);
-      return (data ?? []).map((p: any) => ({ name: p.name, saved: naira(p.saved_kobo), target: naira(p.target_kobo), contribution: `${naira(p.contribution_kobo)} ${p.frequency}`, targetDate: p.target_date, status: p.status }));
+      const { data } = await db.from('rentsave_plans').select('*').eq('tenant_id', me).order('created_at', { ascending: false }).limit(5);
+      return (data ?? []).map((p: any) => {
+        const i = rentKeepaInsights(p);
+        return {
+          name: p.name, target: naira(i.targetKobo), saved: naira(i.savedKobo), remaining: naira(i.remainingKobo), progress: `${i.progressPercent}%`,
+          rentDate: p.target_date, daysRemaining: i.daysRemaining, plan: `${naira(p.contribution_kobo)} ${p.frequency}`,
+          suggested: `${naira(i.recommendedKobo)} ${i.recommendedPer}`, readiness: i.status, summary: i.message, planStatus: p.status,
+        };
+      });
     }
     case 'get_my_maintenance': {
       const { data } = await db.from('maintenance_requests').select('id, ticket_no, category, description, status, priority, rejection_reason, created_at, tenant_id, properties(title)')
@@ -264,7 +272,7 @@ export async function runTool(name: string, input: any, ctx: TurnCtx): Promise<u
 // ───────── safety net: a reply that mentions a button it didn't attach ─────────
 /** Words people (and the model) use for a screen → the screen. Checked longest first. */
 const SCREEN_WORDS: [RegExp, string][] = [
-  [/identity|verif|nin\b/i, 'NinInput'], [/rent ?save/i, 'RentSave'], [/rent collection|collect rent/i, 'RentCollection'], [/rent( dashboard)?\b/i, 'RentDashboard'],
+  [/identity|verif|nin\b/i, 'NinInput'], [/rent ?(save|keepa)/i, 'RentSave'], [/rent collection|collect rent/i, 'RentCollection'], [/rent( dashboard)?\b/i, 'RentDashboard'],
   [/booking/i, 'MyBookings'], [/message|chat/i, 'Chats'], [/wallet|withdraw/i, 'WalletScreen'], [/earning/i, 'Earnings'], [/transaction|payment history|receipt/i, 'Transactions'],
   [/maintenance|repair/i, 'MaintenanceList'], [/contact support|support/i, 'ContactSupport'], [/faq|help/i, 'HelpFaq'], [/report a bug|bug/i, 'ReportBug'],
   [/notification/i, 'NotificationSettings'], [/privacy|my data/i, 'PrivacySettings'], [/personal info|profile/i, 'PersonalInfo'], [/password|security/i, 'PasswordSecurity'],
@@ -458,7 +466,7 @@ export async function handOverToHuman(user: Profile, conversationId: string, rea
 export function suggestionsFor(role: string): string[] {
   const common = ['How do I verify my identity?', 'Is my money safe on RentCreeb?'];
   const byRole: Record<string, string[]> = {
-    tenant: ['Find me a 2-bedroom in Yaba under ₦2m', 'What happens after I book an inspection?', 'When is my next rent due?', 'How does RentSave work?'],
+    tenant: ['Find me a 2-bedroom in Yaba under ₦2m', 'What happens after I book an inspection?', 'When is my next rent due?', 'How does RentKeepa work?'],
     agent: ['Why is my listing still pending?', 'Which plan should I pick?', 'How do I withdraw my earnings?', 'How do inspections and OTPs work?'],
     landlord: ['How do I add a tenant?', 'Who owes me rent?', 'How do repair jobs and artisan payments work?', 'How do I record a cash payment?'],
     estate_manager: ['How do I add a tenant?', 'Who owes rent this month?', 'How do repair jobs work?', 'How do I renew a lease?'],

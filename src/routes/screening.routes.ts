@@ -23,7 +23,7 @@ export const SHARED_ITEMS = [
   'Whether your identity (NIN) and phone number are verified',
   'Your rental history on RentCreeb: how many tenancies, how long, and if any ended early',
   'Your rent payment record: payments made on time, late, and anything overdue now (amounts are not shown)',
-  'Whether you are saving towards rent with RentSave (balances are not shown)',
+  'Whether you are saving towards rent with RentKeepa (balances are not shown)',
   'How many inspections you completed, and any upheld complaints against you',
 ];
 

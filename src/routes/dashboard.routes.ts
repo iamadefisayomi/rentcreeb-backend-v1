@@ -4,6 +4,7 @@ import PDFDocument from 'pdfkit';
 import { db } from '../lib/supabase';
 import { authenticate, requireRole } from '../middleware/auth';
 import { fullName, uuid } from '../lib/common';
+import { rentKeepaInsights } from '../services/rentkeepa';
 import { currentMonth, financeOverview, maintenanceReport, rentCollection, transactions } from '../services/finance';
 
 const r = Router();
@@ -17,7 +18,7 @@ function lastMonths(n: number) {
 const monthStart = () => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); return d.toISOString(); };
 
 /** Tenant: rent tracking, savings overview, open maintenance, recent transactions. */
-/** Tenant dashboard (Figma "Tenant Dashboard" 4502:3290): rent, RentSave, upcoming inspections, maintenance, transactions. */
+/** Tenant dashboard (Figma "Tenant Dashboard" 4502:3290): rent, RentKeepa, upcoming inspections, maintenance, transactions. */
 r.get('/tenant', requireRole('tenant'), async (req, res) => {
   const uid = req.user.id;
   const [tenancies, plans, maint, tx, bookings] = await Promise.all([
@@ -41,8 +42,11 @@ r.get('/tenant', requireRole('tenant'), async (req, res) => {
       };
     }),
     savings: {
-      totalSavedKobo: sum(planRows, (p) => Number(p.saved_kobo)), targetKobo: sum(planRows, (p) => Number(p.target_kobo)),
-      frequency: planRows[0]?.frequency ?? null, plans: planRows,
+      // RentKeepa progress counts money saved elsewhere too (definition §5.1); each plan carries its readiness.
+      totalSavedKobo: sum(planRows, (p) => Number(p.saved_kobo) + Number(p.external_saved_kobo ?? 0)), heldKobo: sum(planRows, (p) => Number(p.saved_kobo)),
+      targetKobo: sum(planRows, (p) => Number(p.target_kobo)),
+      frequency: planRows[0]?.frequency ?? null,
+      plans: planRows.map((p: any) => { const i = rentKeepaInsights(p); return { ...p, saved_kobo: i.savedKobo, readiness: i.status, daysRemaining: i.daysRemaining, recommendedKobo: i.recommendedKobo }; }),
     },
     openMaintenance: (maint.data ?? []).map((m: any) => {
       const job = (m.jobs ?? [])[0];

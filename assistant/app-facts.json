@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-20T01:05:38.491Z",
+  "generatedAt": "2026-11-28T16:52:02.163Z",
   "appVersion": "1.0.0",
   "supportHours": "Mon – Sat, 8am – 8pm WAT",
   "faq": [
@@ -63,15 +63,35 @@
       ]
     },
     {
-      "topic": "RentSave",
+      "topic": "RentKeepa",
       "items": [
         {
-          "q": "What is RentSave?",
-          "a": "RentSave helps you save towards your next rent in small, scheduled amounts so you are not caught out when rent is due."
+          "q": "What is RentKeepa?",
+          "a": "RentKeepa is RentCreeb’s rent savings and planning tool. Most people earn monthly but pay rent yearly; RentKeepa turns that large payment into a structured savings plan so you can prepare all year instead of scrambling when rent is due."
         },
         {
-          "q": "Can I withdraw my RentSave early?",
-          "a": "You can pause or withdraw from the RentSave screen. Any conditions that apply are shown before you confirm."
+          "q": "How do I start?",
+          "a": "Create a rent goal: enter your rent, how often you pay it, your next rent date, anything you have already saved and any extras (moving costs, agency or legal fees, deposit, emergencies). RentKeepa works out your target, what is left and how much to save daily, weekly, monthly or on a custom schedule."
+        },
+        {
+          "q": "What if my income is irregular?",
+          "a": "Choose Flexible and deposit any amount whenever you have money. RentKeepa shows how far you are from your target and suggests a monthly amount to stay on track."
+        },
+        {
+          "q": "What does “On track” or “Behind plan” mean?",
+          "a": "RentKeepa compares what you have saved with where you should be by now to reach your target by your rent date, and how consistently you save. If you fall behind it tells you honestly and shows how much to save from now to catch up; you can raise your contribution, add a one-off deposit or adjust your goal."
+        },
+        {
+          "q": "Can I withdraw my savings?",
+          "a": "Yes. Withdraw moves money from RentKeepa to your RentCreeb wallet, and from there you can send it to your bank. You can also pause your plan; your balance stays safe."
+        },
+        {
+          "q": "Can I pay rent with my savings?",
+          "a": "Yes. When rent is due on a tenancy in RentCreeb, tap Pay Rent with RentKeepa to apply all or part of your balance."
+        },
+        {
+          "q": "Is RentKeepa a loan?",
+          "a": "No. RentKeepa is a savings tool and RentCreeb is not a lender. In future, eligible savers may be able to explore rent financing from a licensed partner. The partner alone decides eligibility and terms, approval is never guaranteed, and we only share your savings information with them if you ask and consent."
         }
       ]
     },
@@ -109,11 +129,21 @@
   "listing": {
     "types": [
       "apartment",
-      "duplex",
-      "bungalow",
-      "studio",
-      "terrace",
+      "mini-flat",
       "self-contain",
+      "room-and-parlour",
+      "studio",
+      "shared-apartment",
+      "serviced-apartment",
+      "duplex",
+      "semi-detached-duplex",
+      "detached-duplex",
+      "terrace",
+      "townhouse",
+      "bungalow",
+      "maisonette",
+      "penthouse",
+      "mansion",
       "commercial",
       "land"
     ],
@@ -172,6 +202,10 @@
     "CookiePreferences",
     "CurrencySettings",
     "DeleteAccount",
+    "DevLeadsFor",
+    "DevProjectEdit",
+    "DevProjectManage",
+    "DeveloperTabs",
     "Documents",
     "Earnings",
     "Explore",
@@ -180,16 +214,21 @@
     "Home",
     "InspectionOtp",
     "InspectionReport",
+    "InvestProjects",
+    "InvestorTabs",
     "JobDetail",
     "Jobs",
     "LandlordJob",
     "LandlordReports",
     "LandlordTabs",
     "LanguageSettings",
+    "Leads",
     "LeaseAgreement",
     "LeaveReview",
     "LegalDoc",
+    "ListingInsights",
     "Listings",
+    "LocationPicker",
     "MaintenanceList",
     "MaintenanceReports",
     "MaintenanceRequest",
@@ -208,8 +247,11 @@
     "PaymentWebView",
     "PersonalInfo",
     "Plans",
+    "Portfolio",
     "PrivacySettings",
     "Profile",
+    "ProjectDetail",
+    "Projects",
     "Properties",
     "PropertyDetail",
     "PropertyManage",
@@ -221,6 +263,7 @@
     "RentCollection",
     "RentDashboard",
     "RentInstalments",
+    "RentRules",
     "RentSave",
     "RentSavePay",
     "RentSaveSetup",
@@ -250,6 +293,9 @@
     "TodaysInspections",
     "TransactionDetail",
     "Transactions",
+    "Utilities",
+    "UtilityPay",
+    "UtilityReceipt",
     "ValidateInspection",
     "Verifying",
     "WalletScreen"
@@ -273,6 +319,20 @@
       "Home",
       "Listings",
       "Bookings",
+      "Chats",
+      "Profile"
+    ],
+    "developer": [
+      "Home",
+      "Projects",
+      "Leads",
+      "Chats",
+      "Profile"
+    ],
+    "investor": [
+      "Home",
+      "Explore",
+      "Portfolio",
       "Chats",
       "Profile"
     ],

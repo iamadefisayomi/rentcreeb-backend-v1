@@ -130,6 +130,7 @@ v1.use('/developer', developerRouter);
 v1.use('/investor', investorRouter);
 v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, internet, exam PINs (VTpass)
   v1.use('/rentsave', rentsaveRoutes);
+  v1.use('/rentkeepa', rentsaveRoutes); // same API under the product name
   v1.use('/maintenance', maintenanceRoutes);
   v1.use('/jobs', jobsRoutes);
   v1.use('/artisan', artisanRoutes);

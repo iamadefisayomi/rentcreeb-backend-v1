@@ -29,7 +29,7 @@ Anyone without the admin role is refused, both in the page and by the API. You c
 Users → person → Actions → **Delete permanently** (full admins only; needs migration `031_admin_delete_user.sql`). You type `DELETE` and a reason.
 It removes the sign-in, profile, listings, chats, bookings, tenancies, maintenance requests, jobs, reviews, documents and uploaded photos,
 including records shared with the other people involved. Payments and escrow rows are kept with the user unlinked, so finance totals don't change.
-It runs as one database transaction and is refused while money is in motion: a wallet or RentSave balance, held escrow, a pending withdrawal,
+It runs as one database transaction and is refused while money is in motion: a wallet or RentKeepa balance, held escrow, a pending withdrawal,
 an active tenancy, or a paid or confirmed booking. Full admins can't be deleted until their role is changed. The audit log keeps the name, email, phone and reason.
 "Close account (anonymise)" is still there for when you want to keep the history.
 
@@ -39,7 +39,7 @@ Role `admin_manager` (needs migration `030_admin_manager_role.sql`) is for staff
 Create one with `node scripts/create-admin-manager.mjs --email person@example.com --first Ada --last Obi`, or from Users → Change role → Admin manager.
 
 - **Can:** overview (without money figures), search, ID verification, listings, artisans, reports, scam alerts, reviews, support chat, app feedback,
-  users (view, edit profile, verify, suspend non-staff, message, password reset email), internal notes, waitlist (view), bookings / tenancies / jobs / RentSave (view only).
+  users (view, edit profile, verify, suspend non-staff, message, password reset email), internal notes, waitlist (view), bookings / tenancies / jobs / RentKeepa (view only).
 - **Can't:** finance, payments, escrow, withdrawals, subscriptions & plans, wallet credit/debit, cancelling or completing bookings, closing accounts, CSV exports,
   changing roles, editing or suspending other admins, reading private conversations, mailing, AI assistant setup, system & settings, announcements, audit log.
 
@@ -65,7 +65,7 @@ The API enforces this with an allow-list in `src/routes/admin/access.ts` (new ad
 | **Escrow** | Release to the payee, or refund the payer in full or in part |
 | **Withdrawals** | Resolve ones stuck at pending: mark sent, or failed (money goes back to the wallet) |
 | **Subscriptions & plans** | Edit or create plans (price, period, listing limit, on sale); extend, cancel or give plans |
-| **Tenancies / Jobs / RentSave** | Oversight: leases with overdue rent, rent history, maintenance; jobs with quotes, escrow, photos and chat; savings plans |
+| **Tenancies / Jobs / RentKeepa** | Oversight: leases with overdue rent, rent history, maintenance; jobs with quotes, escrow, photos and chat; savings plans |
 | **Announcements** | Send a notification (and optional email) to everyone or chosen roles / verification states, with a recipient count first; history |
 | **Audit log** | Every admin action, filterable by type or target |
 

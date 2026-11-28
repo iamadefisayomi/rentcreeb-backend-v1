@@ -161,16 +161,17 @@ ${button('{{app_url}}', 'Get RentCreeb')}
 
   // ── product promotion ──
   {
-    name: 'RentSave: save towards your rent',
-    subject: 'Never scramble for rent again',
-    preheader: 'Put a little aside each week with RentSave and be ready when rent is due.',
-    html: `<h1>Rent day, without the stress</h1>
-<p>Hi {{first_name|there}}, paying a whole year's rent at once is hard. <strong>RentSave</strong> helps you build it up bit by bit.</p>
-${box(item('🎯 Set a goal', 'Pick your rent amount and the date it is due.') +
-  item('📅 Save automatically', 'Choose daily, weekly or monthly savings that fit your income.') +
-  item('📈 Watch it grow', 'Track your progress in the app and pay your rent straight from your savings.'))}
-${button('{{app_url}}', 'Start a RentSave plan')}
-<p style="${MUTED}">You can pause or change your plan at any time.</p>`,
+    name: 'RentKeepa: save towards your rent',
+    subject: 'Rent smarter. Save consistently. Stay housed.',
+    preheader: 'RentKeepa turns your yearly rent into a simple savings plan, so rent day comes without the scramble.',
+    html: `<h1>Prepare for rent, one step at a time</h1>
+<p>Hi {{first_name|there}}, most of us earn monthly but pay rent yearly. <strong>RentKeepa</strong> by RentCreeb turns that big payment into a structured savings plan, so you are ready before rent is due.</p>
+${box(item('🎯 Set a rent goal', 'Your rent, your renewal date, anything you have already saved and extras like moving or agency fees.') +
+  item('🧮 Get a plan that fits your income', 'Save daily, weekly, monthly, on your own schedule, or whenever you have money. We work out the amount.') +
+  item('📈 Track your readiness', 'See what is saved, what is left and whether you are on track, with friendly reminders along the way.') +
+  item('🏠 Pay your rent', 'Apply your savings to rent when it is due, or move them to your wallet any time.'))}
+${button('{{app_url}}', 'Create my rent goal')}
+<p style="${MUTED}">RentKeepa is a savings tool, not a loan, and RentCreeb is not a lender. You can pause or change your plan at any time.</p>`,
   },
   {
     name: 'Artisans wanted (recruitment)',
@@ -235,7 +236,7 @@ ${button('[survey link]', 'Take the 2-minute survey')}
 <h2>On moving day</h2>
 <ul><li>Take dated photos of every room, meter and any damage.</li><li>Test taps, switches, sockets, locks and the water supply.</li><li>Note meter readings and keep them in the app.</li></ul>
 <h2>After you move in</h2>
-<ul><li>Report repairs through the app so there's a record.</li><li>Set a RentSave plan for next year's rent.</li></ul>
+<ul><li>Report repairs through the app so there's a record.</li><li>Set a RentKeepa plan for next year's rent.</li></ul>
 ${button('{{app_url}}', 'Open RentCreeb')}`,
   },
 
