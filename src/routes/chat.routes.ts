@@ -31,23 +31,26 @@ async function attachContext(out: { contextType: string; contextId: string }[]) 
   const sIds = out.filter((c) => c.contextType === 'support').map((c) => c.contextId);
   const pIds = out.filter((c) => c.contextType === 'property').map((c) => c.contextId);
   const dIds = out.filter((c) => c.contextType === 'project').map((c) => c.contextId);
-  if (dIds.length) {
-    const { data: projs } = await db.from('dev_projects').select('id, name, area, city, status, images').in('id', dIds);
+  // Every lookup below is independent: run them all at once.
+  const [projRes, propRes, bks, jbs, tks] = await Promise.all([
+    dIds.length ? db.from('dev_projects').select('id, name, area, city, status, images').in('id', dIds) : Promise.resolve({ data: [] as any[] }),
+    pIds.length ? db.from('properties').select('id, title, area, slug, property_media(url, position)').in('id', pIds) : Promise.resolve({ data: [] as any[] }),
+    bIds.length ? db.from('bookings').select('id, status, scheduled_at, properties(id, title, area, property_media(url, position))').in('id', bIds) : Promise.resolve({ data: [] as any[] }),
+    jIds.length ? db.from('jobs').select('id, status, title, properties(id, title, area)').in('id', jIds) : Promise.resolve({ data: [] as any[] }),
+    sIds.length ? db.from('support_tickets').select('id, status, subject, category, created_at').in('id', sIds) : Promise.resolve({ data: [] as any[] }),
+  ]);
+  {
+    const projs = projRes.data;
     for (const x of (projs ?? []) as any[]) for (const c of out as any[]) if (c.contextType === 'project' && c.contextId === x.id)
       c.context = { id: x.id, kind: 'project', status: x.status, title: x.name, area: [x.area, x.city].filter(Boolean).join(', '), propertyId: null, projectId: x.id, date: null, cover: x.images?.[0] ?? null };
   }
-  if (pIds.length) {
-    const { data: props } = await db.from('properties').select('id, title, area, slug, property_media(url, position)').in('id', pIds);
+  {
+    const props = propRes.data;
     for (const x of (props ?? []) as any[]) {
       const cover = [...(x.property_media ?? [])].sort((m: any, n: any) => m.position - n.position)[0]?.url ?? null;
       for (const c of out as any[]) if (c.contextType === 'property' && c.contextId === x.id) c.context = { id: x.id, kind: 'property', status: 'enquiry', title: x.title, area: x.area, propertyId: x.id, slug: x.slug ?? null, date: null, cover };
     }
   }
-  const [bks, jbs, tks] = await Promise.all([
-    bIds.length ? db.from('bookings').select('id, status, scheduled_at, properties(id, title, area, property_media(url, position))').in('id', bIds) : Promise.resolve({ data: [] as any[] }),
-    jIds.length ? db.from('jobs').select('id, status, title, properties(id, title, area)').in('id', jIds) : Promise.resolve({ data: [] as any[] }),
-    sIds.length ? db.from('support_tickets').select('id, status, subject, category, created_at').in('id', sIds) : Promise.resolve({ data: [] as any[] }),
-  ]);
   const ctx = new Map<string, any>();
   for (const x of (bks.data ?? []) as any[]) {
     const cover = [...(x.properties?.property_media ?? [])].sort((m: any, n: any) => m.position - n.position)[0]?.url ?? null;
@@ -61,14 +64,27 @@ async function attachContext(out: { contextType: string; contextId: string }[]) 
 
 /** Conversations exist only after a booking is confirmed or a job is assigned. */
 r.get('/', async (req, res) => {
-  const { data: convs } = await db.from('conversations').select(
-    '*, a:profiles!conversations_participant_a_fkey(id, first_name, last_name, avatar_url), b:profiles!conversations_participant_b_fkey(id, first_name, last_name, avatar_url)')
-    .or(`participant_a.eq.${req.user.id},participant_b.eq.${req.user.id}`);
+  // The conversations and (migration 042) every last message + unread count, in two parallel calls.
+  const [{ data: convs }, inbox] = await Promise.all([
+    db.from('conversations').select(
+      '*, a:profiles!conversations_participant_a_fkey(id, first_name, last_name, avatar_url), b:profiles!conversations_participant_b_fkey(id, first_name, last_name, avatar_url)')
+      .or(`participant_a.eq.${req.user.id},participant_b.eq.${req.user.id}`),
+    db.rpc('chat_inbox', { p_user: req.user.id }),
+  ]);
+  const summary = new Map<string, { last: any; unread: number }>(
+    inbox.error ? [] : ((inbox.data ?? []) as any[]).map((x) => [x.conversation_id, { last: x.last_message, unread: x.unread }]));
   const out = await Promise.all((convs ?? []).map(async (c: any) => {
-    const { data: last } = await db.from('messages').select('*').eq('conversation_id', c.id).order('created_at', { ascending: false }).limit(1).maybeSingle();
-    const { count } = await db.from('messages').select('id', { count: 'exact', head: true }).eq('conversation_id', c.id).neq('sender_id', req.user.id).is('read_at', null);
+    let s = summary.get(c.id);
+    if (!s) {
+      // Before migration 042: the two lookups per conversation, side by side.
+      const [{ data: last }, { count }] = await Promise.all([
+        db.from('messages').select('*').eq('conversation_id', c.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        db.from('messages').select('id', { count: 'exact', head: true }).eq('conversation_id', c.id).neq('sender_id', req.user.id).is('read_at', null),
+      ]);
+      s = { last, unread: count ?? 0 };
+    }
     const other = c.context_type === 'support' ? SUPPORT_PERSON : c.participant_a === req.user.id ? c.b : c.a;
-    return { id: c.id, contextType: c.context_type, contextId: c.context_id, other, closed: !!c.closed_at, lastMessage: last, unreadCount: count ?? 0 };
+    return { id: c.id, contextType: c.context_type, contextId: c.context_id, other, closed: !!c.closed_at, lastMessage: s.last ?? null, unreadCount: s.unread ?? 0 };
   }));
   await attachContext(out);
   out.sort((x, y) => (y.lastMessage?.created_at ?? '').localeCompare(x.lastMessage?.created_at ?? ''));

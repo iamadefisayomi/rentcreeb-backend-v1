@@ -126,6 +126,8 @@ r.get('/orders', async (req, res) => {
   let q = db.from('utility_orders').select(ORDER_COLS).eq('user_id', req.user.id).neq('status', 'cancelled').order('created_at', { ascending: false }).limit(100);
   if (category) q = q.eq('category', category);
   const { data, error } = await q;
+  // Before migration 026 there's no order history yet: an empty list, not an error on the Pay Bills screen.
+  if (error && ['PGRST205', '42P01'].includes(error.code ?? '')) return res.json({ orders: [] });
   if (error) throw dbError(error);
   // A card order whose checkout was abandoned stays "awaiting_payment": hide those after a day.
   const stale = Date.now() - 864e5;

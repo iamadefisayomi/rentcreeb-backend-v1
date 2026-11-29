@@ -110,9 +110,13 @@ async function keepForReview(userId: string, file: Express.Multer.File | undefin
 }
 
 r.get('/status', async (req, res) => {
-  const used = await failedAttempts(req.user.id);
-  const { count: inReview } = await db.from('verifications').select('id', { count: 'exact', head: true }).eq('user_id', req.user.id).eq('status', 'manual_review');
   const fee = feeKobo();
+  // Independent reads, side by side.
+  const [used, { count: inReview }, paidChecks] = await Promise.all([
+    failedAttempts(req.user.id),
+    db.from('verifications').select('id', { count: 'exact', head: true }).eq('user_id', req.user.id).eq('status', 'manual_review'),
+    fee ? unusedCredits(req.user.id) : Promise.resolve(0),
+  ]);
   res.json({
     status: req.user.verification_status,
     inReview: (inReview ?? 0) > 0,
@@ -120,7 +124,7 @@ r.get('/status', async (req, res) => {
     // With a fee, every check is paid for, so there is no attempt cap.
     attemptsUsed: used, attemptsRemaining: fee ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - used),
     // feeKobo 0 = free. paidChecks = checks paid for but not used yet (a check the provider couldn't run is given back).
-    fee: { feeKobo: fee, paidChecks: fee ? await unusedCredits(req.user.id) : 0 },
+    fee: { feeKobo: fee, paidChecks },
   });
 });
 

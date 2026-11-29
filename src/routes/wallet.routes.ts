@@ -21,15 +21,23 @@ r.use(authenticate, moneyLimit);
 
 r.get('/', async (req, res) => {
   const { from, to } = paginate(req.query);
-  const wallet = (await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).single()).data;
-  const { data: held } = await db.from('escrows').select('amount_kobo, fee_kobo').eq('payee_id', req.user.id).eq('status', 'held');
+  // Independent reads: one round trip instead of four.
+  const [{ data: wallet }, { data: held }, { data: txs }, { data: bank }] = await Promise.all([
+    db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle(),
+    db.from('escrows').select('amount_kobo, fee_kobo').eq('payee_id', req.user.id).eq('status', 'held'),
+    db.from('wallet_transactions').select('*').eq('user_id', req.user.id).order('created_at', { ascending: false }).range(from, to),
+    db.from('bank_accounts').select('bank_name, account_number, account_name').eq('user_id', req.user.id).maybeSingle(),
+  ]);
   const escrowKobo = (held ?? []).reduce((s, e) => s + Number(e.amount_kobo) - Number(e.fee_kobo), 0);
-  const { data: txs } = await db.from('wallet_transactions').select('*').eq('user_id', req.user.id).order('created_at', { ascending: false }).range(from, to);
-  const bank = (await db.from('bank_accounts').select('bank_name, account_number, account_name').eq('user_id', req.user.id).maybeSingle()).data;
   res.json({ availableKobo: wallet?.available_kobo ?? 0, inEscrowKobo: escrowKobo, bankAccount: bank, transactions: txs });
 });
 
-r.get('/banks', async (_req, res) => res.json({ banks: await paystack.listBanks() }));
+// Nigeria's bank list barely changes: ask Paystack at most every 12 hours (a failed fetch isn't cached).
+let banksCache: { at: number; banks: { name: string; code: string }[] } | null = null;
+r.get('/banks', async (_req, res) => {
+  if (!banksCache || Date.now() - banksCache.at > 12 * 3600_000) banksCache = { at: Date.now(), banks: await paystack.listBanks() };
+  res.set('Cache-Control', 'private, max-age=3600').json({ banks: banksCache.banks });
+});
 
 /**
  * Add money to the wallet (any role). Card / bank transfer / USSD through Paystack; the wallet is credited when the

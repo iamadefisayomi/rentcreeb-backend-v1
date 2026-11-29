@@ -146,6 +146,20 @@ async function assertCanList(user: Profile) {
     throw forbidden(`Your ${ent.plan?.name ?? ''} plan allows ${ent.listingLimit} active listings. Upgrade to add more.`.replace('  ', ' '), 'LISTING_LIMIT_REACHED');
 }
 
+/** Agents whose plan lapsed with no active one: their listings are hidden from search. Cached for 60 s. */
+let lapsedCache: { at: number; ids: string[] } | null = null;
+async function lapsedOwners(): Promise<string[]> {
+  if (lapsedCache && Date.now() - lapsedCache.at < 60_000) return lapsedCache.ids;
+  const [{ data: lapsed, error: e1 }, { data: active, error: e2 }] = await Promise.all([
+    db.from('subscriptions').select('agent_id').eq('status', 'expired'),
+    db.from('subscriptions').select('agent_id').eq('status', 'active').gt('expires_at', new Date().toISOString()),
+  ]);
+  const activeSet = new Set((active ?? []).map((s) => s.agent_id));
+  const ids = [...new Set((lapsed ?? []).map((s) => s.agent_id))].filter((id) => !activeSet.has(id));
+  if (!e1 && !e2) lapsedCache = { at: Date.now(), ids }; // don't remember a failed read
+  return ids;
+}
+
 // ── Search & discovery (public) ──
 r.get('/', async (req, res) => {
   const { from, to, page, limit } = paginate(req.query);
@@ -169,11 +183,8 @@ r.get('/', async (req, res) => {
   const term = q.q?.replace(/[,()*:\%."]/g, ' ').trim().slice(0, 80);
   const list = (v?: string) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20) : []);
 
-  // Hide listings whose agent subscription has lapsed.
-  const { data: lapsed } = await db.from('subscriptions').select('agent_id').eq('status', 'expired');
-  const { data: active } = await db.from('subscriptions').select('agent_id').eq('status', 'active').gt('expires_at', new Date().toISOString());
-  const activeSet = new Set((active ?? []).map((s) => s.agent_id));
-  const hidden = [...new Set((lapsed ?? []).map((s) => s.agent_id))].filter((id) => !activeSet.has(id));
+  // Hide listings whose agent subscription has lapsed (same answer for every search: cached for a minute).
+  const hidden = await lapsedOwners();
 
   const cols = q.withOwner === 'true' ? `${CARD}, owner:profiles!properties_owner_id_fkey(id, first_name, last_name, avatar_url, username, role, nin_verified, rating_avg)` : CARD;
   let query = db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved');

@@ -40,4 +40,6 @@ alter table utility_orders enable row level security; -- server-only (service ro
 alter table payments add column if not exists utility_order_id uuid references utility_orders(id) on delete set null;
 alter table payments drop constraint if exists payments_purpose_check;
 alter table payments add constraint payments_purpose_check
-  check (purpose in ('inspection', 'subscription', 'rent', 'rentsave', 'job_escrow', 'job_topup', 'bill', 'utility'));
+  -- Full current list (027 added wallet_topup, 035 added nin_verification): this migration was applied after them,
+  -- so it must not drop those types.
+  check (purpose in ('inspection', 'subscription', 'rent', 'rentsave', 'job_escrow', 'job_topup', 'bill', 'utility', 'wallet_topup', 'nin_verification'));
