@@ -12,6 +12,7 @@ import { markWaitlistContacted, sendWaitlistWelcome } from '../services/mailing'
 import { isWebUrl, makeLinkToken, readLinkToken } from '../lib/webAuth';
 import { aiChat, aiEnabled } from '../lib/ai';
 import { giveBackAiQuota, takeAiQuota } from '../services/aiQuota';
+import { sendPasswordReset } from '../services/passwordReset';
 
 /**
  * Endpoints only the rentcreeb.com website needs. The website signs people up with email + password (no phone),
@@ -105,16 +106,9 @@ r.post('/auth/resend-confirmation', limiter, async (req, res) => {
 // ── Password reset by email link (always 200, so it never reveals which emails have accounts) ──
 r.post('/auth/forgot-password', limiter, async (req, res) => {
   const { email, redirectTo } = z.object({ email: z.string().trim().email().toLowerCase(), redirectTo: z.string().max(500).optional() }).parse(req.body);
+  void redirectTo; // reset links always go to RESET_LINK_URL (the website's reset page), whatever page asked
   const { data: p } = await db.from('profiles').select('id, first_name').ilike('email', like(email)).maybeSingle();
-  if (p) {
-    const { data: u } = await db.auth.admin.getUserById(p.id);
-    if (u.user) {
-      const token = makeLinkToken('reset', p.id, 3600, u.user.updated_at ?? '');
-      const base = redirectTo && isWebUrl(redirectTo) ? redirectTo : `${env.WEB_BASE_URL}/reset/password/new`;
-      const link = `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
-      await sendEmail(email, 'Reset your password', emailHtml(p.first_name ?? '', 'Click the button below to choose a new password. The link expires in one hour.', link, 'Reset password'));
-    }
-  }
+  if (p) await sendPasswordReset(p.id, email, p.first_name);
   res.json({ status: true, message: 'If an account exists, a reset link has been sent.' });
 });
 

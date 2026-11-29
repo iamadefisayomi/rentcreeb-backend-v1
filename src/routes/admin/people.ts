@@ -14,6 +14,7 @@ import { purgeVerificationEvidence } from '../../services/verificationEvidence';
 import { assertNinAvailable, releaseOtherClaims } from '../../services/ninClaim';
 import { PERSON, audit, count, decision, like, notesFor, sendCsv } from './shared';
 import { assertFullAdmin } from './access';
+import { sendPasswordReset } from '../../services/passwordReset';
 
 const ROLES = ['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor', 'admin_manager', 'admin'] as const;
 const USER_COLS = 'id, first_name, last_name, email, phone, role, avatar_url, phone_verified, nin_verified, is_suspended, deleted_at, rating_avg, rating_count, created_at';
@@ -269,10 +270,9 @@ export function mountPeople(r: Router) {
 
   r.post('/users/:id/password-reset', async (req, res) => {
     const id = uuid.parse(req.params.id);
-    const { data: p } = await db.from('profiles').select('email').eq('id', id).maybeSingle();
+    const { data: p } = await db.from('profiles').select('email, first_name').eq('id', id).maybeSingle();
     if (!p?.email) throw badRequest('This account has no email address');
-    const { error } = await anonClient().auth.resetPasswordForEmail(p.email, { redirectTo: env.PASSWORD_RESET_REDIRECT_URL });
-    if (error) throw badRequest(error.message);
+    if (!(await sendPasswordReset(id, p.email, p.first_name))) throw badRequest('The reset email could not be sent. Check the email settings (RESEND_API_KEY).');
     await audit(req, 'user.password_reset', 'user', id);
     res.status(204).end();
   });

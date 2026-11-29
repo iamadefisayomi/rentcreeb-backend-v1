@@ -11,6 +11,7 @@ import { logger } from '../lib/logger';
 import { isWebUrl, verifyBetterAuthHash } from '../lib/webAuth';
 import { finishSignInChallenge, methodAvailable, maskEmail, maskPhone, destinationOf, resendSignInCode, sendTwoFactorCode, startSignInChallenge } from '../services/twoFactor';
 import { securityAlert } from '../services/notify';
+import { sendPasswordReset } from '../services/passwordReset';
 
 /**
  * Accounts imported from the old website keep their password: if Supabase rejects it and the account still has an
@@ -307,12 +308,11 @@ r.post('/oauth/finish', async (req, res) => {
 /** Always 200 to avoid leaking which accounts exist. Supabase emails the reset link (configure Resend SMTP in Supabase). */
 r.post('/forgot-password', async (req, res) => {
   const { identifier } = z.object({ identifier: z.string().min(3) }).parse(req.body);
-  let email: string | null = identifier.includes('@') ? identifier.toLowerCase() : null;
-  if (!email) {
-    const { data } = await db.from('profiles').select('email').eq('phone', phoneSchema.parse(identifier)).maybeSingle();
-    email = data?.email ?? null;
-  }
-  if (email) await anonClient().auth.resetPasswordForEmail(email, { redirectTo: env.PASSWORD_RESET_REDIRECT_URL });
+  // Email or phone. Same answer either way, so it never reveals which accounts exist.
+  const { data: p } = identifier.includes('@')
+    ? await db.from('profiles').select('id, email, first_name').ilike('email', identifier.trim().toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c)).maybeSingle()
+    : await db.from('profiles').select('id, email, first_name').eq('phone', phoneSchema.parse(identifier)).maybeSingle();
+  if (p?.email) await sendPasswordReset(p.id, p.email, p.first_name);
   res.json({ message: 'If an account exists, a reset link has been sent.' });
 });
 
