@@ -3,8 +3,8 @@ import { env } from '../config/env';
 import { db } from './supabase';
 import { HttpError } from './errors';
 
-export type OtpPurpose = 'phone_verify' | 'booking_confirm' | 'booking_inspection';
-const TTL_MIN: Record<OtpPurpose, number> = { phone_verify: 10, booking_confirm: 30, booking_inspection: 60 * 24 * 3 };
+export type OtpPurpose = 'phone_verify' | 'booking_confirm' | 'booking_inspection' | 'login_2fa' | 'two_factor';
+const TTL_MIN: Record<OtpPurpose, number> = { phone_verify: 10, booking_confirm: 30, booking_inspection: 60 * 24 * 3, login_2fa: 10, two_factor: 10 };
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SEC = 45;
 

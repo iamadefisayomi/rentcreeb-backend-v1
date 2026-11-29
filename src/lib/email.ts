@@ -23,10 +23,19 @@ const payload = (m: EmailMessage) => ({
   ...(m.text ? { text: m.text } : {}), ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.headers ? { headers: m.headers } : {}),
 });
 
+/** Reserved domains (RFC 2606 / 6761) used by demo and test accounts: mail to them can never be delivered. */
+export function undeliverable(to: string) {
+  const domain = String(to).trim().toLowerCase().split('@').pop() ?? '';
+  return /\.(test|invalid|localhost|example)$/.test(domain) || /(^|\.)example\.(com|net|org)$/.test(domain);
+}
+
 /** Transactional email. Never throws (logs instead). */
 /** Never throws; resolves true when the provider accepted the email. */
 export async function sendEmail(to: string, subject: string, html: string, extra: Omit<EmailMessage, 'to' | 'subject' | 'html'> = {}): Promise<boolean> {
   if (!resend) { logger.debug({ to, subject }, '[DEV EMAIL skipped]'); return false; }
+  // Demo / test accounts (@rentcreeb.test, example.com…) can never receive mail: sending would only bounce and hurt
+  // our sender reputation.
+  if (undeliverable(to)) { logger.debug({ to, subject }, 'email skipped: reserved test domain'); return false; }
   try {
     const { error } = await resend.emails.send(payload({ to, subject, html, ...extra }) as any);
     if (error) { logger.error({ err: error, subject }, 'email failed'); return false; }

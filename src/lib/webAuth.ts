@@ -21,7 +21,7 @@ export async function verifyBetterAuthHash(password: string, hash: string) {
  * the token carries purpose, user, expiry and a "version" (e.g. the auth user's updated_at) so a reset link stops
  * working once the password has changed.
  */
-type Purpose = 'confirm' | 'reset' | 'email';
+type Purpose = 'confirm' | 'reset' | 'email' | '2fa';
 const b64 = (s: string | Buffer) => Buffer.from(s).toString('base64url');
 const sign = (body: string) => createHmac('sha256', `${env.OTP_PEPPER}:web-links`).update(body).digest('base64url');
 

@@ -9,7 +9,7 @@ import { authenticate, requireVerified } from '../middleware/auth';
 import { moneyLimit, payoutLimit } from '../middleware/moneyLimit';
 import { createPayment } from '../services/payments';
 import { env } from '../config/env';
-import { notify } from '../services/notify';
+import { notify, SECURITY_TYPE } from '../services/notify';
 import { logger } from '../lib/logger';
 
 const DAY = 864e5;
@@ -75,7 +75,7 @@ r.put('/bank-account', payoutLimit, requireVerified, async (req, res) => {
   const row = unwrap(up);
   if (changed) {
     // If this wasn't them, they hear about it straight away, and withdrawals are paused for 24 h.
-    await notify(req.user.id, 'security', 'Payout account changed', `Withdrawals now go to ${resolved.account_name} (${b.bankName ?? 'bank'} ••••${b.accountNumber.slice(-4)}). For your safety, withdrawals are paused for 24 hours. If this wasn't you, contact support now.`, { wallet: true });
+    await notify(req.user.id, SECURITY_TYPE, 'Payout account changed', `Withdrawals now go to ${resolved.account_name} (${b.bankName ?? 'bank'} ••••${b.accountNumber.slice(-4)}). For your safety, withdrawals are paused for 24 hours. If this wasn't you, contact support now.`, { wallet: true });
   }
   res.json({ bankAccount: row, withdrawalsPausedUntil: changed ? new Date(Date.now() + HOLD_MS).toISOString() : null });
 });
@@ -125,6 +125,7 @@ r.post('/withdraw', payoutLimit, requireVerified, async (req, res) => {
     logger.error({ err, withdrawal: w.id }, 'withdrawal transfer outcome unknown - waiting for Paystack webhook');
     return res.status(202).json({ withdrawal: w, message: 'Withdrawal is being processed. We will notify you when it completes.' });
   }
+  void notify(req.user.id, SECURITY_TYPE, 'Withdrawal requested', `₦${(amountKobo / 100).toLocaleString('en-NG')} is on its way to your bank account ••••${String(bank.account_number ?? '').slice(-4)}. If this wasn't you, contact RentCreeb Support immediately.`);
   res.status(202).json({ withdrawal: w, message: 'Withdrawal processing. Usually within 24 hours.' });
 });
 

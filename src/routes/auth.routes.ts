@@ -9,6 +9,8 @@ import { sendSms } from '../lib/sms';
 import { authenticate, forgetToken } from '../middleware/auth';
 import { logger } from '../lib/logger';
 import { isWebUrl, verifyBetterAuthHash } from '../lib/webAuth';
+import { finishSignInChallenge, methodAvailable, maskEmail, maskPhone, destinationOf, resendSignInCode, sendTwoFactorCode, startSignInChallenge } from '../services/twoFactor';
+import { securityAlert } from '../services/notify';
 
 /**
  * Accounts imported from the old website keep their password: if Supabase rejects it and the account still has an
@@ -139,6 +141,9 @@ r.post('/login', async (req, res) => {
   if ((error || !data.session) && await tryLegacyPassword(email, password)) ({ data, error } = await anonClient().auth.signInWithPassword({ email, password }));
   if (error || !data.session) throw unauthorized('Invalid credentials');
   const profile = unwrap(await db.from('profiles').select('*').eq('id', data.user.id).single());
+  // Two-factor on: no session yet, a code goes to the phone / email instead.
+  if (profile.two_factor_method) return res.json(await startSignInChallenge(profile, data.session.access_token));
+  signInAlert(profile.id, req);
   res.json({ profile, session: data.session });
 });
 
@@ -187,6 +192,8 @@ r.post('/social', async (req, res) => {
       .single()
   );
 
+  if (profile.two_factor_method) return res.json(await startSignInChallenge(profile, data.session.access_token));
+  signInAlert(profile.id, req);
   res.json({
     profile,
     session: data.session,
@@ -288,6 +295,8 @@ r.post('/oauth/finish', async (req, res) => {
   const isNewUser = isNew;
   // Google accounts created on the website: Google confirmed the email, which counts instead of a phone code there.
   if (isNewUser && b.source === "website" && !meta.signup_source) await db.auth.admin.updateUserById(u.id, { user_metadata: { ...meta, signup_source: "website" } });
+  if (profile.two_factor_method) return res.json(await startSignInChallenge(profile, session.access_token));
+  if (!isNewUser) signInAlert(profile.id, req);
   res.json({
     profile,
     session: { access_token: session.access_token, refresh_token: session.refresh_token, expires_in: session.expires_in, expires_at: session.expires_at, token_type: session.token_type },
@@ -326,6 +335,7 @@ r.post('/change-password', authenticate, async (req, res) => {
   const { error } = await db.auth.admin.updateUserById(req.user.id, { password: b.newPassword });
   if (error) throw badRequest(error.message);
   await db.auth.admin.signOut(req.headers.authorization!.slice(7), 'others');
+  void securityAlert(req.user.id, 'Your password was changed', 'Your RentCreeb password was just changed. If this wasn\'t you, reset your password now and contact Support.');
   res.json({ message: 'Password updated' });
 });
 
@@ -355,5 +365,75 @@ r.post('/phone/verify-otp', authenticate, async (req, res) => {
   const profile = unwrap(await db.from('profiles').update({ phone_verified: true, updated_at: new Date().toISOString() }).eq('id', req.user.id).select().single());
   res.json({ profile });
 });
+
+// ───────── Two-factor authentication (migration 043) ─────────
+const method = z.enum(['sms', 'email']);
+const sixDigits = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
+
+/** Settings → Password & Security: is 2FA on, and which methods can this account use? */
+r.get('/2fa', authenticate, async (req, res) => {
+  const p: any = req.user;
+  res.json({
+    enabled: !!p.two_factor_method, method: p.two_factor_method ?? null, enabledAt: p.two_factor_enabled_at ?? null,
+    methods: { sms: { available: methodAvailable(p, 'sms'), destination: maskPhone(p.phone) }, email: { available: methodAvailable(p, 'email'), destination: maskEmail(p.email) } },
+  });
+});
+
+/** Turn on, step 1: send a code to the chosen method (proves the phone / inbox works before relying on it). */
+r.post('/2fa/setup', authenticate, async (req, res) => {
+  const b = z.object({ method }).parse(req.body);
+  await sendTwoFactorCode(req.user, b.method, 'two_factor');
+  res.json({ sent: true, method: b.method, destination: destinationOf(req.user, b.method) });
+});
+
+/** Turn on, step 2: the code from that method. */
+r.post('/2fa/enable', authenticate, async (req, res) => {
+  const b = z.object({ method, code: sixDigits }).parse(req.body);
+  if (!methodAvailable(req.user, b.method)) throw badRequest('This method is not available on your account', 'METHOD_UNAVAILABLE');
+  await verifyOtp({ purpose: 'two_factor', userId: req.user.id }, b.code);
+  const profile = unwrap(await db.from('profiles').update({ two_factor_method: b.method, two_factor_enabled_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', req.user.id).select('*').single());
+  void securityAlert(req.user.id, 'Two-factor authentication is on', `From now on you'll need a code sent by ${b.method === 'sms' ? 'SMS' : 'email'} to sign in.`);
+  res.json({ enabled: true, method: b.method, profile });
+});
+
+/** Turn off, step 1: a code to the method currently in use. */
+r.post('/2fa/disable/request', authenticate, async (req, res) => {
+  const current = (req.user as any).two_factor_method as 'sms' | 'email' | null;
+  if (!current) throw badRequest('Two-factor authentication is already off', 'NOT_ENABLED');
+  await sendTwoFactorCode(req.user, current, 'two_factor');
+  res.json({ sent: true, method: current, destination: destinationOf(req.user, current) });
+});
+
+/** Turn off, step 2: that code. */
+r.post('/2fa/disable', authenticate, async (req, res) => {
+  const b = z.object({ code: sixDigits }).parse(req.body);
+  if (!(req.user as any).two_factor_method) throw badRequest('Two-factor authentication is already off', 'NOT_ENABLED');
+  await verifyOtp({ purpose: 'two_factor', userId: req.user.id }, b.code);
+  const profile = unwrap(await db.from('profiles').update({ two_factor_method: null, two_factor_enabled_at: null, updated_at: new Date().toISOString() }).eq('id', req.user.id).select('*').single());
+  void securityAlert(req.user.id, 'Two-factor authentication was turned off', 'Signing in now only needs your password. If this wasn\'t you, change your password and turn two-factor back on.');
+  res.json({ enabled: false, profile });
+});
+
+/** Sign-in step 2 (no session yet): the challenge from sign-in + the code → profile and session. */
+r.post('/2fa/verify', async (req, res) => {
+  const b = z.object({ challenge: z.string().min(20).max(2000), code: sixDigits }).parse(req.body);
+  const out = await finishSignInChallenge(b.challenge, b.code);
+  signInAlert(out.profile.id, req);
+  res.json(out);
+});
+
+/** Sign-in: send the code again. */
+r.post('/2fa/resend', async (req, res) => {
+  const b = z.object({ challenge: z.string().min(20).max(2000) }).parse(req.body);
+  res.json({ sent: true, ...(await resendSignInCode(b.challenge)) });
+});
+
+/** "New sign-in to your account" (email + push; no SMS, sign-ins are too frequent for that). */
+function signInAlert(userId: string, req: any) {
+  const ua = String(req.get?.('user-agent') ?? '');
+  const device = /RentCreeb|okhttp|Expo|CFNetwork|Dalvik/i.test(ua) ? 'the RentCreeb app' : /Mozilla/i.test(ua) ? 'a web browser' : 'a device';
+  const when = new Date().toLocaleString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  void securityAlert(userId, 'New sign-in to your account', `You signed in on ${device} on ${when} (Lagos time). If this wasn't you, change your password now.`, { sms: false });
+}
 
 export default r;

@@ -1,6 +1,9 @@
 import { Expo } from 'expo-server-sdk';
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
+import { sendEmail } from '../lib/email';
+import { sendSms } from '../lib/sms';
+import { layout } from './mailing';
 
 const expo = new Expo();
 
@@ -58,15 +61,60 @@ export const resolvePrefs = (stored: unknown) => ({ ...NOTIFICATION_DEFAULTS, ..
 export async function notify(userId: string, type: string, title: string, body: string, data: Record<string, unknown> = {}) {
   try {
     await db.from('notifications').insert({ user_id: userId, type, title, body, data });
-    const { data: p } = await db.from('profiles').select('expo_push_token, notification_prefs').eq('id', userId).maybeSingle();
-    const prefs = resolvePrefs(p?.notification_prefs);
+    const { data: p } = await db.from('profiles').select('first_name, email, phone, phone_verified, expo_push_token, notification_prefs').eq('id', userId).maybeSingle();
+    if (!p) return;
+    const prefs = resolvePrefs(p.notification_prefs);
     const gate = TYPE_PREF[type];
-    if (!prefs.all || !prefs.channel_push || (gate && !prefs[gate])) return;
-    const token = p?.expo_push_token;
-    if (token && Expo.isExpoPushToken(token))
+    const security = type === SECURITY_TYPE;
+    // Security alerts always go out; everything else follows "All notifications" and the per-type switch.
+    const wanted = security || (prefs.all && !(gate && !prefs[gate]));
+    if (!wanted) return;
+    // Email / SMS in the background: the action that triggered this doesn't wait for them.
+    void sendOffPlatform(userId, p, type, title, body, prefs, security, data.noSms === true);
+    const token = p.expo_push_token;
+    if ((security || prefs.channel_push) && token && Expo.isExpoPushToken(token))
       // `type` rides along so the app can route a tapped push the same way as an in-app notification.
       await expo.sendPushNotificationsAsync([{ to: token, title, body, data: { ...data, type }, sound: 'default' }]);
   } catch (err) {
     logger.error({ err, userId, type }, 'notify failed');
   }
 }
+
+// ───────── Email & SMS alerts (Settings → Notifications → Email / SMS) ─────────
+export const SECURITY_TYPE = 'security_alert';
+/** Chat and calls are push-only: far too frequent for email or SMS. */
+const NO_EMAIL = new Set(['message', 'incoming_call', 'missed_call']);
+/** SMS costs money per message: only the important, time-sensitive alerts. */
+const SMS_TYPES = new Set([
+  SECURITY_TYPE, 'payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'payment_released',
+  'booking_confirmed', 'booking_cancelled', 'subscription_expiring', 'subscription_expired',
+]);
+const SMS_PER_DAY = 10;
+const smsSent = new Map<string, number>(); // "user:day" → count (resets daily; protects against runaway SMS cost)
+
+async function sendOffPlatform(userId: string, p: any, type: string, title: string, body: string, prefs: Record<string, boolean>, security: boolean, noSms = false) {
+  try {
+    if (p.email && (security || (prefs.channel_email && !NO_EMAIL.has(type)))) {
+      const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+      const inner = `<p style="margin:0 0 12px">Hi ${esc(p.first_name || 'there')},</p>
+        <p style="margin:0 0 8px;font-size:17px;font-weight:bold">${esc(title)}</p>
+        <p style="margin:0 0 16px">${esc(body).replace(/\n/g, '<br>')}</p>
+        <p style="margin:0;font-size:12px;color:#6b7280">${security ? 'If this wasn\'t you, change your password now and contact RentCreeb Support.' : 'You get these emails because Email alerts are on in Settings → Notifications in the RentCreeb app.'}</p>`;
+      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }));
+    }
+    if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && (security || prefs.channel_sms)) {
+      const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;
+      const n = smsSent.get(key) ?? 0;
+      if (n >= SMS_PER_DAY && !security) return;
+      smsSent.set(key, n + 1);
+      if (smsSent.size > 50_000) smsSent.clear();
+      await sendSms(p.phone, `RentCreeb: ${title}. ${body}`.replace(/\s+/g, ' ').slice(0, 300));
+    }
+  } catch (err) {
+    logger.warn({ err, userId, type }, 'email/sms alert failed');
+  }
+}
+
+/** Account security alert (new sign-in, 2FA or password changed, payout account changed, withdrawal): always delivered. */
+export const securityAlert = (userId: string, title: string, body: string, o: { sms?: boolean } = {}) =>
+  notify(userId, SECURITY_TYPE, title, body, o.sms === false ? { noSms: true } : {});

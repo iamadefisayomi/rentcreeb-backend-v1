@@ -1,7 +1,7 @@
 # RentCreeb admin dashboard
 
 A plain HTML/CSS/JS page (no build step) served by the API at **`/admin`**,
-e.g. `https://rentcreeb-backend-v1.onrender.com/admin`. It calls `/api/v1/admin/*` on the same server
+e.g. `https://app.com/admin`. It calls `/api/v1/admin/*` on the same server
 (`src/routes/admin.routes.ts` → `src/routes/admin/{platform,people,content,money}.ts`).
 
 ## Setup
