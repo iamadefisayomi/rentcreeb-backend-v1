@@ -6,7 +6,7 @@ import { layout } from './mailing';
 
 /**
  * Password reset for the app, the website and the admin dashboard: one RentCreeb-designed email (sent through Resend,
- * not Supabase's default template) with a link to the website's reset page (RESET_LINK_URL, https://www.rentcreeb.com/reset/password/new).
+ * not Supabase's default template) with a link to the website's reset page (RESET_LINK_URL, https://rentcreeb.com/reset/password/new).
  * The link is valid for one hour and only once: it is tied to the account's last update, so it stops working as
  * soon as the password changes.
  */

@@ -22,7 +22,7 @@ const schema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   PASSWORD_RESET_REDIRECT_URL: z.string().min(1),
   /** Page that password-reset emails link to (app, website and admin resets all use it). */
-  RESET_LINK_URL: z.string().url().default('https://www.rentcreeb.com/reset/password/new'),
+  RESET_LINK_URL: z.string().url().default('https://rentcreeb.com/reset/password/new'),
 
   OTP_PEPPER: z.string().min(16),
   // Optional secret for GET /api/v1/cron/keep-alive (send as Authorization: Bearer <token>).
