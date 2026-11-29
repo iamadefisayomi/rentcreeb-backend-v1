@@ -11,6 +11,7 @@ import { logger } from '../lib/logger';
 import { markWaitlistContacted, sendWaitlistWelcome } from '../services/mailing';
 import { isWebUrl, makeLinkToken, readLinkToken } from '../lib/webAuth';
 import { aiChat, aiEnabled } from '../lib/ai';
+import { giveBackAiQuota, takeAiQuota } from '../services/aiQuota';
 
 /**
  * Endpoints only the rentcreeb.com website needs. The website signs people up with email + password (no phone),
@@ -240,16 +241,63 @@ r.post('/contact', limiter, async (req, res) => {
 });
 
 // ── AI: polish a listing description (website "Generate description") ──
+/**
+ * "Use our AI to generate description" (website Add Property). Written by the AI provider (NVIDIA by default) from the
+ * listing's own details plus any notes. Limited to AI_DESCRIPTION_DAILY_LIMIT uses per user per day (admins exempt).
+ * Over the limit, or when the AI is down, the answer is the same plain "service unavailable": the count is never shown.
+ */
+const AI_UNAVAILABLE = () => new HttpError(503, 'Service unavailable. Please try again later.', 'SERVICE_UNAVAILABLE');
+const FACT_LABELS: Record<string, string> = {
+  listing: 'Listing', type: 'Property type', title: 'Title', bedrooms: 'Bedrooms', bathrooms: 'Bathrooms', toilets: 'Toilets',
+  parkingSpaces: 'Parking spaces', sizeSqm: 'Size (sqm)', yearBuilt: 'Year built', plots: 'Plots', titleDocument: 'Title document',
+  use: 'Commercial use', area: 'Area', city: 'City', state: 'State', landmark: 'Nearby landmark', price: 'Price',
+  amenities: 'Amenities', security: 'Security', furnished: 'Furnished',
+};
+/** Property facts as short "Label: value" lines (only what was filled in), so the model can't misread a JSON blob. */
+function factLines(raw: unknown): string {
+  let o: any = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { return raw.slice(0, 1500); } }
+  if (!o || typeof o !== 'object') return '';
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(o).slice(0, 40)) {
+    if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) continue;
+    const val = Array.isArray(v) ? v.map(String).join(', ') : String(v);
+    lines.push(`${FACT_LABELS[k] ?? k}: ${val.slice(0, 300)}`);
+  }
+  return lines.join('\n').slice(0, 3000);
+}
+/** Models sometimes add a preamble, quotes or markdown: keep only the description. */
+function cleanDescription(text: string) {
+  return text
+    .replace(/<\|[^|]*\|>/g, '').replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^\s*(here(?:'s| is)[^\n]*:|sure[^\n]*:|description:)\s*/i, '')
+    .replace(/^#+\s.*$/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/^["“]|["”]$/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
 r.post('/ai/property-description', authenticate, requireRole('agent', 'landlord', 'estate_manager', 'admin'), async (req, res) => {
-  const b = z.object({ description: z.string().trim().min(20, 'Write at least 20 characters first').max(5000), property: z.unknown().optional() }).parse(req.body);
-  if (!aiEnabled()) throw new HttpError(503, 'AI writing is not available right now', 'AI_DISABLED');
-  const facts = JSON.stringify(b.property ?? {}).slice(0, 4000);
+  const b = z.object({ description: z.string().trim().max(5000).optional().default(''), property: z.unknown().optional() }).parse(req.body);
+  const facts = factLines(b.property);
+  if (b.description.length < 10 && facts.length < 20) throw badRequest('Add the property type, location or a few notes first', 'NOT_ENOUGH_DETAILS');
+  if (!aiEnabled()) throw AI_UNAVAILABLE();
+  const limited = req.user.role !== 'admin';
+  if (limited && !(await takeAiQuota(req.user.id, 'property_description', env.AI_DESCRIPTION_DAILY_LIMIT))) throw AI_UNAVAILABLE();
   const text = await aiChat([
-    { role: 'system', content: 'You write property listing descriptions for RentCreeb, a Nigerian rental marketplace. Rewrite the description to be polished, detailed and professional, clearly highlighting the key features, easy for renters or buyers to understand. Use only facts given; never invent amenities, prices or locations. Reply with the description text only: no title, no preamble, no markdown headings.' },
-    { role: 'user', content: `Property data: ${facts}\n\nCurrent description: """${b.description}"""` },
-  ], { maxTokens: 900, temperature: 0.5, timeoutMs: 60_000 });
-  if (!text?.trim()) throw new HttpError(503, 'Could not write a description right now. Please try again.', 'AI_FAILED');
-  res.json({ description: text.replace(/<\|[^|]*\|>/g, '').trim() });
+    { role: 'system', content: [
+      'You write property listing descriptions for RentCreeb, a Nigerian property marketplace (rent, sale and short let).',
+      'Write 120 to 200 words in clear, warm, professional Nigerian English, in 2 or 3 short paragraphs:',
+      'what the property is and where, the space and its best features, then who it suits and practical details (power, water, security, access) only if given.',
+      'Use ONLY the facts provided. Never invent amenities, prices, distances, locations or claims like "newly built" or "serene" unless stated.',
+      'No title, no preamble, no headings, no bullet points, no emojis, no contact details, no prices unless given.',
+      'Reply with the description text only.',
+    ].join(' ') },
+    { role: 'user', content: `Property details:\n${facts || '(none given)'}\n\nAgent's notes or current description:\n"""${b.description || '(none)'}"""` },
+  ], { maxTokens: 600, temperature: 0.6, timeoutMs: 45_000, model: env.AI_TEXT_MODEL, interactive: true });
+  const description = text ? cleanDescription(text) : '';
+  if (description.length < 40) {
+    if (limited) await giveBackAiQuota(req.user.id, 'property_description').catch(() => undefined);
+    throw AI_UNAVAILABLE();
+  }
+  res.json({ description: description.slice(0, 5000) });
 });
 
 /** Website admin → Waitlist. */

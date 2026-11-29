@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { generalLimit, rateKey } from './middleware/webRateKey';
 import pinoHttp from 'pino-http';
 import { env } from './config/env';
 import { logger } from './lib/logger';
@@ -79,8 +80,9 @@ export function createApp() {
     setHeaders: (res, file) => { if (/\.(html|js|css)$/.test(file)) res.setHeader('Cache-Control', 'no-cache'); },
   }));
 
-  const general = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false });
-  const strict = rateLimit({ windowMs: 15 * 60_000, limit: 60, standardHeaders: true, legacyHeaders: false });
+  // Website requests are counted per visitor, not per web-server IP (see middleware/webRateKey.ts).
+  const general = rateLimit({ windowMs: 60_000, limit: generalLimit, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
+  const strict = rateLimit({ windowMs: 15 * 60_000, limit: 60, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
 
   app.use('/webhooks', webhookRouter);
   // Links inside emails (unsubscribe, tracking), the sign-up form and the Resend webhook. Own limits inside.

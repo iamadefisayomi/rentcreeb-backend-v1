@@ -81,7 +81,7 @@
         }
         if (res.status === 204) return null;
         return res.json().catch(function () { return {}; }).then(function (j) {
-          if (!res.ok) { var e = new Error((j.error && j.error.message) || ('Request failed (' + res.status + ')')); e.status = res.status; e.code = j.error && j.error.code; e.redirect = j.error && j.error.details && j.error.details.redirect; throw e; }
+          if (!res.ok) { var vd = j.error && j.error.code === 'VALIDATION_ERROR' && Array.isArray(j.error.details) ? j.error.details.slice(0, 3).map(function (d) { return (d.path ? d.path.charAt(0).toUpperCase() + d.path.slice(1) + ': ' : '') + d.message; }).join(' · ') : ''; var e = new Error(vd || (j.error && j.error.message) || ('Request failed (' + res.status + ')')); e.status = res.status; e.code = j.error && j.error.code; e.redirect = j.error && j.error.details && j.error.details.redirect; throw e; }
           return j;
         });
       });
@@ -2998,7 +2998,7 @@
         a = a || {};
         return form({ title: a.id ? 'Edit knowledge' : 'Add knowledge', wide: true, fields: [
           { name: 'title', label: 'Topic', value: a.title, required: true, placeholder: 'e.g. Christmas holiday support hours' },
-          { name: 'body', label: 'What the assistant should know (plain sentences work best)', type: 'textarea', value: a.body, required: true, placeholder: 'e.g. From 24 Dec to 1 Jan support replies between 9am and 3pm. Payments and escrow keep working as normal.' },
+          { name: 'body', label: 'What the assistant should know (plain sentences work best, up to 60,000 characters)', type: 'textarea', value: a.body, required: true, placeholder: 'e.g. From 24 Dec to 1 Jan support replies between 9am and 3pm. Payments and escrow keep working as normal.' },
           { name: 'tags', label: 'Tags (optional, comma separated)', value: (a.tags || []).join(', ') },
           { name: 'active', label: 'Active: the assistant uses this now', type: 'checkbox', value: a.active !== false }], confirm: 'Save' })
           .then(function (v) {

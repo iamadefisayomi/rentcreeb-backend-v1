@@ -44,7 +44,13 @@ export function mountAssistant(r: Router) {
     if (error) throw dbError(error);
     res.json({ articles: data });
   });
-  const article = z.object({ title: z.string().trim().min(2).max(160), body: z.string().trim().min(2).max(8000), tags: z.array(z.string().trim().max(40)).max(10).default([]), active: z.boolean().default(true) });
+  // Up to 60,000 characters per article (migration 040), enough for a full product document.
+  const article = z.object({
+    title: z.string().trim().min(2, 'at least 2 characters').max(160, 'at most 160 characters'),
+    body: z.string().trim().min(2, 'Write what the assistant should know').max(60000, 'Too long: at most 60,000 characters per article. Split it into two articles.'),
+    tags: z.array(z.string().trim().max(40, 'each tag at most 40 characters')).max(10, 'At most 10 tags').default([]),
+    active: z.boolean().default(true),
+  });
   r.post('/assistant/knowledge', async (req, res) => {
     const b = article.parse(req.body);
     const row = unwrap(await db.from('assistant_knowledge').insert({ ...b, updated_by: req.user.id }).select().single());

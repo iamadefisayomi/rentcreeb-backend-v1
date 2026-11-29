@@ -17,6 +17,8 @@ const schema = z.object({
 
   SUPABASE_URL: z.string().url(),
   SUPABASE_ANON_KEY: z.string().min(1),
+  /** Shared with the website's server (RENTCREEB_WEB_KEY there): rate limits follow the visitor, not the web server's IP. */
+  WEB_SERVER_KEY: z.string().min(24).optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   PASSWORD_RESET_REDIRECT_URL: z.string().min(1),
 
@@ -119,6 +121,10 @@ const schema = z.object({
   AI_MAX_RPM: z.coerce.number().int().min(1).max(1000).default(36),
   /** Listing reviews run side by side (each takes 4-10 s), so the per-minute budget is actually used. */
   AI_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(6),
+  /** Optional faster text-only model for writing (listing descriptions). Unset = AI_MODEL. */
+  AI_TEXT_MODEL: z.string().optional(),
+  /** "Use our AI to generate description": uses per user per day (Lagos time). Admins are not limited. */
+  AI_DESCRIPTION_DAILY_LIMIT: z.coerce.number().int().min(0).max(1000).default(3),
   /** Auto-approve listings the AI review fully passes (admins can also switch this off in the dashboard). */
   LISTING_AUTO_APPROVE: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
 
