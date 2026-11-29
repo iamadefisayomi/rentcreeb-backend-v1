@@ -24,17 +24,19 @@ r.get('/me', authenticate, async (req, res) => {
 });
 
 /** Settings & profile management. Role can only be (re)chosen during onboarding (e.g. after Google/Apple sign-in). */
+const webUrl = z.string().trim().max(500).url().refine((u) => /^https?:\/\//i.test(u), 'Use a web address starting with https://');
 r.patch('/me', authenticate, async (req, res) => {
   const optText = (max: number) => z.string().trim().max(max).nullable().optional();
   const b = z.object({
     firstName: z.string().min(2).optional(), lastName: z.string().min(2).optional(),
-    avatarUrl: z.string().url().nullable().optional(), bio: z.string().max(300).optional(),
+    // Web addresses only (no javascript: / data: links that could run in someone's browser).
+    avatarUrl: webUrl.nullable().optional(), bio: z.string().max(300).optional(),
     role: z.enum(['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor']).optional(),
     onboardingCompleted: z.boolean().optional(),
     username: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/, '3–30 characters: letters, numbers, dots, dashes or underscores').nullable().optional(),
     /** Website: WhatsApp number, social links, professional details, and a phone number that is not verified yet. */
     whatsapp: optText(20), phone: optText(20),
-    socials: z.record(z.string().max(300)).optional(), professional: z.record(z.unknown()).optional(),
+    socials: z.record(z.union([webUrl, z.literal('')])).optional(), professional: z.record(z.unknown()).optional(),
     gender: z.enum(['male', 'female', 'other', 'prefer_not_to_say']).nullable().optional(),
     dateOfBirth: z.string().date().nullable().optional(),
     agencyName: optText(120), licenseNumber: optText(60), location: optText(80),

@@ -26,7 +26,9 @@ export function dbError(e: { message: string; code?: string }): HttpError {
     logger.error({ code: e.code, msg: e.message }, 'Database schema is missing a table/column — apply the pending migrations in backend/supabase/migrations');
     return new HttpError(503, 'This feature is still being set up. Please try again later.', 'FEATURE_UNAVAILABLE');
   }
-  return new HttpError(500, e.message, 'DB_ERROR');
+  // Database messages name tables, columns and constraints: log them, never send them to the client.
+  logger.error({ code: e.code, msg: e.message }, 'database error');
+  return new HttpError(500, 'Something went wrong. Please try again.', 'DB_ERROR');
 }
 
 export function unwrap<R extends Res>(r: R): NonNullable<R['data']> {

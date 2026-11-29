@@ -45,12 +45,18 @@ export async function verifyOtp(s: Scope, code: string) {
   if (new Date(row.expires_at) < new Date()) throw new HttpError(400, 'Code expired. Request a new one.', 'OTP_EXPIRED');
   if (row.attempts >= MAX_ATTEMPTS) throw new HttpError(429, 'Too many attempts. Request a new code.', 'OTP_LOCKED');
 
+  // Count this attempt BEFORE comparing, and only if nobody else counted one in between: many guesses sent at the
+  // same moment can't all slip past the attempt limit.
+  const { data: claimed } = await db.from('otp_codes').update({ attempts: row.attempts + 1 })
+    .eq('id', row.id).eq('attempts', row.attempts).is('consumed_at', null).select('id').maybeSingle();
+  if (!claimed) throw new HttpError(429, 'Too many attempts at once. Please try again.', 'OTP_BUSY');
+
   const a = Buffer.from(hash(code), 'hex');
   const b = Buffer.from(row.code_hash, 'hex');
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    await db.from('otp_codes').update({ attempts: row.attempts + 1 }).eq('id', row.id);
-    throw new HttpError(400, 'Invalid code. Please try again.', 'OTP_INVALID');
-  }
-  await db.from('otp_codes').update({ consumed_at: new Date().toISOString() }).eq('id', row.id);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) throw new HttpError(400, 'Invalid code. Please try again.', 'OTP_INVALID');
+  // A code works once, even if two correct submissions race.
+  const { data: used } = await db.from('otp_codes').update({ consumed_at: new Date().toISOString() })
+    .eq('id', row.id).is('consumed_at', null).select('id').maybeSingle();
+  if (!used) throw new HttpError(400, 'This code was already used. Request a new one.', 'OTP_USED');
   return row;
 }

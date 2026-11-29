@@ -102,6 +102,15 @@ r.post('/withdraw', payoutLimit, requireVerified, async (req, res) => {
   const reference = `RC_WD_${randomUUID().replace(/-/g, '').slice(0, 18)}`;
   const { error } = await db.rpc('wallet_debit', { p_user: req.user.id, p_amount: amountKobo, p_kind: 'withdrawal', p_desc: 'Withdrawal', p_ref: reference });
   if (error) throw error.message.includes('INSUFFICIENT_FUNDS') ? forbidden('Insufficient balance', 'INSUFFICIENT_FUNDS') : new HttpError(500, error.message);
+  // Two withdrawals sent at the same moment both passed the check above. After the (atomic) debit, the card money on
+  // hold must still be in the wallet; if not, this one is undone so held card funds can never be cashed out.
+  if (onHold > 0) {
+    const { data: after } = await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle();
+    if (Number(after?.available_kobo ?? 0) < onHold) {
+      await db.rpc('wallet_credit', { p_user: req.user.id, p_amount: amountKobo, p_kind: 'withdrawal_reversal', p_desc: 'Withdrawal cancelled (card funds on hold)', p_ref: `wd-hold:${reference}` });
+      throw forbidden('Money added by card in the last 24 hours can\'t be withdrawn yet. Please try a smaller amount.', 'FUNDS_ON_HOLD');
+    }
+  }
   const w = unwrap(await db.from('withdrawals').insert({ user_id: req.user.id, amount_kobo: amountKobo, reference }).select().single());
   try {
     await paystack.transfer({ amountKobo, recipient: bank.paystack_recipient_code, reference, reason: `RentCreeb payout to ${fullName(req.user)}` });

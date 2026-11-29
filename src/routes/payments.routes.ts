@@ -20,7 +20,8 @@ webhookRouter.post('/paystack', async (req, res) => {
   const { event, data } = req.body ?? {};
   try {
     if (event === 'charge.success') await confirmPayment(data.reference);
-    if (event === 'transfer.success') await db.from('withdrawals').update({ status: 'success' }).eq('reference', data.reference);
+    // Only a pending withdrawal can succeed: a late/replayed event must not flip one that was already reversed and refunded.
+    if (event === 'transfer.success') await db.from('withdrawals').update({ status: 'success' }).eq('reference', data.reference).eq('status', 'pending');
     if (event === 'transfer.failed' || event === 'transfer.reversed') {
       const { data: w } = await db.from('withdrawals').update({ status: event === 'transfer.failed' ? 'failed' : 'reversed' })
         .eq('reference', data.reference).eq('status', 'pending').select().maybeSingle();
