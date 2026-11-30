@@ -94,6 +94,13 @@ async function onRent(p: any) {
 
 async function onRentSave(p: any) {
   await db.rpc('rentsave_add', { p_plan: p.rentsave_plan_id, p_amount: p.amount_kobo });
+  // Paid after the goal was cancelled (the card payment was still processing): the money follows the tenant's choice.
+  const { data: plan } = await db.from('rentsave_plans').select('status, funds_choice').eq('id', p.rentsave_plan_id).maybeSingle();
+  if (plan?.status === 'cancelled' || plan?.status === 'cancellation_pending') {
+    if (plan.status === 'cancelled' && plan.funds_choice === 'wallet')
+      await db.rpc('rentkeepa_cancel_return', { p_plan: p.rentsave_plan_id, p_user: p.user_id, p_ref: `rk-cancel-late:${p.id}` });
+    return; // no "deposit received" milestone messages for a cancelled goal
+  }
   await rentKeepaDeposited(p.user_id, p.rentsave_plan_id, Number(p.amount_kobo));
 }
 

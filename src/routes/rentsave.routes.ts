@@ -102,6 +102,7 @@ r.patch('/:id', async (req, res) => {
     dueDate: futureDate.nullable().optional(), alreadySavedKobo: z.number().int().min(0).optional(), remindersEnabled: z.boolean().optional(),
   }).parse(req.body);
   const cur = await ownPlan(String(req.params.id), req.user.id);
+  if (ENDED.includes(cur.status)) throw badRequest('This goal was cancelled. Create a new goal to start saving again.', 'GOAL_CANCELLED');
   const rent = b.rentKobo ?? Number(cur.rent_kobo ?? cur.target_kobo);
   const extras = b.extrasKobo ?? Number(cur.extras_kobo ?? 0);
   const freq = b.frequency ?? cur.frequency;
@@ -126,6 +127,7 @@ r.patch('/:id', async (req, res) => {
 r.post('/:id/contribute', requireVerified, async (req, res) => {
   const { amountKobo, callbackUrl } = z.object({ amountKobo: kobo.optional(), callbackUrl: z.string().url().optional() }).parse(req.body ?? {});
   const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (ENDED.includes(plan.status)) throw badRequest('This goal was cancelled. Create a new goal to start saving again.', 'GOAL_CANCELLED');
   if (plan.status === 'paused') throw badRequest('Resume this plan to add money');
   const amount = amountKobo ?? Number(plan.contribution_kobo);
   if (amount < 100_00) throw badRequest('The smallest deposit is ₦100');
@@ -136,6 +138,7 @@ r.post('/:id/contribute', requireVerified, async (req, res) => {
 r.post('/:id/withdraw', requireVerified, async (req, res) => {
   const { amountKobo } = z.object({ amountKobo: kobo }).parse(req.body);
   const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (plan.status === 'cancellation_pending') throw badRequest('Your savings are being returned to your wallet. Please wait a moment.', 'RETURN_IN_PROGRESS');
   if (Number(plan.saved_kobo) < amountKobo) throw badRequest('That is more than your RentKeepa balance', 'INSUFFICIENT_SAVINGS');
   const ref = `rk-wd:${plan.id}:${randomUUID()}`;
   const { error } = await db.rpc('rentsave_withdraw', { p_plan: plan.id, p_user: req.user.id, p_amount: amountKobo, p_ref: ref });
@@ -154,6 +157,7 @@ r.post('/:id/withdraw', requireVerified, async (req, res) => {
 r.post('/:id/apply-to-rent', requireVerified, async (req, res) => {
   const { tenancyId, amountKobo } = z.object({ tenancyId: uuid, amountKobo: kobo.optional() }).parse(req.body);
   const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (plan.status === 'cancellation_pending') throw badRequest('Your savings are being returned to your wallet. Please wait a moment.', 'RETURN_IN_PROGRESS');
   const { data: t } = await db.from('tenancies').select('id').eq('id', tenancyId).eq('tenant_id', req.user.id).eq('status', 'active').maybeSingle();
   if (!t) throw notFound('Active tenancy not found');
   const { data: due } = await db.from('rent_payments').select('*').eq('tenancy_id', t.id).in('status', ['due', 'overdue']).order('due_date').limit(1).maybeSingle();
@@ -187,9 +191,102 @@ r.get('/:id/history', async (req, res) => {
   const STATUS: Record<string, string> = { success: 'successful', pending: 'pending', processing: 'pending', failed: 'failed', abandoned: 'cancelled', reversed: 'reversed', refunded: 'reversed' };
   const items = [
     ...(pays ?? []).map((p) => ({ id: p.id, kind: 'deposit' as const, amountKobo: Number(p.amount_kobo), status: p.status === 'pending' && Date.now() - +new Date(p.created_at) > 86_400_000 ? 'cancelled' : STATUS[p.status] ?? p.status, reference: p.reference, channel: p.channel, date: p.paid_at ?? p.created_at })),
-    ...(entries ?? []).map((e) => ({ id: e.id, kind: e.kind as 'withdrawal' | 'apply_to_rent', amountKobo: Number(e.amount_kobo), status: STATUS[e.status] ?? e.status, reference: e.reference, channel: null, date: e.created_at, note: e.note })),
+    ...(entries ?? []).map((e) => ({ id: e.id, kind: e.kind as 'withdrawal' | 'apply_to_rent' | 'cancel_return' | 'clear_return', amountKobo: Number(e.amount_kobo), status: STATUS[e.status] ?? e.status, reference: e.reference, channel: null, date: e.created_at, note: e.note })),
   ].sort((a, b) => +new Date(b.date) - +new Date(a.date));
   res.json({ items, deposits: (pays ?? []).filter((p) => p.status === 'success') });
+});
+
+// ───────── Cancel a goal (migration 044) ─────────
+/** Goals that have ended by cancellation: no deposits, edits or reminders. */
+const ENDED = ['cancellation_pending', 'cancelled'];
+const naira = (k: number) => `₦${Math.round(k / 100).toLocaleString('en-NG')}`;
+
+/** Move a cancelled goal's savings to the wallet (one transaction, never twice). Records a failure for retry. */
+async function returnFunds(planId: string, userId: string) {
+  const ref = `rk-cancel:${planId}:${randomUUID()}`;
+  const { data, error } = await db.rpc('rentkeepa_cancel_return', { p_plan: planId, p_user: userId, p_ref: ref });
+  if (error) {
+    await db.from('rentsave_plans').update({ funds_return_status: 'failed', funds_return_error: error.message.slice(0, 300), updated_at: new Date().toISOString() }).eq('id', planId);
+    return { ok: false as const };
+  }
+  return { ok: true as const, amount: Number(data ?? 0) };
+}
+
+/**
+ * Cancel a rent goal at any time, with no penalty. Future contributions and reminders stop; the savings are never lost.
+ * fundsChoice 'wallet' (default): the saved money is returned to the RentCreeb wallet (credited only when the move
+ * succeeds; if it fails the goal stays "cancellation pending" and can be retried). 'keep': the money stays on the
+ * cancelled goal and can be withdrawn later. The goal and its history are kept; a new goal can be created right away.
+ */
+r.post('/:id/cancel', async (req, res) => {
+  const b = z.object({ fundsChoice: z.enum(['wallet', 'keep']).default('wallet'), reason: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+  const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (ENDED.includes(plan.status)) throw badRequest('This goal is already cancelled', 'ALREADY_CANCELLED');
+  const saved = Number(plan.saved_kobo);
+  const toWallet = b.fundsChoice === 'wallet' && saved > 0;
+  // Step 1: end the plan (stops contributions and reminders at once), only if nobody else changed it meanwhile.
+  const { data: claimed } = await db.from('rentsave_plans').update({
+    status: toWallet ? 'cancellation_pending' : 'cancelled', cancelled_at: new Date().toISOString(), cancel_reason: b.reason ?? null,
+    funds_choice: saved > 0 ? b.fundsChoice : null, funds_return_status: toWallet ? 'pending' : 'not_requested', updated_at: new Date().toISOString(),
+  }).eq('id', plan.id).eq('tenant_id', req.user.id).eq('status', plan.status).select().maybeSingle();
+  if (!claimed) throw badRequest('This goal changed just now. Refresh and try again.', 'CONFLICT');
+  // Step 2: return the money (wallet choice).
+  let returned = 0; let failed = false;
+  if (toWallet) { const r2 = await returnFunds(plan.id, req.user.id); if (r2.ok) returned = r2.amount; else failed = true; }
+  const fresh = await ownPlan(plan.id, req.user.id);
+  await notify(req.user.id, 'rentsave', 'Rent goal cancelled',
+    failed ? `"${plan.name}" is cancelled. We couldn't return your ${naira(saved)} to your wallet yet: open the goal and tap "Try again".`
+      : returned ? `"${plan.name}" is cancelled and ${naira(returned)} is back in your RentCreeb wallet.`
+      : saved > 0 ? `"${plan.name}" is cancelled. Your ${naira(saved)} stays saved: withdraw it whenever you like.`
+      : `"${plan.name}" is cancelled. You can start a new rent goal any time.`, { planId: plan.id });
+  res.status(failed ? 202 : 200).json({ plan: withInsights(fresh), returnedKobo: returned, fundsReturnStatus: fresh.funds_return_status });
+});
+
+/**
+ * Complete goal: mark it achieved (also before the target, e.g. "I'm done saving"). Contributions and reminders stop;
+ * the savings stay available for rent (Pay Rent with RentKeepa) or to move to the wallet. Editing the goal reopens it.
+ */
+r.post('/:id/complete', async (req, res) => {
+  const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (ENDED.includes(plan.status)) throw badRequest('This goal was cancelled', 'GOAL_CANCELLED');
+  if (plan.status === 'completed') throw badRequest('This goal is already complete', 'ALREADY_COMPLETE');
+  const { data } = await db.from('rentsave_plans').update({ status: 'completed', completed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', plan.id).eq('tenant_id', req.user.id).eq('status', plan.status).select().maybeSingle();
+  if (!data) throw badRequest('This goal changed just now. Refresh and try again.', 'CONFLICT');
+  await notify(req.user.id, 'rentsave', 'Rent goal complete 🎉', Number(plan.saved_kobo) > 0
+    ? `"${plan.name}" is marked complete. Your ${naira(Number(plan.saved_kobo))} is ready for rent, or move it to your wallet any time.`
+    : `"${plan.name}" is marked complete.`, { planId: plan.id });
+  res.json({ plan: withInsights(data) });
+});
+
+/**
+ * Clear progress (start over): the goal's savings go to the RentCreeb wallet (never erased) and its progress resets
+ * to 0%. The goal stays with the same target and dates; the history is kept.
+ */
+r.post('/:id/clear', requireVerified, async (req, res) => {
+  const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (ENDED.includes(plan.status)) throw badRequest('This goal was cancelled', 'GOAL_CANCELLED');
+  const ref = `rk-clear:${plan.id}:${randomUUID()}`;
+  const { data, error } = await db.rpc('rentkeepa_clear', { p_plan: plan.id, p_user: req.user.id, p_ref: ref });
+  if (error) throw badRequest('Could not clear this goal right now. Your savings are safe. Please try again.', 'CLEAR_FAILED');
+  const moved = Number(data ?? 0);
+  await notify(req.user.id, 'rentsave', 'Goal progress cleared', moved
+    ? `${naira(moved)} from "${plan.name}" is now in your RentCreeb wallet, and the goal starts again from 0%.`
+    : `"${plan.name}" starts again from 0%.`, { planId: plan.id });
+  const fresh = await ownPlan(plan.id, req.user.id);
+  res.json({ plan: withInsights(fresh), returnedKobo: moved });
+});
+
+/** Retry returning a cancelled goal's savings to the wallet (after a failed or interrupted return). */
+r.post('/:id/cancel/retry', async (req, res) => {
+  const plan = await ownPlan(String(req.params.id), req.user.id);
+  if (plan.status !== 'cancellation_pending' && !(plan.status === 'cancelled' && plan.funds_choice === 'wallet' && Number(plan.saved_kobo) > 0))
+    throw badRequest('There is nothing to return for this goal', 'NOTHING_TO_RETURN');
+  await db.from('rentsave_plans').update({ funds_return_status: 'pending', updated_at: new Date().toISOString() }).eq('id', plan.id);
+  const r2 = await returnFunds(plan.id, req.user.id);
+  const fresh = await ownPlan(plan.id, req.user.id);
+  if (r2.ok && r2.amount) await notify(req.user.id, 'rentsave', 'Savings returned', `${naira(r2.amount)} from "${plan.name}" is back in your RentCreeb wallet.`, { planId: plan.id });
+  res.status(r2.ok ? 200 : 202).json({ plan: withInsights(fresh), returnedKobo: r2.ok ? r2.amount : 0, fundsReturnStatus: fresh.funds_return_status });
 });
 
 export default r;

@@ -24,7 +24,7 @@ r.get('/tenant', requireRole('tenant'), async (req, res) => {
   const uid = req.user.id;
   const [tenancies, plans, maint, tx, bookings] = await Promise.all([
     db.from('tenancies').select('*, properties(title, address, area), rent_payments(id, amount_kobo, due_date, status, payment_id, paid_at)').eq('tenant_id', uid).eq('status', 'active'),
-    db.from('rentsave_plans').select('*').eq('tenant_id', uid).neq('status', 'paused'),
+    db.from('rentsave_plans').select('*').eq('tenant_id', uid).in('status', ['active', 'completed']),
     db.from('maintenance_requests').select('id, category, description, status, created_at, jobs(status, artisan:profiles!jobs_artisan_id_fkey(first_name, last_name))')
       .eq('tenant_id', uid).in('status', ['open', 'job_posted', 'in_progress']).order('created_at', { ascending: false }),
     db.from('payments').select('id, purpose, amount_kobo, status, created_at, paid_at, booking_id, tenancy_id, rentsave_plan_id').eq('user_id', uid).eq('status', 'success').order('created_at', { ascending: false }).limit(5),
