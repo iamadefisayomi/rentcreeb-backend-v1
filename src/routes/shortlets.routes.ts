@@ -9,6 +9,7 @@ import { createPayment } from '../services/payments';
 import { notify } from '../services/notify';
 import { hostCommissionPct } from '../services/plans';
 import { liveFor, sponsoredIds } from '../services/promotions';
+import { teamAccess } from '../services/teams';
 import {
   POLICIES, PRIVATE_FIELDS, cancelBooking, cancelPreview, expireStale, getSettings, lagosAt, lagosToday, nightsBetween,
   publicSettings, quote, reserve, unavailableNights, type Settings,
@@ -395,7 +396,7 @@ async function bookable(idOrSlug: string, allowUnbookable = false): Promise<{ p:
 }
 async function ownListing(id: string, userId: string) {
   const { data: p } = await db.from('properties').select('id, owner_id, status').eq('id', id).maybeSingle();
-  if (!p || p.owner_id !== userId) throw notFound('Listing not found');
+  if (!p || (p.owner_id !== userId && !(await teamAccess(userId, p.owner_id, 'listings')))) throw notFound('Listing not found');
   return p;
 }
 async function involved(id: string, userId: string) {
@@ -404,8 +405,8 @@ async function involved(id: string, userId: string) {
   return data;
 }
 async function hostBooking(id: string, userId: string) {
-  const bk = await involved(id, userId);
-  if (bk.host_id !== userId) throw forbidden();
+  const { data: bk } = await db.from('shortlet_bookings').select('*').eq('id', id).maybeSingle();
+  if (!bk || (bk.host_id !== userId && !(bk.host_id && await teamAccess(userId, bk.host_id, 'bookings')))) throw notFound('Booking not found');
   return bk;
 }
 async function calendar(propertyId: string, from: string, to: string, forHost: boolean) {

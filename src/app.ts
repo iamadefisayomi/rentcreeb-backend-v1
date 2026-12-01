@@ -11,6 +11,7 @@ import { errorHandler, notFoundHandler } from './middleware/error';
 import shortletsRoutes from './routes/shortlets.routes';
 import promotionsRoutes from './routes/promotions.routes';
 import trustRoutes from './routes/trust.routes';
+import teamsRoutes from './routes/teams.routes';
 
 import authRoutes from './routes/auth.routes';
 import usersRoutes from './routes/users.routes';
@@ -137,7 +138,8 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/rentsave', rentsaveRoutes);
   v1.use('/shortlets', shortletsRoutes);
   v1.use('/promotions', promotionsRoutes); // Paid promotions (migration 047)
-  v1.use('/trust', trustRoutes); // Trust levels and Trust Centre (migration 048) // Shortlet marketplace (migration 045)
+  v1.use('/trust', trustRoutes); // Trust levels and Trust Centre (migration 048)
+  v1.use('/teams', teamsRoutes); // Team seats (migration 049) // Shortlet marketplace (migration 045)
   v1.use('/rentkeepa', rentsaveRoutes); // same API under the product name
   v1.use('/maintenance', maintenanceRoutes);
   v1.use('/jobs', jobsRoutes);

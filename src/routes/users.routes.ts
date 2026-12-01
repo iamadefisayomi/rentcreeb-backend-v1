@@ -2,11 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { closeAccount } from '../services/accounts';
 import { responseTime } from '../services/responseTime';
-import { db, unwrap } from '../lib/supabase';
+import { db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { authenticate } from '../middleware/auth';
 import { phoneSchema } from '../lib/common';
 import { NOTIFICATION_DEFAULTS, resolvePrefs, type NotificationPrefKey } from '../services/notify';
+import { heldRoles } from '../services/teams';
 
 const r = Router();
 const PUBLIC_COLS = 'id, role, first_name, last_name, avatar_url, bio, rating_avg, rating_count, nin_verified, created_at, agency_name, license_number, location, professional';
@@ -20,7 +21,31 @@ const publicProfile = (p: any) => {
 
 r.get('/me', authenticate, async (req, res) => {
   const wallet = (await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle()).data;
-  res.json({ profile: req.user, wallet });
+  res.json({ profile: { ...req.user, roles: heldRoles(req.user as any) }, wallet });
+});
+
+/**
+ * One account, several roles (migration 049): add a role, or switch the active one. Switching changes the dashboard and
+ * permissions; identity, verification, wallet and history stay with the person. Staff roles are never self-assigned.
+ */
+const SELF_ROLES = ['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor'] as const;
+r.post('/me/roles', authenticate, async (req, res) => {
+  const { role, activate } = z.object({ role: z.enum(SELF_ROLES), activate: z.boolean().default(true) }).parse(req.body);
+  if (['admin', 'admin_manager'].includes(req.user.role)) throw forbidden('Staff accounts can’t add customer roles');
+  const roles = [...new Set([...heldRoles(req.user as any), role])];
+  const patch: Record<string, unknown> = { roles };
+  if (activate) patch.role = role;
+  const { data, error } = await db.from('profiles').update(patch).eq('id', req.user.id).select('*').single();
+  if (error) throw dbError(error);
+  res.json({ profile: { ...data, roles }, added: role });
+});
+r.post('/me/role', authenticate, async (req, res) => {
+  const { role } = z.object({ role: z.enum(SELF_ROLES) }).parse(req.body);
+  const roles = heldRoles(req.user as any);
+  if (!roles.includes(role)) throw forbidden('Add this role to your account first', 'ROLE_NOT_HELD');
+  const { data, error } = await db.from('profiles').update({ role, roles }).eq('id', req.user.id).select('*').single();
+  if (error) throw dbError(error);
+  res.json({ profile: { ...data, roles } });
 });
 
 /** Settings & profile management. Role can only be (re)chosen during onboarding (e.g. after Google/Apple sign-in). */
@@ -55,7 +80,7 @@ r.patch('/me', authenticate, async (req, res) => {
   if (b.lastName) patch.last_name = b.lastName;
   if (b.avatarUrl !== undefined) patch.avatar_url = b.avatarUrl;
   if (b.bio !== undefined) patch.bio = b.bio;
-  if (b.role) patch.role = b.role;
+  if (b.role) patch.role = b.role; // (roles list: the active role is always included, see services/teams heldRoles)
   if (b.onboardingCompleted) patch.onboarding_completed = true;
   if (b.username !== undefined) patch.username = b.username || null;
   if (b.gender !== undefined) patch.gender = b.gender;

@@ -14,6 +14,7 @@ import { liveFor, sponsoredIds } from '../services/promotions';
 import { ownerListingReport, queueIfPending, queueListingReview } from '../services/listingReview';
 import { assertCapacity } from '../services/plans';
 import { alertPriceDrop } from '../services/listingInsights';
+import { teamAccess } from '../services/teams';
 
 const r = Router();
 const LISTER_ROLES = ['agent', 'landlord', 'estate_manager'] as const;
@@ -31,7 +32,7 @@ const unitBody = z.object({
 });
 type UnitInput = z.infer<typeof unitBody>;
 const unitRow = (u: UnitInput) => ({ label: u.label, unit_type: u.unitType, rent_kobo: u.rentKobo, size_sqm: u.sizeSqm ?? null, bathrooms: u.bathrooms });
-const DOC_TYPES = ['title', 'survey', 'agreement', 'other'] as const;
+const DOC_TYPES = ['title', 'survey', 'agreement', 'authority', 'other'] as const; // 'authority' needs migration 048
 function assertUniqueLabels(units: UnitInput[]) {
   const seen = new Set<string>();
   for (const u of units) { const k = u.label.toLowerCase(); if (seen.has(k)) throw badRequest(`Unit "${u.label}" is listed twice`); seen.add(k); }
@@ -134,7 +135,8 @@ const VIDEO_MIGRATION = 'Video links need a database update (migration 019). Rem
 async function assertOwner(propertyId: string, userId: string) {
   const { data } = await db.from('properties').select('*').eq('id', propertyId).maybeSingle();
   if (!data) throw notFound('Property not found');
-  if (data.owner_id !== userId) throw forbidden('Not your property');
+  // Team members (migration 049) with the listings permission act on the owner's listings.
+  if (data.owner_id !== userId && !(await teamAccess(userId, data.owner_id, 'listings'))) throw forbidden('Not your property');
   return data;
 }
 
