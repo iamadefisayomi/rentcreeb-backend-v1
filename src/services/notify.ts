@@ -24,6 +24,8 @@ export type NotificationPrefKey = keyof typeof NOTIFICATION_DEFAULTS;
 const TYPE_PREF: Record<string, NotificationPrefKey> = {
   booking_request: 'inspection_confirmations', booking_confirmed: 'inspection_confirmations', inspection_done: 'inspection_confirmations',
   booking_cancelled: 'cancellations',
+  shortlet_request: 'inspection_confirmations', shortlet_confirmed: 'inspection_confirmations', shortlet_reminder: 'booking_reminders',
+  shortlet_cancelled: 'cancellations', shortlet_review: 'review_reminders',
   payment_success: 'payment_confirmations', rent_paid: 'payment_confirmations', rent_reminder: 'payment_confirmations', late_fee: 'payment_confirmations',
   price_drop: 'platform_updates',
   subscription_active: 'payment_confirmations', subscription_expired: 'payment_confirmations',
@@ -42,7 +44,7 @@ export const NOTIFICATION_CATEGORIES = ['payments', 'bookings', 'maintenance', '
 export type NotificationCategory = typeof NOTIFICATION_CATEGORIES[number];
 const CATEGORY_TYPES: Record<Exclude<NotificationCategory, 'account'>, string[]> = {
   payments: ['payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'subscription_active', 'subscription_expiring', 'subscription_expired', 'rentsave', 'payment_released', 'revision_requested', 'revision_approved', 'revision_rejected'],
-  bookings: ['booking_request', 'booking_confirmed', 'booking_cancelled', 'inspection_done'],
+  bookings: ['booking_request', 'booking_confirmed', 'booking_cancelled', 'inspection_done', 'shortlet_request', 'shortlet_confirmed', 'shortlet_reminder', 'shortlet_cancelled', 'shortlet_review'],
   maintenance: ['maintenance_request', 'maintenance_update', 'maintenance_escalated', 'job_alert', 'new_quote', 'quote_accepted', 'job_started', 'job_complete', 'report_submitted', 'report_approved', 'report_rejected', 'report_countered'],
   messages: ['message', 'incoming_call', 'missed_call'],
   reviews: ['new_review', 'review_reply'],
@@ -87,7 +89,7 @@ const NO_EMAIL = new Set(['message', 'incoming_call', 'missed_call']);
 /** SMS costs money per message: only the important, time-sensitive alerts. */
 const SMS_TYPES = new Set([
   SECURITY_TYPE, 'payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'payment_released',
-  'booking_confirmed', 'booking_cancelled', 'subscription_expiring', 'subscription_expired',
+  'booking_confirmed', 'booking_cancelled', 'subscription_expiring', 'subscription_expired', 'shortlet_confirmed', 'shortlet_cancelled', 'shortlet_request',
 ]);
 const SMS_PER_DAY = 10;
 const smsSent = new Map<string, number>(); // "user:day" → count (resets daily; protects against runaway SMS cost)

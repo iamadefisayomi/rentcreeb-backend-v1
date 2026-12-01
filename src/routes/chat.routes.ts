@@ -31,13 +31,15 @@ async function attachContext(out: { contextType: string; contextId: string }[]) 
   const sIds = out.filter((c) => c.contextType === 'support').map((c) => c.contextId);
   const pIds = out.filter((c) => c.contextType === 'property').map((c) => c.contextId);
   const dIds = out.filter((c) => c.contextType === 'project').map((c) => c.contextId);
+  const slIds = out.filter((c) => c.contextType === 'shortlet').map((c) => c.contextId);
   // Every lookup below is independent: run them all at once.
-  const [projRes, propRes, bks, jbs, tks] = await Promise.all([
+  const [projRes, propRes, bks, jbs, tks, sls] = await Promise.all([
     dIds.length ? db.from('dev_projects').select('id, name, area, city, status, images').in('id', dIds) : Promise.resolve({ data: [] as any[] }),
     pIds.length ? db.from('properties').select('id, title, area, slug, property_media(url, position)').in('id', pIds) : Promise.resolve({ data: [] as any[] }),
     bIds.length ? db.from('bookings').select('id, status, scheduled_at, properties(id, title, area, property_media(url, position))').in('id', bIds) : Promise.resolve({ data: [] as any[] }),
     jIds.length ? db.from('jobs').select('id, status, title, properties(id, title, area)').in('id', jIds) : Promise.resolve({ data: [] as any[] }),
     sIds.length ? db.from('support_tickets').select('id, status, subject, category, created_at').in('id', sIds) : Promise.resolve({ data: [] as any[] }),
+    slIds.length ? db.from('shortlet_bookings').select('id, code, status, check_in, properties(id, title, area, slug, property_media(url, position))').in('id', slIds) : Promise.resolve({ data: [] as any[] }),
   ]);
   {
     const projs = projRes.data;
@@ -58,6 +60,11 @@ async function attachContext(out: { contextType: string; contextId: string }[]) 
   }
   for (const x of (jbs.data ?? []) as any[]) ctx.set(x.id, { id: x.id, kind: 'job', status: x.status, title: x.title, area: x.properties?.area ?? null, propertyId: x.properties?.id ?? null, date: null, cover: null, property: x.properties?.title ?? null });
   for (const c of out as any[]) if (c.contextType === 'roommate') ctx.set(c.contextId, { id: c.contextId, kind: 'roommate', status: 'accepted', title: 'Roommate match', area: null, propertyId: null, date: null, cover: null });
+  // Shortlet stays (migration 045): the booking's place and dates.
+  for (const x of (sls.data ?? []) as any[]) {
+    const cover = [...(x.properties?.property_media ?? [])].sort((m: any, n: any) => m.position - n.position)[0]?.url ?? null;
+    ctx.set(x.id, { id: x.id, kind: 'shortlet', status: x.status, title: x.properties?.title ?? `Stay ${x.code}`, area: x.properties?.area ?? null, propertyId: x.properties?.id ?? null, slug: x.properties?.slug ?? null, date: x.check_in, cover, code: x.code });
+  }
   for (const x of (tks.data ?? []) as any[]) ctx.set(x.id, { id: x.id, kind: 'support', status: x.status, title: x.subject, area: x.category, propertyId: null, date: x.created_at, cover: null });
   for (const c of out as any[]) if (c.contextType !== 'property' && c.contextType !== 'project') c.context = ctx.get(c.contextId) ?? null;
 }

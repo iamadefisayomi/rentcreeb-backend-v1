@@ -8,6 +8,7 @@ import pinoHttp from 'pino-http';
 import { env } from './config/env';
 import { logger } from './lib/logger';
 import { errorHandler, notFoundHandler } from './middleware/error';
+import shortletsRoutes from './routes/shortlets.routes';
 
 import authRoutes from './routes/auth.routes';
 import usersRoutes from './routes/users.routes';
@@ -132,6 +133,7 @@ v1.use('/developer', developerRouter);
 v1.use('/investor', investorRouter);
 v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, internet, exam PINs (VTpass)
   v1.use('/rentsave', rentsaveRoutes);
+  v1.use('/shortlets', shortletsRoutes); // Shortlet marketplace (migration 045)
   v1.use('/rentkeepa', rentsaveRoutes); // same API under the product name
   v1.use('/maintenance', maintenanceRoutes);
   v1.use('/jobs', jobsRoutes);

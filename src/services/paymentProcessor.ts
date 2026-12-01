@@ -14,6 +14,7 @@ import { tellParties } from './jobOrders';
 import { rentKeepaDeposited } from './rentkeepaNotify';
 import { activateSubscription } from './plans';
 import { onUtilityPayment } from './utilities';
+import { onShortletPaid } from './shortlets';
 
 /**
  * Single entry point for confirming a Paystack payment (webhook AND client-side verify).
@@ -46,6 +47,7 @@ export async function confirmPayment(reference: string) {
     inspection: onInspection, subscription: onSubscription, rent: onRent, rentsave: onRentSave, job_escrow: onJobEscrow, job_topup: onJobTopup, bill: settleBillPayment, utility: onUtilityPayment, wallet_topup: onWalletTopup,
     // Nothing to settle: the paid row itself is the credit that POST /verification/nin claims (see used_at, migration 035).
     nin_verification: async () => {},
+    shortlet: onShortletPaid,
   };
   try { await handlers[payment.purpose](payment); }
   catch (err) { logger.error({ err, reference }, 'post-payment handler failed'); }

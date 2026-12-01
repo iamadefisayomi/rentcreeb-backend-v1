@@ -11,6 +11,7 @@ import { requeryProcessing } from '../services/utilities';
 import { runRentReminders } from '../services/rentRules';
 import { runRentKeepaReminders } from '../services/rentkeepaNotify';
 import { runPlanExpiryReminders } from '../services/plans';
+import { runShortletExpiry, runShortletReminders, runShortletSettlement } from '../services/shortlets';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -39,6 +40,13 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
       await db.from('otp_codes').delete().lt('expires_at', new Date(Date.now() - 86400000).toISOString());
     } catch (err) { logger.error({ err }, 'cron: bookings/otp cleanup failed'); }
   });
+
+  // Shortlet (services/shortlets.ts): every 5 min expire unpaid holds / unanswered requests (frees the dates);
+  // every 15 min start stays, release host payouts 24h after check-in, complete stays, return deposits;
+  // 08:00 UTC (9am Lagos) arrival and check-out reminders.
+  cron.schedule('*/5 * * * *', () => { void runShortletExpiry(); });
+  cron.schedule('*/15 * * * *', () => { void runShortletSettlement(); });
+  cron.schedule('0 8 * * *', () => { void runShortletReminders(); });
 
   // Hourly: expire subscriptions (listings get hidden by the search query) and flag overdue rent.
   cron.schedule('0 * * * *', async () => {

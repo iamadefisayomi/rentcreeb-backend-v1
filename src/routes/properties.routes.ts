@@ -39,7 +39,7 @@ const propertyBody = z.object({
   title: z.string().min(3), description: z.string().optional(), address: z.string().min(5),
   area: z.string().optional(), city: z.string().default('Lagos'), state: z.string().default('Lagos'),
   lat: z.number().optional(), lng: z.number().optional(),
-  priceKobo: kobo, pricePeriod: z.enum(['year', 'month', 'outright']).default('year'), // outright = sale price (land)
+  priceKobo: kobo, pricePeriod: z.enum(['year', 'month', 'outright', 'night']).default('year'), // outright = sale price; night = shortlet
   propertyType: z.string().default('apartment'),
   bedrooms: z.number().int().min(0).default(0), bathrooms: z.number().int().min(0).default(0),
   sizeSqm: z.number().positive().optional(), parking: z.boolean().default(false),
