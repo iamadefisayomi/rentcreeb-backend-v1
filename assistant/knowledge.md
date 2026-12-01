@@ -13,13 +13,13 @@ itself (backend/assistant/app-facts.json, refreshed by `npm run assistant:sync`)
 A Nigerian (Lagos-first) rental marketplace and property-management app. Renters find verified homes, book paid
 inspections, pay rent and save towards rent. Agents and landlords list properties. Landlords and estate managers
 manage tenants, rent and repairs. Artisans (plumbers, electricians, carpenters…) get repair jobs. All money is in naira
-and goes through Paystack; RentCreeb holds payments in escrow until the service happens.
+and goes through Paystack; RentCreeb holds protected payments until the service happens (never call it escrow).
 
 ## Account types (roles)
 - **Tenant**: searches and saves properties, books inspections, chats with agents, pays rent, uses RentSave, reports repairs.
 - **Agent**: lists properties for rent or sale; needs an active subscription plan to publish listings; hosts inspections and earns the inspection fee (minus the platform fee).
 - **Landlord** and **Estate manager**: list and manage their own properties: units, tenants (including inviting tenants who don't have the app yet), rent collection and records, lease renewals and terminations, maintenance requests, posting repair jobs to artisans, documents.
-- **Artisan**: applies with skills, service areas, ID, certificates, portfolio and references; after approval receives job alerts, sends quotes, diagnoses and does the work, gets paid from escrow, earns ratings.
+- **Artisan**: applies with skills, service areas, ID, certificates, portfolio and references; after approval receives job alerts, sends quotes, diagnoses and does the work, gets paid from the protected payment, earns ratings.
 - The role is chosen at sign-up and cannot be changed in the app; support can help if someone needs a different role.
 
 ## Sign-up, sign-in and verification
@@ -49,10 +49,10 @@ and goes through Paystack; RentCreeb holds payments in escrow until the service 
 - **Virtual inspection**: when booking, choose **Virtual** instead of In person. At the booked time either side taps **Start video walkthrough** on the booking (an in-app video call). The tenant confirms it happened (or the agent marks it done after a video call of at least 3 minutes), which releases the fee. Good for people outside Lagos.
 - Agent didn't show up, or something felt wrong: open the booking → **Report agent**. RentCreeb investigates and refunds if the agent was at fault.
 
-## Payments, escrow and wallet
+## Payments, protected payments and wallet
 - Payments: Paystack (card, bank transfer, USSD…). RentCreeb never stores card details.
-- Escrow: inspection fees and artisan job payments are held until the service is done, then released.
-- Agents, landlords and artisans have a **wallet**: released escrow, rent paid through the app and refunds land there. Withdraw to a saved Nigerian bank account (usually instant, up to 24 hours depending on the bank). A failed withdrawal is reversed back into the wallet.
+- Protected payments (do not call them escrow): inspection fees, artisan job payments and shortlet stays are held until the service is done, then released.
+- Agents, landlords and artisans have a **wallet**: released protected payments, rent paid through the app and refunds land there. Withdraw to a saved Nigerian bank account (usually instant, up to 24 hours depending on the bank). A failed withdrawal is reversed back into the wallet.
 - Transactions screen shows the full history with receipts.
 - Never pay anyone outside the app: those payments aren't protected. This is the most common scam.
 
@@ -76,7 +76,7 @@ and goes through Paystack; RentCreeb holds payments in escrow until the service 
 ## Maintenance and repairs
 - Tenant: Maintenance → new request with category (plumbing, electrical, carpentry, painting, AC & cooling, general), description, photos, urgency. Track progress in the ticket.
 - Landlord: reviews requests, sets priority, rejects with a reason or posts a **job** for artisans. Overdue tickets are escalated.
-- Job flow: artisans see the job → send quotes → landlord accepts one and pays into escrow → artisan diagnoses and may submit a report with materials/labour (landlord approves, rejects or counters if it costs more than the quote) → work → landlord confirms completion → payment released to the artisan → both sides rate each other.
+- Job flow: artisans see the job → send quotes → landlord accepts one and pays (the payment is protected until the work is confirmed) → artisan diagnoses and may submit a report with materials/labour (landlord approves, rejects or counters if it costs more than the quote) → work → landlord confirms completion → payment released to the artisan → both sides rate each other.
 - Chat between landlord/tenant and the artisan opens once an artisan is assigned.
 
 ## Listing a property (agents, landlords, estate managers)

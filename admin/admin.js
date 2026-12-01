@@ -211,14 +211,14 @@
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
     ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
-    ['People', [['users', 'Users'], ['waitlist', 'Waitlist']]],
-    ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Escrow'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions']]],
+    ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
+    ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions']]],
     ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -1778,7 +1778,7 @@
   // ═════════ Escrow ═════════
   PAGES.escrow = function (r) {
     var tab = r.q.tab || 'held'; var page = Number(r.q.page || 1);
-    shell('escrow', 'Escrow', 'Money held between payer and payee until an inspection or job is done. Settle disputes here.');
+    shell('escrow', 'Protected payments', 'Money held between payer and payee until an inspection, repair or stay is done (users see these as protected payments). Settle disputes here.');
     api('/admin/escrows' + qs({ status: tab, kind: r.q.kind, page: page, limit: PAGE })).then(function (j) {
       view(tabs([['held', 'Held'], ['released', 'Released'], ['refunded', 'Refunded']], tab, function (t) { return '/escrow?tab=' + t; }) +
         '<div class="card">' + table(['Since', 'Kind', 'Payer', 'Payee', 'Amount', 'Fee', 'For', ''], j.escrows, function (e) {
@@ -1907,6 +1907,34 @@
       });
       bind('[data-pstop]', function (id) { reason('Stop promotion', 'Reason (sent to the buyer)', { body: 'It stops now. No refund is made automatically.', confirm: 'Stop', danger: true }).then(function (v) { if (v) act(post('/admin/promotions/' + id + '/cancel', { reason: v.reason }), 'Promotion stopped'); }); });
     }).catch(fail);
+  };
+
+  // ═════════ Trust reviews (migration 048) ═════════
+  PAGES.trust = function () {
+    shell('trust', 'Trust reviews', 'Business verification and listing authority waiting for a decision, and recording property inspections. Badges say only what was checked.', '<button class="btn sm primary" id="inspect-new">Record an inspection</button>');
+    api('/admin/trust/queue').then(function (j) {
+      var BASIS = { owner: 'Owner', agent_mandate: 'Agent with owner’s mandate', manager_contract: 'Manager under contract' };
+      view(section('Business verification', table(['Person', 'Role', 'Business', 'Their note', ''], j.business, function (p) {
+          return '<tr><td>' + userLink(p) + '</td><td>' + esc(label(p.role)) + '</td><td>' + esc(p.agency_name || '–') + '</td><td>' + esc(p.business_note || '') + '</td><td><div class="row"><a class="btn sm" href="#/users/' + esc(p.id) + '">Documents</a><button class="btn sm primary" data-biz="' + esc(p.id) + '" data-d="verified">Verify</button><button class="btn ghost-danger sm" data-biz="' + esc(p.id) + '" data-d="rejected">Reject</button></div></td></tr>';
+        }, 'Nothing waiting.')) +
+        section('Listing authority', table(['Listing', 'Lister', 'Basis', 'Their note', ''], j.authority, function (p) {
+          return '<tr><td><a href="#/properties/' + esc(p.id) + '">' + esc(p.title) + '</a><div class="faint">' + esc(p.area || '') + '</div></td><td>' + userLink(p.owner) + '</td><td>' + esc(BASIS[p.authority_basis] || p.authority_basis || '') + '</td><td>' + esc(p.authority_note || '') +
+            '</td><td><div class="row"><a class="btn sm" href="#/properties/' + esc(p.id) + '">Documents</a><button class="btn sm primary" data-auth="' + esc(p.id) + '" data-d="reviewed">Mark reviewed</button><button class="btn ghost-danger sm" data-auth="' + esc(p.id) + '" data-d="rejected">Reject</button></div></td></tr>';
+        }, 'Nothing waiting.')));
+      var decide = function (url, d, what) {
+        form({ title: d === 'rejected' ? 'Reject ' + what : 'Approve ' + what, body: d === 'rejected' ? 'Sent to them.' : 'Say exactly what you checked; it is shown with the badge.', fields: [{ name: 'note', label: d === 'rejected' ? 'Reason' : 'What was checked (e.g. "CAC RC 1234567, director matches ID")', type: 'textarea', required: true, min: 3 }], confirm: 'Save', danger: d === 'rejected' })
+          .then(function (v) { if (v) act(post(url, { decision: d, note: v.note }), 'Saved'); });
+      };
+      bind('[data-biz]', function (id, el) { decide('/admin/trust/business/' + id, el.getAttribute('data-d'), 'business verification'); });
+      bind('[data-auth]', function (id, el) { decide('/admin/trust/listings/' + id + '/authority', el.getAttribute('data-d'), 'listing authority'); });
+    }).catch(fail);
+    on('inspect-new', function () {
+      form({ title: 'Record a property inspection', body: 'Date, scope and findings are shown together on the listing.', fields: [
+        { name: 'id', label: 'Listing ID', required: true }, { name: 'date', label: 'Inspection date (YYYY-MM-DD)', required: true },
+        { name: 'scope', label: 'Scope (what was checked)', type: 'textarea', required: true, min: 5 }, { name: 'findings', label: 'Findings', type: 'textarea' },
+        { name: 'clear', label: 'Remove the inspection from this listing instead', type: 'checkbox' }], confirm: 'Save' })
+        .then(function (v) { if (v) act(post('/admin/trust/listings/' + String(v.id).trim() + '/inspection', { date: v.date, scope: v.scope, findings: v.findings || undefined, clear: !!v.clear }), 'Inspection saved'); });
+    });
   };
 
   // ═════════ Tenancies ═════════

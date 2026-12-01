@@ -121,15 +121,15 @@ async function onJobEscrow(p: any) {
   await db.from('job_quotes').update({ status: 'declined' }).eq('job_id', job.id).neq('id', q.id).eq('status', 'pending');
   await db.from('jobs').update({ status: 'assigned', artisan_id: q.artisan_id, accepted_quote_id: q.id }).eq('id', job.id);
   if (job.maintenance_request_id) await db.from('maintenance_requests').update({ status: 'in_progress' }).eq('id', job.maintenance_request_id);
-  await logForJob(job, null, 'assigned', 'Artisan assigned — escrow funded');
+  await logForJob(job, null, 'assigned', 'Artisan assigned — payment protected');
   await ensureConversation('job', job.id, job.landlord_id, q.artisan_id);
   // A repair the tenant asked for: they approve the work, so they get their own chat with the artisan.
   if (job.tenant_id) await ensureConversation('job', job.id, job.tenant_id, q.artisan_id);
-  await notify(q.artisan_id, 'quote_accepted', 'Your quote was accepted! 🎉', `${job.title} — payment is held in escrow.`, { jobId: job.id });
+  await notify(q.artisan_id, 'quote_accepted', 'Your quote was accepted! 🎉', `${job.title} — the payment is protected by RentCreeb and released when the work is confirmed.`, { jobId: job.id });
   // Tenant and landlord both follow every job order.
   const { data: a } = await db.from('profiles').select('first_name, last_name').eq('id', q.artisan_id).maybeSingle();
   const who = [a?.first_name, a?.last_name].filter(Boolean).join(' ') || 'An artisan';
-  await tellParties(job, null, 'maintenance_update', 'Artisan assigned', `${job.title}: ${who} was hired and ₦${(Number(q.amount_kobo) / 100).toLocaleString('en-NG')} is held in escrow.`, { jobId: job.id });
+  await tellParties(job, null, 'maintenance_update', 'Artisan assigned', `${job.title}: ${who} was hired and ₦${(Number(q.amount_kobo) / 100).toLocaleString('en-NG')} is held by RentCreeb until the work is confirmed.`, { jobId: job.id });
 }
 
 /** The payer paid the extra amount for an approved higher final price: grow the escrow. */
@@ -145,7 +145,7 @@ async function onJobTopup(p: any) {
   }
   if (!e) { logger.error({ payment: p.id }, 'TOP-UP ESCROW UPDATE KEPT CONFLICTING'); return; }
   await db.from('jobs').update({ revision_status: 'approved' }).eq('id', p.job_id);
-  await notify(e.payee_id, 'revision_approved', 'Revised amount approved', 'Your updated final cost was approved and paid into escrow.', { jobId: p.job_id });
+  await notify(e.payee_id, 'revision_approved', 'Revised amount approved', 'Your updated final cost was approved and paid. It is released when the work is confirmed.', { jobId: p.job_id });
   const { data: job } = await db.from('jobs').select('id, title, landlord_id, tenant_id').eq('id', p.job_id).maybeSingle();
-  if (job) await tellParties(job, p.user_id, 'maintenance_update', 'Higher final price approved', `${job.title}: the difference was paid into escrow.`, { jobId: job.id });
+  if (job) await tellParties(job, p.user_id, 'maintenance_update', 'Higher final price approved', `${job.title}: the difference was paid and is held until the work is confirmed.`, { jobId: job.id });
 }

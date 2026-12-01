@@ -46,7 +46,7 @@
       "items": [
         {
           "q": "Is my money safe?",
-          "a": "Payments go through Paystack, a licensed payment processor, and are held in escrow until the service is delivered. RentCreeb never stores your card details."
+          "a": "Payments go through Paystack, a licensed payment processor, and are held as protected payments until the service is delivered. RentCreeb never stores your card details."
         },
         {
           "q": "How long do withdrawals take?",
@@ -54,7 +54,7 @@
         },
         {
           "q": "Why was I charged a platform fee?",
-          "a": "A small fee is deducted from payments to agents and artisans to cover escrow, verification and support. It is always shown before you pay."
+          "a": "A small fee is deducted from payments to agents and artisans to cover payment protection, verification and support. It is always shown before you pay."
         },
         {
           "q": "Which currencies are supported?",

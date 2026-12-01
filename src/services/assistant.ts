@@ -132,7 +132,7 @@ const noInput = { type: 'object' as const, properties: {}, additionalProperties:
 const TOOLS: Anthropic.Tool[] = [
   { name: 'get_my_account', description: "The person's account: role, verification state and latest ID-check result, wallet balance, member since.", input_schema: noInput },
   { name: 'get_my_bookings', description: "The person's inspection bookings (as tenant, or as host for agents/landlords).", input_schema: { type: 'object', properties: { which: { type: 'string', enum: ['upcoming', 'past', 'all'], description: 'Default upcoming' } }, additionalProperties: false } },
-  { name: 'get_my_payments', description: "The person's recent payments (inspection fees, rent, RentKeepa, subscriptions, job escrow) with status and reference.", input_schema: noInput },
+  { name: 'get_my_payments', description: "The person's recent payments (inspection fees, rent, RentKeepa, subscriptions, repair payments) with status and reference.", input_schema: noInput },
   { name: 'get_my_wallet', description: 'Wallet balance, recent wallet transactions and withdrawals, saved bank account (agents, landlords, estate managers, artisans).', input_schema: noInput },
   { name: 'get_my_rent', description: 'Tenancies with rent due/overdue/paid: for a tenant their own rent, for a landlord their tenants.', input_schema: noInput },
   { name: 'get_my_rentsave', description: "The person's RentKeepa rent goals: target, saved, remaining, rent date, suggested saving and readiness (on track / behind / ahead). RentCreeb is not a lender: never promise loans or approval.", input_schema: noInput },

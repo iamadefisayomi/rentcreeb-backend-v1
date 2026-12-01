@@ -77,7 +77,7 @@ export async function cancelOrder(actor: { id: string }, m: any | null, job: any
     const { data: e } = await db.from('escrows').select('id, amount_kobo').eq('job_id', job.id).eq('kind', 'job').eq('status', 'held').maybeSingle();
     if (e) {
       try { const r = await refundEscrow(e.id); refundedKobo = r?.refunded ?? 0; }
-      catch (err) { logger.error({ err, jobId: job.id }, 'cancel: escrow refund failed'); throw conflict('We couldn’t refund the escrow payment just now, so the job was not cancelled. Please try again or contact support.', 'REFUND_FAILED'); }
+      catch (err) { logger.error({ err, jobId: job.id }, 'cancel: escrow refund failed'); throw conflict('We couldn’t refund the protected payment just now, so the job was not cancelled. Please try again or contact support.', 'REFUND_FAILED'); }
     }
     await db.from('jobs').update({ status: 'cancelled', cancelled_at: now, cancelled_by: actor.id, cancel_reason: reason ?? null }).eq('id', job.id);
     await db.from('job_quotes').update({ status: 'declined' }).eq('job_id', job.id).eq('status', 'pending');

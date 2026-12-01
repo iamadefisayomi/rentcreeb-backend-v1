@@ -193,7 +193,7 @@ r.post('/:id/revision/:decision', requireVerified, async (req, res) => {
     return res.json({ revisionStatus: 'rejected' });
   }
   const { data: e } = await db.from('escrows').select('id, amount_kobo').eq('job_id', job.id).eq('kind', 'job').eq('status', 'held').single();
-  if (!e) throw conflict('No escrow found for this job');
+  if (!e) throw conflict('No protected payment was found for this job');
   const diff = Number(job.revised_amount_kobo) - Number(e.amount_kobo);
   if (diff < 0) {
     // One decision only: two taps / two devices can't both trigger a refund.
@@ -219,7 +219,7 @@ r.post('/:id/confirm-completion', async (req, res) => {
   if (job.status !== 'awaiting_confirmation') throw badRequest('Job is not awaiting confirmation', 'BAD_STATE');
   if (['pending', 'awaiting_payment'].includes(job.revision_status)) throw conflict(`A revised amount is awaiting the ${job.payer === 'tenant' ? 'tenant' : 'landlord'}’s decision`, 'REVISION_PENDING');
   const { data: e } = await db.from('escrows').select('id').eq('job_id', job.id).eq('kind', 'job').eq('status', 'held').maybeSingle();
-  if (!e) throw conflict('This repair hasn’t been paid into escrow yet, so there is no payment to release. Contact RentCreeb Support if you think this is wrong.', 'NO_ESCROW');
+  if (!e) throw conflict('This repair hasn’t been paid yet, so there is no protected payment to release. Contact RentCreeb Support if you think this is wrong.', 'NO_ESCROW');
   const released = await releaseEscrow(e.id);
   await db.from('jobs').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('id', job.id);
   if (job.maintenance_request_id) await db.from('maintenance_requests').update({ status: 'completed', resolved_at: new Date().toISOString() }).eq('id', job.maintenance_request_id);

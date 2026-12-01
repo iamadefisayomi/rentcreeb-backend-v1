@@ -151,7 +151,7 @@ export async function transactions(s: Scope, opts: { type?: 'income' | 'expenses
     ...due.map((p: any) => ({ id: `due:${p.id}`, kind: 'pending' as const, title: 'Rent overdue', subtitle: [unitOf(byId.get(p.tenancy_id)), who(byId.get(p.tenancy_id))].filter(Boolean).join(' — '),
       amountKobo: Number(p.amount_kobo), date: p.due_date, status: 'overdue', method: null, tenancyId: p.tenancy_id })),
     ...repairs.map((e: any) => ({ id: `job:${e.id}`, kind: 'expense' as const, title: 'Maintenance expense', subtitle: [e.jobs?.category, e.jobs?.properties?.title].filter(Boolean).join(' — '),
-      amountKobo: Number(e.amount_kobo), date: e.created_at, status: e.status === 'held' ? 'in escrow' : 'paid', method: 'escrow', jobId: e.jobs?.id })),
+      amountKobo: Number(e.amount_kobo), date: e.created_at, status: e.status === 'held' ? 'pending release' : 'paid', method: 'escrow', jobId: e.jobs?.id })),
   ].sort((a, b) => b.date.localeCompare(a.date));
   const needle = opts.q?.trim().toLowerCase();
   return needle ? out.filter((x) => `${x.title} ${x.subtitle}`.toLowerCase().includes(needle)) : out;

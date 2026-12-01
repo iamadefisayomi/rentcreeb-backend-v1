@@ -30,6 +30,9 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', new RegExp(`^/artisan-documents/${ID}/url$`)],
   ['POST', new RegExp(`^/artisans/${ID}/(decision|revoke)$`)],
   ['GET POST', /^\/notes$/],
+  // trust reviews (migration 048): business verification, listing authority, inspections
+  ['GET', /^\/trust\/queue$/],
+  ['POST', new RegExp(`^/trust/(business/${ID}|listings/${ID}/(authority|inspection))$`)],
   // content: listings, reviews, reports, support tickets, feedback (not private conversations)
   ['GET', /^\/properties(\/pending|\/[^/]+)?$/],
   ['GET', /^\/ai-reviews\/live$/],

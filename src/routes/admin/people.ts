@@ -485,4 +485,45 @@ export function mountPeople(r: Router) {
     await audit(req, 'note.delete', data.target_type, data.target_id);
     res.status(204).end();
   });
+
+  // ───────── Trust reviews (migration 048) ─────────
+  /** Waiting for a decision: business verification and listing authority. */
+  r.get('/trust/queue', async (_req, res) => {
+    const [biz, auth] = await Promise.all([
+      db.from('profiles').select(`${PERSON}, role, business_status, business_note, agency_name`).eq('business_status', 'submitted').limit(200),
+      db.from('properties').select(`id, title, area, authority_status, authority_basis, authority_note, owner:profiles!properties_owner_id_fkey(${PERSON})`).eq('authority_status', 'submitted').limit(200),
+    ]);
+    res.json({ business: biz.data ?? [], authority: auth.data ?? [] });
+  });
+  r.post('/trust/business/:userId', async (req, res) => {
+    const userId = uuid.parse(req.params.userId);
+    const b = z.object({ decision: z.enum(['verified', 'rejected', 'none']), note: z.string().trim().min(3).max(200) }).parse(req.body);
+    await db.from('profiles').update({ business_status: b.decision, business_note: b.note, business_verified_at: b.decision === 'verified' ? new Date().toISOString() : null }).eq('id', userId);
+    await notify(userId, 'verification_update', b.decision === 'verified' ? 'Business verified ✓' : 'Business verification',
+      b.decision === 'verified' ? 'Your business documents were reviewed. The "Business verified" badge now shows on your profile.' : `Your business verification was not approved: ${b.note}`);
+    await audit(req, 'trust.business', 'user', userId, b);
+    res.json({ ok: true });
+  });
+  r.post('/trust/listings/:id/authority', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const b = z.object({ decision: z.enum(['reviewed', 'rejected', 'none']), note: z.string().trim().min(3).max(300) }).parse(req.body);
+    const { data: p } = await db.from('properties').update({ authority_status: b.decision, authority_note: b.note, authority_reviewed_at: b.decision === 'reviewed' ? new Date().toISOString() : null })
+      .eq('id', id).select('owner_id, title').single();
+    if (p) await notify(p.owner_id, 'verification_update', b.decision === 'reviewed' ? 'Listing authority reviewed ✓' : 'Listing authority',
+      b.decision === 'reviewed' ? `"${p.title}" now shows "Listing authority reviewed".` : `"${p.title}": ${b.note}`, { propertyId: id });
+    await audit(req, 'trust.authority', 'property', id, b);
+    res.json({ ok: true });
+  });
+  /** Record an inspection: date, scope and findings are always shown together on the listing. */
+  r.post('/trust/listings/:id/inspection', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const b = z.object({ date: z.string().date(), scope: z.string().trim().min(5).max(300), findings: z.string().trim().max(1000).optional(), clear: z.boolean().optional() }).parse(req.body);
+    const patch = b.clear ? { inspected_at: null, inspection_scope: null, inspection_findings: null }
+      : { inspected_at: new Date(`${b.date}T12:00:00Z`).toISOString(), inspection_scope: b.scope, inspection_findings: b.findings ?? null };
+    const { data: p } = await db.from('properties').update(patch).eq('id', id).select('owner_id, title').single();
+    if (p && !b.clear) await notify(p.owner_id, 'verification_update', 'Property inspected ✓', `"${p.title}" now shows the inspection from ${b.date}.`, { propertyId: id });
+    await audit(req, 'trust.inspection', 'property', id, b);
+    res.json({ ok: true });
+  });
+
 }
