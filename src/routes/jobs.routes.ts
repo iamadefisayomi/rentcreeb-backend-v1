@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, unwrap } from '../lib/supabase';
+import { liveFor } from '../services/promotions';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { boolish, haversineKm, kobo, paginate, uuid } from '../lib/common';
 import { authenticate, requireRole, requireVerified } from '../middleware/auth';
@@ -115,7 +116,11 @@ r.get('/:id/quotes', async (req, res) => {
   mustBeParty(await getJob(String(req.params.id)), req.user.id);
   const { data } = await db.from('job_quotes').select('*, artisan:profiles!job_quotes_artisan_id_fkey(id, first_name, last_name, avatar_url, rating_avg, rating_count, artisan_profiles(skill_category, years_experience))')
     .eq('job_id', req.params.id).order('created_at');
-  res.json({ quotes: data });
+  // Featured artisans (migration 047) are shown first and labelled Sponsored.
+  const live = await liveFor('artisan', (data ?? []).map((q: any) => q.artisan_id));
+  const quotes = (data ?? []).map((q: any) => ({ ...q, featured: live.has(q.artisan_id), sponsored: live.has(q.artisan_id) }))
+    .sort((x: any, y: any) => Number(y.featured) - Number(x.featured));
+  res.json({ quotes });
 });
 
 /** Landlord reviews the artisan's diagnosis before repairs begin. */
@@ -350,7 +355,8 @@ r.post('/:id/quotes', requireRole('artisan'), requireVerified, async (req, res) 
   await artisanApproved(req.user.id);
   const b = z.object({
     amountKobo: kobo, eta: z.enum(['same_day', '1_day', '2_3_days', '1_week']).optional(), notes: z.string().max(1000).optional(),
-    breakdown: z.array(z.object({ item: z.string(), amountKobo: z.number().int().min(0) })).default([]),
+    // Mark lines as materials to keep them out of the 8% fee (it applies to labour / service only).
+    breakdown: z.array(z.object({ item: z.string().max(120), amountKobo: z.number().int().min(0), kind: z.enum(['labour', 'materials']).default('labour') })).max(30).default([]),
   }).parse(req.body);
   const job = await getJob(String(req.params.id));
   if (job.status !== 'open') throw badRequest('Job is no longer open', 'BAD_STATE');

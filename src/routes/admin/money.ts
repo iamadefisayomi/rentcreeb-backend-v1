@@ -9,6 +9,7 @@ import { confirmPayment } from '../../services/paymentProcessor';
 import { refundEscrow, releaseEscrow } from '../../services/escrow';
 import { rentKeepaInsights } from '../../services/rentkeepa';
 import { PERSON, audit, dailySeries, isUuid, like, notesFor, sendCsv, sumKobo } from './shared';
+import { clearPlanCache } from '../../services/plans';
 
 const PAY_COLS = `id, purpose, reference, amount_kobo, status, channel, paid_at, created_at, booking_id, subscription_id, job_id, tenancy_id, rentsave_plan_id, user:profiles!payments_user_id_fkey(${PERSON})`;
 const BOOKING_COLS = `id, status, scheduled_at, amount_kobo, fee_kobo, refund_kobo, cancelled_reason, confirmed_at, completed_at, created_at,
@@ -218,9 +219,11 @@ export function mountMoney(r: Router) {
   /** Give someone a plan without payment (partners, compensation). Ends any current active plan first. */
   r.post('/subscriptions/grant', async (req, res) => {
     const b = z.object({ userId: z.string().uuid(), planId: z.string().uuid(), days: z.number().int().min(1).max(730), reason: z.string().min(3).max(300) }).parse(req.body);
-    const { data: plan } = await db.from('subscription_plans').select('name').eq('id', b.planId).maybeSingle();
+    const { data: plan } = await db.from('subscription_plans').select('name, audience').eq('id', b.planId).maybeSingle();
     if (!plan) throw notFound('Plan not found');
-    await db.from('subscriptions').update({ status: 'cancelled' }).eq('agent_id', b.userId).eq('status', 'active');
+    // Ends only the current plan of the same kind (a landlord's host plan stays when their landlord plan is granted).
+    const { data: same } = await db.from('subscriptions').select('id, subscription_plans!inner(audience)').eq('agent_id', b.userId).eq('status', 'active').eq('subscription_plans.audience', plan.audience);
+    if (same?.length) await db.from('subscriptions').update({ status: 'cancelled' }).in('id', same.map((x: any) => x.id));
     const now = new Date();
     const s = unwrap(await db.from('subscriptions').insert({ agent_id: b.userId, plan_id: b.planId, status: 'active', starts_at: now.toISOString(), expires_at: new Date(now.getTime() + b.days * 864e5).toISOString() }).select().single());
     await notify(b.userId, 'subscription_active', `${plan.name} plan activated`, `RentCreeb has given you ${b.days} days of ${plan.name}.`);
@@ -249,38 +252,84 @@ export function mountMoney(r: Router) {
     res.status(204).end();
   });
   r.get('/plans', async (_req, res) => {
-    const { data, error } = await db.from('subscription_plans').select('*').order('price_kobo');
+    const { data, error } = await db.from('subscription_plans').select('*').order('audience').order('sort_order').order('price_kobo');
     if (error) throw dbError(error);
     const counts = await Promise.all((data ?? []).map(async (p: any) => (await db.from('subscriptions').select('id', { count: 'exact', head: true }).eq('plan_id', p.id).eq('status', 'active')).count ?? 0));
     res.json({ plans: (data ?? []).map((p: any, i: number) => ({ ...p, activeSubscribers: counts[i] })) });
   });
+  // Plans for every role (migration 046). Limits: properties / units / listings / projects / seats / extraUnitKobo /
+  // promoCredits / analyticsMonths (missing = unlimited). Hosts: commission %.
+  const limitsBody = z.object({
+    listings: z.number().int().min(0).optional(), properties: z.number().int().min(0).optional(), units: z.number().int().min(0).optional(),
+    projects: z.number().int().min(0).optional(), seats: z.number().int().min(1).optional(), extraUnitKobo: z.number().int().min(0).optional(),
+    promoCredits: z.number().int().min(0).optional(), analyticsMonths: z.number().int().min(1).max(24).optional(), pro: z.boolean().optional(),
+  }).strict();
   const planBody = z.object({
-    name: z.string().trim().min(2).max(40), priceKobo: z.number().int().min(0), intervalDays: z.number().int().min(1).max(730), listingLimit: z.number().int().min(0).nullable(), active: z.boolean().default(true),
+    name: z.string().trim().min(2).max(40), priceKobo: z.number().int().min(0), intervalDays: z.number().int().min(1).max(730), listingLimit: z.number().int().min(0).nullable().optional(), active: z.boolean().default(true),
     analytics: z.enum(['basic', 'full']).default('basic'), prioritySupport: z.boolean().default(false), description: z.string().trim().max(120).nullable().optional(), sortOrder: z.number().int().min(0).max(100).default(0),
+    audience: z.enum(['agent', 'landlord', 'manager', 'developer', 'investor', 'host', 'artisan']).default('agent'),
+    code: z.string().trim().regex(/^[a-z0-9_]{2,40}$/).optional(), yearlyPriceKobo: z.number().int().min(0).nullable().optional(),
+    limits: limitsBody.default({}), features: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
+    commissionPct: z.number().min(0).max(30).nullable().optional(), contactSales: z.boolean().default(false),
   });
+  const planRow = (b: Partial<z.infer<typeof planBody>>) => Object.fromEntries(Object.entries({
+    name: b.name, price_kobo: b.priceKobo, interval_days: b.intervalDays, listing_limit: b.listingLimit, active: b.active, analytics: b.analytics,
+    priority_support: b.prioritySupport, description: b.description, sort_order: b.sortOrder, audience: b.audience, code: b.code,
+    yearly_price_kobo: b.yearlyPriceKobo, limits: b.limits, features: b.features, commission_pct: b.commissionPct, contact_sales: b.contactSales,
+  }).filter(([, v]) => v !== undefined));
   r.post('/plans', async (req, res) => {
     const b = planBody.parse(req.body);
-    const p = unwrap(await db.from('subscription_plans').insert({ name: b.name, price_kobo: b.priceKobo, interval_days: b.intervalDays, listing_limit: b.listingLimit, active: b.active,
-      analytics: b.analytics, priority_support: b.prioritySupport, description: b.description ?? null, sort_order: b.sortOrder }).select().single());
+    const p = unwrap(await db.from('subscription_plans').insert(planRow(b)).select().single());
+    clearPlanCache();
     await audit(req, 'plan.create', 'plan', p.id, b);
     res.status(201).json({ plan: p });
   });
   r.patch('/plans/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
+    // Partial edit: defaults must not overwrite fields that weren't sent.
     const b = planBody.partial().parse(req.body);
-    const patch: Record<string, unknown> = {};
-    if (b.name !== undefined) patch.name = b.name;
-    if (b.priceKobo !== undefined) patch.price_kobo = b.priceKobo;
-    if (b.intervalDays !== undefined) patch.interval_days = b.intervalDays;
-    if (b.listingLimit !== undefined) patch.listing_limit = b.listingLimit;
-    if (b.active !== undefined) patch.active = b.active;
-    if (b.analytics !== undefined) patch.analytics = b.analytics;
-    if (b.prioritySupport !== undefined) patch.priority_support = b.prioritySupport;
-    if (b.description !== undefined) patch.description = b.description;
-    if (b.sortOrder !== undefined) patch.sort_order = b.sortOrder;
-    const p = unwrap(await db.from('subscription_plans').update(patch).eq('id', id).select().single());
-    await audit(req, 'plan.edit', 'plan', id, b);
+    const raw = (req.body ?? {}) as Record<string, unknown>;
+    const sent = Object.fromEntries(Object.entries(b).filter(([k]) => k in raw)) as Partial<z.infer<typeof planBody>>;
+    const p = unwrap(await db.from('subscription_plans').update(planRow(sent)).eq('id', id).select().single());
+    clearPlanCache();
+    await audit(req, 'plan.edit', 'plan', id, sent);
     res.json({ plan: p });
+  });
+
+  // ───────── Promotions (migration 047) ─────────
+  r.get('/promotion-products', async (_req, res) => {
+    const { data, error } = await db.from('promotion_products').select('*').order('target').order('sort_order');
+    if (error) throw dbError(error);
+    res.json({ products: data ?? [] });
+  });
+  r.patch('/promotion-products/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const b = z.object({ name: z.string().trim().min(2).max(60).optional(), description: z.string().trim().max(200).nullable().optional(), priceKobo: z.number().int().min(0).optional(),
+      durationDays: z.number().int().min(0).max(365).optional(), credits: z.number().int().min(0).max(1000).optional(), onHomepage: z.boolean().optional(),
+      contactSales: z.boolean().optional(), rank: z.number().int().min(0).max(1000).optional(), active: z.boolean().optional() }).parse(req.body);
+    const patch = Object.fromEntries(Object.entries({ name: b.name, description: b.description, price_kobo: b.priceKobo, duration_days: b.durationDays, credits: b.credits,
+      on_homepage: b.onHomepage, contact_sales: b.contactSales, rank: b.rank, active: b.active }).filter(([, v]) => v !== undefined));
+    const p = unwrap(await db.from('promotion_products').update(patch).eq('id', id).select().single());
+    await audit(req, 'promotion_product.edit', 'promotion_product', id, b);
+    res.json({ product: p });
+  });
+  r.get('/promotions', async (req, res) => {
+    const { from, to } = paginate(req.query);
+    const { status } = z.object({ status: z.string().max(20).optional() }).parse(req.query);
+    let q = db.from('promotions').select(`*, promotion_products(name, kind, target), buyer:profiles!promotions_user_id_fkey(${PERSON})`, { count: 'exact' }).order('created_at', { ascending: false }).range(from, to);
+    if (status) q = q.eq('status', status);
+    const { data, count, error } = await q;
+    if (error) throw dbError(error);
+    res.json({ promotions: data ?? [], total: count ?? 0 });
+  });
+  /** Stop a promotion (e.g. a reported listing). No automatic refund. */
+  r.post('/promotions/:id/cancel', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const { reason } = z.object({ reason: z.string().min(3).max(300) }).parse(req.body);
+    const p = unwrap(await db.from('promotions').update({ status: 'cancelled', ends_at: new Date().toISOString() }).eq('id', id).in('status', ['active', 'pending']).select('id, user_id').single());
+    await notify(p.user_id, 'announcement', 'Promotion stopped', reason);
+    await audit(req, 'promotion.cancel', 'promotion', id, { reason });
+    res.status(204).end();
   });
 
   // ───────── Tenancies / RentKeepa / jobs (oversight) ─────────

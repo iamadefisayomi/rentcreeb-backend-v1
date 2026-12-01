@@ -132,10 +132,13 @@ const schema = z.object({
 
   INSPECTION_FEE_KOBO: z.coerce.number().default(500000),
   INSPECTION_PLATFORM_FEE_PCT: z.coerce.number().default(10),
-  JOB_PLATFORM_FEE_PCT: z.coerce.number().default(5),
+  /** Artisan commission: % of the labour / service amount (materials excluded). Master plan launch rate: 8%. */
+  JOB_PLATFORM_FEE_PCT: z.coerce.number().min(0).max(30).default(8),
   /** Shortlet: guest service fee and RentCreeb's commission (from the host), both % of the stay (not cleaning). */
-  SHORTLET_GUEST_FEE_PCT: z.coerce.number().min(0).max(30).default(5),
-  SHORTLET_COMMISSION_PCT: z.coerce.number().min(0).max(30).default(10),
+  // Guest service fee: off at launch (master plan: only when transparent and tested). Commission comes from the host's
+  // plan (services/plans); this value is only the fallback if the plans table can't be read.
+  SHORTLET_GUEST_FEE_PCT: z.coerce.number().min(0).max(30).default(0),
+  SHORTLET_COMMISSION_PCT: z.coerce.number().min(0).max(30).default(12),
   BOOKING_CANCEL_CHARGE_PCT: z.coerce.number().default(10),
   BOOKING_FREE_CANCEL_HOURS: z.coerce.number().default(24),
 });

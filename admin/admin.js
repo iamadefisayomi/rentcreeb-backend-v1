@@ -212,7 +212,7 @@
     ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['waitlist', 'Waitlist']]],
-    ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Escrow'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans']]],
+    ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Escrow'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions']]],
     ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
@@ -755,7 +755,7 @@
       return '<div class="funnel-step"><div class="funnel-bar" style="width:' + Math.max(p, 3) + '%"></div><div class="funnel-txt"><span>' + esc(s[0]) + '</span><span class="num"><b>' + num(s[1]) + '</b> <span class="faint">' + (i ? p + '%' : '') + '</span></span></div></div>';
     }).join('') + '</div>';
   }
-  var PURPOSE = { inspection: 'Inspection fees', subscription: 'Subscriptions', rent: 'Rent', rentsave: 'RentKeepa', job_escrow: 'Job payments', job_topup: 'Job top-ups', bill: 'Bills', utility: 'Utilities', wallet_topup: 'Wallet top-ups', nin_verification: 'NIN checks' };
+  var PURPOSE = { shortlet: 'Shortlet stays', promotion: 'Promotions', inspection: 'Inspection fees', subscription: 'Subscriptions', rent: 'Rent', rentsave: 'RentKeepa', job_escrow: 'Job payments', job_topup: 'Job top-ups', bill: 'Bills', utility: 'Utilities', wallet_topup: 'Wallet top-ups', nin_verification: 'NIN checks' };
   var ROLE_NAMES = { tenant: 'Tenants', landlord: 'Landlords', estate_manager: 'Estate managers', agent: 'Agents', artisan: 'Artisans', developer: 'Developers', investor: 'Investors', admin: 'Admins', admin_manager: 'Admin managers' };
   var LISTING_STATUS = { approved: ['Live', 'ok'], pending: ['Awaiting approval', 'warn'], rejected: ['Rejected', 'bad'], rented: ['Rented', 'violet'], archived: ['Archived', 'grey'], unlisted: ['Unlisted', 'grey'] };
 
@@ -1652,7 +1652,7 @@
         credit: function () { walletFlow('credit'); }, debit: function () { walletFlow('debit'); },
         grant: function () {
           api('/admin/plans').then(function (p) {
-            form({ title: 'Give a subscription plan', body: 'No payment is taken. Any current plan is ended.', fields: [{ name: 'planId', label: 'Plan', type: 'select', options: p.plans.map(function (x) { return [x.id, x.name + ' (' + naira(x.price_kobo) + ')']; }) },
+            form({ title: 'Give a subscription plan', body: 'No payment is taken. Their current plan of the same kind (e.g. landlord or shortlet host) is ended.', fields: [{ name: 'planId', label: 'Plan', type: 'select', options: p.plans.map(function (x) { return [x.id, x.name + ' (' + naira(x.price_kobo) + ')']; }) },
               { name: 'days', label: 'Days', type: 'number', value: 30, required: true }, { name: 'reason', label: 'Reason (audit log)', type: 'textarea', required: true, min: 3 }], confirm: 'Give plan' })
               .then(function (v) { if (v) act(post('/admin/subscriptions/grant', { userId: u.id, planId: v.planId, days: v.days, reason: v.reason }), 'Plan given'); });
           }).catch(function (e) { toast(e.message, true); });
@@ -1812,24 +1812,62 @@
   // ═════════ Subscriptions & plans ═════════
   PAGES.subscriptions = function (r) {
     var tab = r.q.tab || 'active'; var page = Number(r.q.page || 1);
-    shell('subscriptions', 'Subscriptions & plans', 'Agent and landlord plans: who is on what, and what each plan costs.', '<button class="btn sm primary" id="plan-new">New plan</button>');
+    shell('subscriptions', 'Subscriptions & plans', 'Plans for every role (agents, landlords, property managers, developers, investors, shortlet hosts, artisans): who is on what, and what each plan costs.', '<button class="btn sm primary" id="plan-new">New plan</button>');
     Promise.all([api('/admin/plans'), api('/admin/subscriptions' + qs({ status: tab === 'all' ? '' : tab, page: page, limit: PAGE }))]).then(function (res) {
       var plans = res[0].plans, j = res[1];
-      view(section('Plans', table(['Plan', 'Price', 'Period', 'Listing limit', 'Active subscribers', 'Status', ''], plans, function (p) {
-        return '<tr><td><b>' + esc(p.name) + '</b></td><td class="num">' + naira(p.price_kobo) + '</td><td>' + esc(p.interval_days) + ' days</td><td>' + (p.listing_limit == null ? 'Unlimited' : esc(p.listing_limit)) + '</td><td class="num">' + esc(p.activeSubscribers) + '</td><td>' + (p.active ? badge('On sale', 'ok') : badge('Hidden', 'grey')) + '</td><td><button class="btn sm" data-plan="' + esc(p.id) + '">Edit</button></td></tr>';
+      var AUD = { agent: 'Agents', landlord: 'Landlords', manager: 'Property managers', developer: 'Developers', investor: 'Investors', host: 'Shortlet hosts', artisan: 'Artisans' };
+      var capText = function (p) {
+        var l = p.limits || {}; var out = [];
+        if (l.listings != null || (p.audience === 'agent' && p.listing_limit != null)) out.push((l.listings != null ? l.listings : p.listing_limit) + ' listings');
+        if (l.properties != null) out.push(l.properties + ' properties');
+        if (l.units != null) out.push(l.units + ' units' + (l.extraUnitKobo ? ' (+' + naira(l.extraUnitKobo) + '/unit)' : ''));
+        if (l.projects != null) out.push(l.projects + ' projects');
+        if (l.seats != null) out.push(l.seats + ' seats');
+        if (p.commission_pct != null) out.push(p.commission_pct + '% commission');
+        return out.length ? out.join(' · ') : (p.contact_sales ? 'Custom' : 'No limits');
+      };
+      view(section('Plans', table(['Plan', 'For', 'Monthly', 'Yearly', 'Includes', 'Active subscribers', 'Status', ''], plans, function (p) {
+        var yearly = p.yearly_price_kobo != null ? p.yearly_price_kobo : p.price_kobo * 10;
+        return '<tr><td><b>' + esc(p.name) + '</b>' + (p.code ? '<div class="faint">' + esc(p.code) + '</div>' : '') + '</td><td>' + esc(AUD[p.audience] || p.audience || 'Agents') + '</td><td class="num">' + (p.contact_sales ? 'Custom' : Number(p.price_kobo) === 0 ? 'Free' : naira(p.price_kobo)) +
+          '</td><td class="num">' + (p.contact_sales || Number(p.price_kobo) === 0 ? '–' : naira(yearly)) + '</td><td>' + esc(capText(p)) + '</td><td class="num">' + esc(p.activeSubscribers) + '</td><td>' + (p.active ? badge('On sale', 'ok') : badge('Hidden', 'grey')) + '</td><td><button class="btn sm" data-plan="' + esc(p.id) + '">Edit</button></td></tr>';
       })) + '<h2 class="section-title">Subscriptions</h2>' + tabs([['active', 'Active'], ['pending', 'Pending'], ['expired', 'Expired'], ['cancelled', 'Cancelled'], ['all', 'All']], tab, function (t) { return '/subscriptions?tab=' + t; }) +
         '<div class="card">' + table(['Subscriber', 'Plan', 'Status', 'Started', 'Expires', ''], j.subscriptions, function (s) {
           var acts = ['active', 'pending', 'expired'].indexOf(s.status) >= 0 ? '<div class="row"><button class="btn sm" data-sext="' + esc(s.id) + '">Extend</button>' + (s.status !== 'expired' ? '<button class="btn ghost-danger sm" data-scan="' + esc(s.id) + '">Cancel</button>' : '') + '</div>' : '';
           return '<tr><td>' + userLink(s.agent) + '<div class="faint">' + label(s.agent && s.agent.role) + '</div></td><td>' + esc(s.subscription_plans && s.subscription_plans.name || '') + '<div class="faint">' + esc(s.billing_cycle || '') + '</div></td><td>' + statusBadge(s.status) + '</td><td class="num">' + day(s.starts_at) + '</td><td class="num">' + day(s.expires_at) + '</td><td>' + acts + '</td></tr>';
         }, 'Nothing here.') + '</div>' + pager(page, j.total, r.raw));
       var planForm = function (p) {
-        p = p || {};
-        form({ title: p.id ? 'Edit ' + p.name : 'New plan', body: p.id ? 'Price changes apply to new purchases and renewals.' : '', fields: [{ name: 'name', label: 'Name', value: p.name, required: true }, { name: 'price', label: 'Price (₦)', type: 'money', value: p.price_kobo != null ? String(p.price_kobo / 100) : '', required: true },
-          { name: 'intervalDays', label: 'Period (days)', type: 'number', value: p.interval_days || 30, required: true }, { name: 'listingLimit', label: 'Listing limit (blank = unlimited)', type: 'number', value: p.listing_limit == null ? '' : p.listing_limit },
-          { name: 'active', label: 'On sale in the app', type: 'checkbox', value: p.active !== false }], confirm: 'Save' })
+        p = p || {}; var l = p.limits || {};
+        var num = function (v) { return v == null ? '' : String(v); };
+        form({ title: p.id ? 'Edit ' + p.name : 'New plan', body: p.id ? 'Price changes apply to new purchases and renewals. Blank limits = unlimited.' : 'Blank limits = unlimited.', fields: [
+          { name: 'name', label: 'Name', value: p.name, required: true },
+          { name: 'audience', label: 'For', type: 'select', value: p.audience || 'agent', options: Object.keys(AUD).map(function (k) { return [k, AUD[k]]; }) },
+          { name: 'description', label: 'Short description', value: p.description || '' },
+          { name: 'price', label: 'Monthly price (₦, 0 = free)', type: 'money', value: p.price_kobo != null ? String(p.price_kobo / 100) : '', required: true },
+          { name: 'yearly', label: 'Yearly price (₦, blank = 10 × monthly)', type: 'money', value: p.yearly_price_kobo != null ? String(p.yearly_price_kobo / 100) : '' },
+          { name: 'intervalDays', label: 'Monthly period (days)', type: 'number', value: p.interval_days || 30, required: true },
+          { name: 'listings', label: 'Active listings (agents)', type: 'number', value: num(l.listings != null ? l.listings : p.listing_limit) },
+          { name: 'properties', label: 'Properties (landlords)', type: 'number', value: num(l.properties) },
+          { name: 'units', label: 'Units (landlord free plan, property managers)', type: 'number', value: num(l.units) },
+          { name: 'extraUnit', label: 'Extra unit price (₦ per unit per month, managers)', type: 'money', value: l.extraUnitKobo ? String(l.extraUnitKobo / 100) : '' },
+          { name: 'projects', label: 'Published projects (developers)', type: 'number', value: num(l.projects) },
+          { name: 'seats', label: 'Team seats', type: 'number', value: num(l.seats) },
+          { name: 'promoCredits', label: 'Listing boosts included every month', type: 'number', value: num(l.promoCredits) },
+          { name: 'commission', label: 'Booking commission % (shortlet hosts)', type: 'number', value: num(p.commission_pct) },
+          { name: 'features', label: 'What it includes (one per line)', type: 'textarea', value: (p.features || []).join('\n') },
+          { name: 'analytics', label: 'Analytics', type: 'select', value: p.analytics || 'basic', options: [['basic', 'Basic'], ['full', 'Full']] },
+          { name: 'priority', label: 'Priority support', type: 'checkbox', value: !!p.priority_support },
+          { name: 'contactSales', label: 'Enterprise: "Talk to us" instead of checkout', type: 'checkbox', value: !!p.contact_sales },
+          { name: 'active', label: 'On sale in the app and website', type: 'checkbox', value: p.active !== false }], confirm: 'Save' })
           .then(function (v) {
             if (!v) return;
-            var body = { name: v.name, priceKobo: v.price, intervalDays: v.intervalDays, listingLimit: v.listingLimit == null ? null : v.listingLimit, active: !!v.active };
+            var n = function (x) { return x === '' || x == null || isNaN(Number(x)) ? undefined : Number(x); };
+            var limits = {}; var put = function (k, x) { if (x != null) limits[k] = x; };
+            put('listings', n(v.listings)); put('properties', n(v.properties)); put('units', n(v.units)); put('projects', n(v.projects)); put('seats', n(v.seats)); put('promoCredits', n(v.promoCredits));
+            if (n(v.extraUnit)) limits.extraUnitKobo = n(v.extraUnit); // money fields arrive in kobo
+            var body = { name: v.name, audience: v.audience, description: v.description || null, priceKobo: v.price, yearlyPriceKobo: v.yearly == null || v.yearly === '' ? null : v.yearly,
+              intervalDays: v.intervalDays, listingLimit: limits.listings == null ? null : limits.listings, limits: limits,
+              features: String(v.features || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 12),
+              commissionPct: n(v.commission) == null ? null : n(v.commission), analytics: v.analytics, prioritySupport: !!v.priority, contactSales: !!v.contactSales, active: !!v.active };
             act(p.id ? api('/admin/plans/' + p.id, { method: 'PATCH', body: body }) : post('/admin/plans', body), 'Plan saved');
           });
       };
@@ -1838,6 +1876,36 @@
       bind('[data-sext]', function (id) { form({ title: 'Extend subscription', fields: [{ name: 'days', label: 'Days to add', type: 'number', value: 30, required: true }, { name: 'reason', label: 'Reason (audit log)', type: 'textarea', required: true, min: 3 }], confirm: 'Extend' })
         .then(function (v) { if (v) act(post('/admin/subscriptions/' + id + '/extend', { days: v.days, reason: v.reason }), 'Subscription extended'); }); });
       bind('[data-scan]', function (id) { reason('Cancel subscription', 'Reason (sent to the subscriber)', { body: 'Their plan stops now. No refund is made automatically.', confirm: 'Cancel plan', danger: true }).then(function (v) { if (v) act(post('/admin/subscriptions/' + id + '/cancel', { reason: v.reason }), 'Subscription cancelled'); }); });
+    }).catch(fail);
+  };
+
+  // ═════════ Promotions (migration 047) ═════════
+  PAGES.promotions = function (r) {
+    var tab = r.q.tab || 'active'; var page = Number(r.q.page || 1);
+    shell('promotions', 'Promotions', 'Boosts, featured and premium listings, homepage spotlight, area top, developer campaigns and featured artisans. Every placement is labelled Sponsored.');
+    Promise.all([api('/admin/promotion-products'), api('/admin/promotions' + qs({ status: tab === 'all' ? '' : tab, page: page, limit: PAGE }))]).then(function (res) {
+      var products = res[0].products, j = res[1];
+      var FOR = { listing: 'Listings', project: 'Developer projects', artisan: 'Artisans' };
+      view(section('Products', table(['Product', 'For', 'Price', 'Runs', 'Status', ''], products, function (p) {
+        return '<tr><td><b>' + esc(p.name) + '</b><div class="faint">' + esc(p.description || '') + '</div></td><td>' + esc(FOR[p.target] || p.target) + '</td><td class="num">' + (p.contact_sales ? 'Custom' : naira(p.price_kobo)) +
+          '</td><td>' + (p.kind === 'credits' ? esc(p.credits) + ' boosts' : esc(p.duration_days) + ' days') + (p.on_homepage ? ' · homepage' : '') + '</td><td>' + (p.active ? badge('On sale', 'ok') : badge('Hidden', 'grey')) +
+          '</td><td><button class="btn sm" data-pp="' + esc(p.id) + '">Edit</button></td></tr>';
+      })) + '<h2 class="section-title">Bought</h2>' + tabs([['active', 'Active'], ['pending', 'Awaiting payment'], ['expired', 'Ended'], ['cancelled', 'Cancelled'], ['all', 'All']], tab, function (t) { return '/promotions?tab=' + t; }) +
+        '<div class="card">' + table(['Buyer', 'Promotion', 'Paid with', 'Runs', 'Status', ''], j.promotions, function (x) {
+          var pr = x.promotion_products || {};
+          return '<tr><td>' + userLink(x.buyer) + '</td><td>' + esc(pr.name || '') + (x.area ? '<div class="faint">' + esc(x.area) + '</div>' : '') + '</td><td>' + esc(x.paid_with) + (x.price_kobo ? ' · ' + naira(x.price_kobo) : '') +
+            '</td><td class="num">' + day(x.starts_at) + ' → ' + day(x.ends_at) + '</td><td>' + statusBadge(x.status) + '</td><td>' + (x.status === 'active' || x.status === 'pending' ? '<button class="btn ghost-danger sm" data-pstop="' + esc(x.id) + '">Stop</button>' : '') + '</td></tr>';
+        }, 'Nothing here.') + '</div>' + pager(page, j.total, r.raw));
+      bind('[data-pp]', function (id) {
+        var p = products.filter(function (x) { return x.id === id; })[0];
+        form({ title: 'Edit ' + p.name, fields: [{ name: 'name', label: 'Name', value: p.name, required: true }, { name: 'description', label: 'Description', value: p.description || '' },
+          { name: 'price', label: 'Price (₦)', type: 'money', value: String(p.price_kobo / 100), required: true },
+          { name: 'days', label: 'Runs for (days)', type: 'number', value: p.duration_days }, { name: 'credits', label: 'Boosts in the pack (packs only)', type: 'number', value: p.credits },
+          { name: 'rank', label: 'Rank (higher shows first)', type: 'number', value: p.rank }, { name: 'home', label: 'Shown on the homepage', type: 'checkbox', value: !!p.on_homepage },
+          { name: 'sales', label: '"Talk to us" instead of checkout', type: 'checkbox', value: !!p.contact_sales }, { name: 'active', label: 'On sale', type: 'checkbox', value: !!p.active }], confirm: 'Save' })
+          .then(function (v) { if (v) act(api('/admin/promotion-products/' + id, { method: 'PATCH', body: { name: v.name, description: v.description || null, priceKobo: v.price, durationDays: v.days, credits: v.credits, rank: v.rank, onHomepage: !!v.home, contactSales: !!v.sales, active: !!v.active } }), 'Saved'); });
+      });
+      bind('[data-pstop]', function (id) { reason('Stop promotion', 'Reason (sent to the buyer)', { body: 'It stops now. No refund is made automatically.', confirm: 'Stop', danger: true }).then(function (v) { if (v) act(post('/admin/promotions/' + id + '/cancel', { reason: v.reason }), 'Promotion stopped'); }); });
     }).catch(fail);
   };
 

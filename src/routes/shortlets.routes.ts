@@ -7,6 +7,8 @@ import { authenticate, optionalAuth, requireRole, requireVerified } from '../mid
 import { moneyLimit } from '../middleware/moneyLimit';
 import { createPayment } from '../services/payments';
 import { notify } from '../services/notify';
+import { hostCommissionPct } from '../services/plans';
+import { liveFor, sponsoredIds } from '../services/promotions';
 import {
   POLICIES, PRIVATE_FIELDS, cancelBooking, cancelPreview, expireStale, getSettings, lagosAt, lagosToday, nightsBetween,
   publicSettings, quote, reserve, unavailableNights, type Settings,
@@ -87,6 +89,16 @@ r.get('/', async (req, res) => {
   if (q.sort === 'price_asc') cards.sort((a, b) => a.nightlyKobo - b.nightlyKobo);
   else if (q.sort === 'price_desc') cards.sort((a, b) => b.nightlyKobo - a.nightlyKobo);
   else if (q.sort === 'rating') cards.sort((a, b) => (b.rating?.average ?? 0) - (a.rating?.average ?? 0));
+  // Sponsored slots (migration 047): promoted stays that passed every filter and date check go first on page 1.
+  const live = await liveFor('listing', cards.map((c) => c.id));
+  let sponsored = new Set<string>();
+  if (q.page === 1 && q.sort === 'newest' && live.size) {
+    const order = await sponsoredIds('listing', { area: q.q ?? null });
+    const pick = cards.filter((c) => order.includes(c.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).slice(0, 3);
+    sponsored = new Set(pick.map((c) => c.id));
+    cards = [...pick, ...cards.filter((c) => !sponsored.has(c.id))];
+  }
+  cards = cards.map((c) => ({ ...c, sponsored: sponsored.has(c.id), promotion: live.get(c.id)?.kind ?? null }));
   const total = cards.length;
   cards = cards.slice((q.page - 1) * q.limit, q.page * q.limit);
   res.json({ shortlets: cards, total, page: q.page, hasMore: q.page * q.limit < total });
@@ -327,6 +339,8 @@ host.get('/summary', async (req, res) => {
     pendingPayoutKobo: live.filter((x) => ['awaiting_settlement', 'on_hold', 'scheduled'].includes(x.payout_status)).reduce((a, x) => a + Number(x.host_payout_kobo), 0),
     paidOutKobo: b.filter((x) => x.payout_status === 'paid').reduce((a, x) => a + Number(x.host_payout_kobo), 0),
     cancellations: b.filter((x) => x.status === 'cancelled').length,
+    // Host plan (services/plans): current booking commission and plan name.
+    commissionPct: await hostCommissionPct(req.user.id),
   });
 });
 r.use('/host', host);
@@ -364,7 +378,7 @@ r.post('/quote', async (req, res) => {
   const q = await quote(s, b.checkIn, b.checkOut, b.guests);
   const taken = await unavailableNights(p.id, b.checkIn, b.checkOut);
   // The guest sees what they pay; commission / payout are host-side numbers.
-  const { commissionKobo: _c, hostPayoutKobo: _h, ...guestView } = q;
+  const { commissionKobo: _c, hostPayoutKobo: _h, commissionPct: _r, ...guestView } = q;
   res.json({ quote: guestView, available: taken.size === 0, unavailableNights: [...taken].sort(), bookingMode: s.booking_mode });
 });
 

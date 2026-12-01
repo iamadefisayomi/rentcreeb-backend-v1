@@ -15,6 +15,8 @@ import { rentKeepaDeposited } from './rentkeepaNotify';
 import { activateSubscription } from './plans';
 import { onUtilityPayment } from './utilities';
 import { onShortletPaid } from './shortlets';
+import { jobFee } from './jobFees';
+import { onPromotionPaid } from './promotions';
 
 /**
  * Single entry point for confirming a Paystack payment (webhook AND client-side verify).
@@ -48,6 +50,7 @@ export async function confirmPayment(reference: string) {
     // Nothing to settle: the paid row itself is the credit that POST /verification/nin claims (see used_at, migration 035).
     nin_verification: async () => {},
     shortlet: onShortletPaid,
+    promotion: onPromotionPaid,
   };
   try { await handlers[payment.purpose](payment); }
   catch (err) { logger.error({ err, reference }, 'post-payment handler failed'); }
@@ -112,7 +115,7 @@ async function onJobEscrow(p: any) {
   const job = (q as any).jobs;
   await db.from('escrows').insert({
     kind: 'job', payment_id: p.id, job_id: job.id, payer_id: p.user_id, payee_id: q.artisan_id,
-    amount_kobo: q.amount_kobo, fee_kobo: pct(q.amount_kobo, env.JOB_PLATFORM_FEE_PCT),
+    amount_kobo: q.amount_kobo, fee_kobo: await jobFee(job.id, Number(q.amount_kobo), q), // 8% of labour (materials excluded)
   });
   await db.from('job_quotes').update({ status: 'accepted' }).eq('id', q.id);
   await db.from('job_quotes').update({ status: 'declined' }).eq('job_id', job.id).neq('id', q.id).eq('status', 'pending');
@@ -137,7 +140,7 @@ async function onJobTopup(p: any) {
     const { data: cur } = await db.from('escrows').select('*').eq('job_id', p.job_id).eq('kind', 'job').eq('status', 'held').maybeSingle();
     if (!cur) { logger.error({ payment: p.id }, 'TOP-UP PAID BUT NO HELD ESCROW - needs manual refund'); return; }
     const newAmount = Number(cur.amount_kobo) + Number(p.amount_kobo);
-    const { data: ok } = await db.from('escrows').update({ amount_kobo: newAmount, fee_kobo: pct(newAmount, env.JOB_PLATFORM_FEE_PCT) }).eq('id', cur.id).eq('amount_kobo', cur.amount_kobo).select('id').maybeSingle();
+    const { data: ok } = await db.from('escrows').update({ amount_kobo: newAmount, fee_kobo: await jobFee(p.job_id, newAmount) }).eq('id', cur.id).eq('amount_kobo', cur.amount_kobo).select('id').maybeSingle();
     if (ok) { e = cur; break; }
   }
   if (!e) { logger.error({ payment: p.id }, 'TOP-UP ESCROW UPDATE KEPT CONFLICTING'); return; }

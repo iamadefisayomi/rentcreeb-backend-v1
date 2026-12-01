@@ -9,9 +9,10 @@ import { authenticate, optionalAuth, requireRole, requireVerified } from '../mid
 import { deleteFromBunny, signPrivateUrl } from '../lib/bunny';
 import { env } from '../config/env';
 import { responseTime } from '../services/responseTime';
+import { liveFor, sponsoredIds } from '../services/promotions';
 
 import { ownerListingReport, queueIfPending, queueListingReview } from '../services/listingReview';
-import { entitlements } from '../services/plans';
+import { assertCapacity } from '../services/plans';
 import { alertPriceDrop } from '../services/listingInsights';
 
 const r = Router();
@@ -137,27 +138,18 @@ async function assertOwner(propertyId: string, userId: string) {
   return data;
 }
 
-/** Agents need an active subscription and must be within their plan's listing limit. */
+/**
+ * Plan capacity (services/plans, migration 046). Agents: active listings. Landlords: properties (and units on the free
+ * plan). Estate managers: units. Every role has a free plan, so listings never disappear when a paid plan ends: the
+ * owner just can't add more than their plan allows.
+ */
 async function assertCanList(user: Profile) {
-  const ent = await entitlements(user);
-  if (!ent.needsPlan) return;
-  if (!ent.active) throw forbidden('An active subscription is required to list properties', 'SUBSCRIPTION_REQUIRED');
-  if (ent.listingLimit != null && ent.listingsUsed >= ent.listingLimit)
-    throw forbidden(`Your ${ent.plan?.name ?? ''} plan allows ${ent.listingLimit} active listings. Upgrade to add more.`.replace('  ', ' '), 'LISTING_LIMIT_REACHED');
+  if (user.role === 'agent') await assertCapacity(user, 'listings');
 }
-
-/** Agents whose plan lapsed with no active one: their listings are hidden from search. Cached for 60 s. */
-let lapsedCache: { at: number; ids: string[] } | null = null;
-async function lapsedOwners(): Promise<string[]> {
-  if (lapsedCache && Date.now() - lapsedCache.at < 60_000) return lapsedCache.ids;
-  const [{ data: lapsed, error: e1 }, { data: active, error: e2 }] = await Promise.all([
-    db.from('subscriptions').select('agent_id').eq('status', 'expired'),
-    db.from('subscriptions').select('agent_id').eq('status', 'active').gt('expires_at', new Date().toISOString()),
-  ]);
-  const activeSet = new Set((active ?? []).map((s) => s.agent_id));
-  const ids = [...new Set((lapsed ?? []).map((s) => s.agent_id))].filter((id) => !activeSet.has(id));
-  if (!e1 && !e2) lapsedCache = { at: Date.now(), ids }; // don't remember a failed read
-  return ids;
+async function assertCanAddProperty(user: Profile, units: number) {
+  if (user.role === 'agent') return;
+  await assertCapacity(user, 'properties', 1);
+  await assertCapacity(user, 'units', units);
 }
 
 // ── Search & discovery (public) ──
@@ -183,33 +175,33 @@ r.get('/', async (req, res) => {
   const term = q.q?.replace(/[,()*:\%."]/g, ' ').trim().slice(0, 80);
   const list = (v?: string) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20) : []);
 
-  // Hide listings whose agent subscription has lapsed (same answer for every search: cached for a minute).
-  const hidden = await lapsedOwners();
-
   const cols = q.withOwner === 'true' ? `${CARD}, owner:profiles!properties_owner_id_fkey(id, first_name, last_name, avatar_url, username, role, nin_verified, rating_avg)` : CARD;
-  let query = db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved');
-  if (hidden.length) query = query.not('owner_id', 'in', `(${hidden.join(',')})`);
-  if (term) query = query.or(`title.ilike.%${term}%,address.ilike.%${term}%,area.ilike.%${term}%`);
-  if (q.area) query = query.ilike('area', `%${q.area}%`);
-  if (q.type) query = query.eq('property_type', q.type);
-  if (q.minPrice) query = query.gte('price_kobo', q.minPrice);
-  if (q.maxPrice) query = query.lte('price_kobo', q.maxPrice);
-  if (q.beds) query = query.gte('bedrooms', q.beds);
-  if (q.baths) query = query.gte('bathrooms', q.baths);
-  if (list(q.types).length) query = query.in('property_type', list(q.types));
-  if (list(q.amenities).length) query = query.contains('amenities', list(q.amenities));
-  if (q.period) query = query.eq('price_period', q.period);
-  if (q.verified === 'true') query = query.eq('is_verified', true);
-  if (q.parking === 'true') query = query.eq('parking', true);
-  if (q.minSize) query = query.gte('size_sqm', q.minSize);
-  // Before migration 023 there is no listed_in column: sale = priced outright, rent / short-let = everything else.
   const webCols = await hasWebColumns();
-  if (q.listedIn) query = webCols ? query.eq('listed_in', q.listedIn) : q.listedIn === 'for-sale' ? query.eq('price_period', 'outright') : query.neq('price_period', 'outright');
-  if (q.state) query = query.ilike('state', q.state.replace(/[%_]/g, ''));
-  if (q.lga && webCols) query = query.ilike('web_details->>lga', q.lga.replace(/[%_]/g, ''));
-  if (q.owner) query = query.eq('owner_id', q.owner);
-  if (q.minLat !== undefined && q.maxLat !== undefined && q.minLng !== undefined && q.maxLng !== undefined)
-    query = query.gte('lat', q.minLat).lte('lat', q.maxLat).gte('lng', q.minLng).lte('lng', q.maxLng);
+  // Same filters for the results and for the sponsored slots.
+  const filter = (qb: any) => {
+    if (term) qb = qb.or(`title.ilike.%${term}%,address.ilike.%${term}%,area.ilike.%${term}%`);
+    if (q.area) qb = qb.ilike('area', `%${q.area}%`);
+    if (q.type) qb = qb.eq('property_type', q.type);
+    if (q.minPrice) qb = qb.gte('price_kobo', q.minPrice);
+    if (q.maxPrice) qb = qb.lte('price_kobo', q.maxPrice);
+    if (q.beds) qb = qb.gte('bedrooms', q.beds);
+    if (q.baths) qb = qb.gte('bathrooms', q.baths);
+    if (list(q.types).length) qb = qb.in('property_type', list(q.types));
+    if (list(q.amenities).length) qb = qb.contains('amenities', list(q.amenities));
+    if (q.period) qb = qb.eq('price_period', q.period);
+    if (q.verified === 'true') qb = qb.eq('is_verified', true);
+    if (q.parking === 'true') qb = qb.eq('parking', true);
+    if (q.minSize) qb = qb.gte('size_sqm', q.minSize);
+    // Before migration 023 there is no listed_in column: sale = priced outright, rent / short-let = everything else.
+    if (q.listedIn) qb = webCols ? qb.eq('listed_in', q.listedIn) : q.listedIn === 'for-sale' ? qb.eq('price_period', 'outright') : qb.neq('price_period', 'outright');
+    if (q.state) qb = qb.ilike('state', q.state.replace(/[%_]/g, ''));
+    if (q.lga && webCols) qb = qb.ilike('web_details->>lga', q.lga.replace(/[%_]/g, ''));
+    if (q.owner) qb = qb.eq('owner_id', q.owner);
+    if (q.minLat !== undefined && q.maxLat !== undefined && q.minLng !== undefined && q.maxLng !== undefined)
+      qb = qb.gte('lat', q.minLat).lte('lat', q.maxLat).gte('lng', q.minLng).lte('lng', q.maxLng);
+    return qb;
+  };
+  let query = filter(db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved'));
   query = q.sort === 'price_asc' ? query.order('price_kobo') : q.sort === 'price_desc' ? query.order('price_kobo', { ascending: false })
     : query.order('created_at', { ascending: q.sort === 'oldest' });
 
@@ -221,7 +213,24 @@ r.get('/', async (req, res) => {
   const views = ids.length ? (await db.from('property_views').select('property_id').in('property_id', ids).gte('created_at', since)).data ?? [] : [];
   const viewCount = new Map<string, number>();
   for (const v of views) viewCount.set(v.property_id, (viewCount.get(v.property_id) ?? 0) + 1);
-  res.json({ properties: (data ?? []).map((p: any) => ({ ...p, popular: (viewCount.get(p.id) ?? 0) >= 10 })), page, limit, total: count ?? 0 });
+  let rows = (data ?? []) as any[];
+  let sponsored: any[] = [];
+  if (page === 1 && q.sort === 'newest' && !q.owner) {
+    const ids = await sponsoredIds('listing', { area: q.area ?? term ?? null });
+    if (ids.length) {
+      const { data: sp } = await filter(db.from('properties').select(cols).eq('status', 'approved')).in('id', ids.slice(0, 60)).limit(60);
+      sponsored = ((sp ?? []) as any[]).sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)).slice(0, 3);
+      const taken = new Set(sponsored.map((x) => x.id));
+      rows = rows.filter((x) => !taken.has(x.id));
+    }
+  }
+  const all = [...sponsored, ...rows];
+  const live = await liveFor('listing', all.map((p) => p.id));
+  const sponsoredSet = new Set(sponsored.map((x) => x.id));
+  res.json({
+    properties: all.map((p: any) => ({ ...p, popular: (viewCount.get(p.id) ?? 0) >= 10, sponsored: sponsoredSet.has(p.id), promotion: live.get(p.id)?.kind ?? null })),
+    page, limit, total: count ?? 0,
+  });
 });
 
 // ── Static paths before /:id ──
@@ -340,6 +349,7 @@ r.delete('/:id/save', authenticate, async (req, res) => {
 r.post('/', authenticate, requireRole(...LISTER_ROLES), requireVerified, async (req, res) => {
   const b = (req.body?.publish === false ? draftBody : propertyBody).parse(req.body);
   if (b.publish) await assertCanList(req.user);
+  await assertCanAddProperty(req.user, b.units?.length || 1);
   if (b.units) assertUniqueLabels(b.units);
   const web = b.listedIn || b.webDetails ? { slug: slugFor(b) } : {}; // website listings get a URL slug
   const ins = await db.from('properties').insert({ ...row(b), ...web, owner_id: req.user.id, status: b.publish ? 'pending' : 'unlisted', unit_mode: b.unitMode ?? 'single' }).select().single();
@@ -367,13 +377,8 @@ r.get('/map', async (req, res) => {
   const b = boundsOf(f);
   if (!b) throw badRequest('Send the map area (minLat, maxLat, minLng, maxLng) or a drawn area (poly)', 'NO_AREA');
   if (b.maxLat - b.minLat > 6 || b.maxLng - b.minLng > 6) throw badRequest('Zoom in a little to search this area', 'AREA_TOO_BIG');
-  const { data: lapsed } = await db.from('subscriptions').select('agent_id').eq('status', 'expired');
-  const { data: active } = await db.from('subscriptions').select('agent_id').eq('status', 'active').gt('expires_at', new Date().toISOString());
-  const activeSet = new Set((active ?? []).map((s) => s.agent_id));
-  const hidden = [...new Set((lapsed ?? []).map((s) => s.agent_id))].filter((id) => !activeSet.has(id));
   let q: any = db.from('properties').select('id, title, area, price_kobo, price_period, bedrooms, bathrooms, property_type, is_verified, lat, lng, property_media(url, media_type, position)')
     .eq('status', 'approved').not('lat', 'is', null).not('lng', 'is', null);
-  if (hidden.length) q = q.not('owner_id', 'in', `(${hidden.join(',')})`);
   const { data, error } = await applyFilters(q, f).order('created_at', { ascending: false }).limit(400);
   if (error) throw badRequest(error.message);
   const pins = (data ?? []).filter((p: any) => !b.poly || inPolygon(p.lat, p.lng, b.poly)).map((p: any) => {
@@ -470,6 +475,7 @@ r.put('/:id/units', authenticate, requireRole(...LISTER_ROLES), async (req, res)
   const removing = (existing ?? []).filter((u) => !keep.has(u.id));
   const blocked = removing.filter((u) => u.status === 'occupied');
   if (blocked.length) throw badRequest(`Unit ${blocked.map((u) => u.label).join(', ')} has a tenant and can't be removed`, 'UNIT_OCCUPIED');
+  if (req.user.role !== 'agent') await assertCapacity(req.user, 'units', units.filter((x) => !x.id).length - removing.length);
   if (removing.length) await db.from('units').delete().in('id', removing.map((u) => u.id));
   for (const u of units.filter((x) => x.id)) await db.from('units').update(unitRow(u)).eq('id', u.id!).eq('property_id', p.id);
   const fresh = units.filter((x) => !x.id);

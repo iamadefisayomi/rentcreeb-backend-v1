@@ -6,6 +6,8 @@ import { uuid } from '../lib/common';
 import { authenticate, requireRole, requireVerified } from '../middleware/auth';
 import { ensureConversation } from '../services/conversations';
 import { notify } from '../services/notify';
+import { assertCapacity } from '../services/plans';
+import { liveFor, sponsoredIds } from '../services/promotions';
 
 /**
  * Developments (migration 028).
@@ -55,10 +57,19 @@ developmentsRouter.get('/', async (req, res) => {
   let list = (data ?? []).map(summarise);
   if (f.maxPriceKobo) list = list.filter((p) => p.minPriceKobo != null && p.minPriceKobo <= f.maxPriceKobo!);
   if (f.sort === 'price') list.sort((a, b) => (a.minPriceKobo ?? Infinity) - (b.minPriceKobo ?? Infinity));
+  // Sponsored slots (migration 047): campaign projects that match the filters go first.
+  const live = await liveFor('project', list.map((p) => p.id));
+  let sponsoredSet = new Set<string>();
+  if (f.sort === 'newest' && live.size) {
+    const order = await sponsoredIds('project');
+    const pick = list.filter((p) => order.includes(p.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).slice(0, 3);
+    sponsoredSet = new Set(pick.map((p) => p.id));
+    list = [...pick, ...list.filter((p) => !sponsoredSet.has(p.id))];
+  }
   const { data: w } = await db.from('dev_watchlist').select('project_id').eq('user_id', req.user.id);
   const watched = new Set((w ?? []).map((x) => x.project_id));
   const { data: cities } = await db.from('dev_projects').select('city').eq('published', true).limit(500);
-  res.json({ projects: list.slice(0, f.limit).map((p) => ({ ...p, watched: watched.has(p.id) })), cities: [...new Set((cities ?? []).map((c) => c.city))].sort() });
+  res.json({ projects: list.slice(0, f.limit).map((p) => ({ ...p, watched: watched.has(p.id), sponsored: sponsoredSet.has(p.id), promotion: live.get(p.id)?.kind ?? null })), cities: [...new Set((cities ?? []).map((c) => c.city))].sort() });
 });
 
 developmentsRouter.get('/watchlist', async (req, res) => {
@@ -224,6 +235,8 @@ developerRouter.post('/projects/:id/publish', requireVerified, async (req, res) 
   const p = await ownProject(id, req.user.id);
   if (on && !(p.images ?? []).length) throw badRequest('Add at least one photo before publishing');
   if (on && !(p.units ?? []).length) throw badRequest('Add at least one unit type with a price before publishing');
+  // Plan capacity: published projects (Starter 1, Growth 5, Pro 20; the free plan keeps drafts only).
+  if (on && !p.published) await assertCapacity(req.user, 'projects', 1);
   await db.from('dev_projects').update({ published: on, updated_at: new Date().toISOString() }).eq('id', id);
   res.json({ published: on });
 });

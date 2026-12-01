@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, dbError, unwrap } from '../lib/supabase';
+import { liveFor } from '../services/promotions';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { paginate } from '../lib/common';
 import { authenticate, requireRole, requirePhoneVerified } from '../middleware/auth';
@@ -46,7 +47,7 @@ r.get('/:id/public', async (req, res) => {
   for (const j of jobs.data ?? []) perClient.set(j.landlord_id, (perClient.get(j.landlord_id) ?? 0) + 1);
   const repeatClients = [...perClient.values()].filter((n) => n > 1).length;
   res.json({
-    artisan: { ...p.data, ...ap.data, jobsCompleted: jobs.data?.length ?? 0, repeatClients },
+    artisan: { ...p.data, ...ap.data, jobsCompleted: jobs.data?.length ?? 0, repeatClients, featured: (await liveFor('artisan', [String(req.params.id)])).size > 0 },
     certifications: (certs.data ?? []).map((c) => ({ id: c.id, label: certLabel(c.original_name) })),
     portfolio: port.data ?? [],
     reviews: reviews.data ?? [],

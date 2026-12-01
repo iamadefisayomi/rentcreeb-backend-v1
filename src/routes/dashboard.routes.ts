@@ -161,7 +161,7 @@ r.get('/agent', requireRole('agent', 'landlord', 'estate_manager'), async (req, 
     db.from('bookings').select('id, status, scheduled_at, created_at, property_id').eq('host_id', uid),
     db.from('properties').select('id, title, status, price_kobo, price_period, property_media(url, position)').eq('owner_id', uid).neq('status', 'archived').order('created_at', { ascending: false }),
     db.from('escrows').select('amount_kobo, fee_kobo, status, released_at').eq('payee_id', uid).eq('kind', 'inspection'),
-    db.from('subscriptions').select('status, starts_at, expires_at, subscription_plans(name, listing_limit)').eq('agent_id', uid).eq('status', 'active').maybeSingle(),
+    entitlements(req.user), // role plan (paid or free) with capacity and usage (services/plans)
     db.from('wallets').select('available_kobo').eq('user_id', uid).single(),
     db.from('bookings').select('id, status, scheduled_at, properties(title, property_media(url, position)), tenant:profiles!bookings_tenant_id_fkey(first_name, last_name)')
       .eq('host_id', uid).in('status', ['paid', 'confirmed', 'completed', 'cancelled']).order('scheduled_at', { ascending: false }).limit(5),
@@ -179,7 +179,10 @@ r.get('/agent', requireRole('agent', 'landlord', 'estate_manager'), async (req, 
   for (const x of b) bookingsPer.set(x.property_id, (bookingsPer.get(x.property_id) ?? 0) + 1);
   const cover = (m: any[] | null) => [...(m ?? [])].sort((x, y) => x.position - y.position)[0]?.url ?? null;
   const approved = P.filter((p) => p.status === 'approved').length;
-  const limit = (sub.data as any)?.subscription_plans?.listing_limit ?? null;
+  // Plan card: the capacity that matters for the role (agents: listings; landlords: properties; managers: units).
+  const ent = sub;
+  const [used, limit] = req.user.role === 'agent' ? [ent.usage.listings, ent.limits.listings] : req.user.role === 'landlord' ? [ent.usage.properties, ent.limits.properties] : [ent.usage.units, ent.limits.units];
+  const what = req.user.role === 'agent' ? 'listings' : req.user.role === 'landlord' ? 'properties' : 'units';
 
   res.json({
     revenueKobo: sum(released, net),
@@ -192,7 +195,8 @@ r.get('/agent', requireRole('agent', 'landlord', 'estate_manager'), async (req, 
       awaitingOtp: b.filter((x) => x.status === 'paid').length, thisWeek: b.filter((x) => new Date(x.created_at).getTime() >= weekAgo).length,
     },
     listings: { total: P.length, approved, pending: P.filter((p) => p.status === 'pending').length, rejected: P.filter((p) => p.status === 'rejected').length },
-    subscription: sub.data ? { ...sub.data, usage: limit ? { used: approved, limit, percent: Math.min(100, Math.round((approved / limit) * 100)) } : null } : null,
+    subscription: { status: ent.active ? 'active' : 'free', paid: ent.active, expires_at: ent.expiresAt, subscription_plans: { name: ent.plan?.name ?? 'Free', listing_limit: ent.limits.listings },
+      usage: limit != null ? { used, limit, what, percent: limit ? Math.min(100, Math.round((used / limit) * 100)) : 100 } : null },
     rating: { average: req.user.rating_avg, count: req.user.rating_count },
     recentBookings: (recent.data ?? []).map((x: any) => ({
       id: x.id, status: x.status, scheduledAt: x.scheduled_at, propertyTitle: x.properties?.title ?? '', image: cover(x.properties?.property_media),
@@ -211,7 +215,7 @@ r.get('/agent/analytics', requireRole('agent', 'landlord', 'estate_manager'), as
   const { months: asked } = z.object({ months: z.coerce.number().int().min(1).max(24).default(6) }).parse(req.query);
   // Plan privilege: basic analytics covers the last few months; full analytics up to 24 (services/plans).
   const ent = await entitlements(req.user);
-  const maxMonths = ent.analytics === 'full' ? 24 : BASIC_ANALYTICS_MONTHS;
+  const maxMonths = Math.max(1, Math.min(24, ent.analyticsMonths || BASIC_ANALYTICS_MONTHS));
   const months = Math.min(asked, maxMonths);
   const keys = lastMonths(months);
   const since = `${keys[0]}-01`;

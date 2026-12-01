@@ -12,6 +12,7 @@ import { runRentReminders } from '../services/rentRules';
 import { runRentKeepaReminders } from '../services/rentkeepaNotify';
 import { runPlanExpiryReminders } from '../services/plans';
 import { runShortletExpiry, runShortletReminders, runShortletSettlement } from '../services/shortlets';
+import { runPromotionExpiry } from '../services/promotions';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -45,6 +46,7 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
   // every 15 min start stays, release host payouts 24h after check-in, complete stays, return deposits;
   // 08:00 UTC (9am Lagos) arrival and check-out reminders.
   cron.schedule('*/5 * * * *', () => { void runShortletExpiry(); });
+  cron.schedule('*/10 * * * *', () => { void runPromotionExpiry(); });
   cron.schedule('*/15 * * * *', () => { void runShortletSettlement(); });
   cron.schedule('0 8 * * *', () => { void runShortletReminders(); });
 
