@@ -339,7 +339,8 @@ async function releasePayout(b: any) {
 
 async function returnDeposit(b: any) {
   const { data: claimed } = await db.from('shortlet_bookings').update({ deposit_status: 'refunded' }).eq('id', b.id).eq('deposit_status', 'held').select('id').maybeSingle();
-  if (!claimed || !b.guest_id) return;
+  // Money only goes back for a deposit that was actually paid (never for a booking without a recorded payment).
+  if (!claimed || !b.guest_id || !b.payment_id || b.payment_status !== 'paid') return;
   await db.rpc('wallet_credit', { p_user: b.guest_id, p_amount: Number(b.deposit_kobo), p_kind: 'shortlet_deposit_return', p_desc: `Deposit returned ${b.code}`, p_ref: `sl-deposit:${b.id}` });
   void notify(b.guest_id, 'payment_success', 'Deposit returned', `Your ${naira(Number(b.deposit_kobo))} security deposit for ${b.code} is back in your RentCreeb wallet.`, { shortletBookingId: b.id });
 }
