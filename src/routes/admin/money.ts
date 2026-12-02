@@ -334,13 +334,14 @@ export function mountMoney(r: Router) {
 
   // ───────── Partners & referrals (migration 050) ─────────
   const partnerBody = z.object({
-    category: z.enum(['moving', 'cleaning', 'internet', 'insurance', 'legal', 'valuation', 'furniture', 'security', 'mortgage', 'other']),
+    category: z.enum(['moving', 'cleaning', 'internet', 'insurance', 'legal', 'valuation', 'furniture', 'security', 'mortgage', 'materials', 'finance', 'training', 'health', 'other']),
+    audience: z.enum(['everyone', 'artisans']).optional(),
     name: z.string().trim().min(2).max(80), description: z.string().trim().max(400).nullable().optional(), offer: z.string().trim().max(160).nullable().optional(),
     logoUrl: z.string().url().max(500).nullable().optional(), website: z.string().url().max(300).nullable().optional(), phone: z.string().trim().max(30).nullable().optional(),
     email: z.string().email().max(200).nullable().optional(), cities: z.array(z.string().trim().max(60)).max(40).default([]), active: z.boolean().default(true), sortOrder: z.number().int().min(0).max(1000).default(0),
   });
   const partnerRow = (b: Partial<z.infer<typeof partnerBody>>) => Object.fromEntries(Object.entries({ category: b.category, name: b.name, description: b.description, offer: b.offer, logo_url: b.logoUrl,
-    website: b.website, phone: b.phone, email: b.email, cities: b.cities, active: b.active, sort_order: b.sortOrder }).filter(([, v]) => v !== undefined));
+    website: b.website, phone: b.phone, email: b.email, cities: b.cities, active: b.active, sort_order: b.sortOrder, audience: b.audience }).filter(([, v]) => v !== undefined));
   r.get('/partners', async (_req, res) => {
     const [{ data: partners, error }, { data: leads }] = await Promise.all([
       db.from('partners').select('*').order('category').order('sort_order'),

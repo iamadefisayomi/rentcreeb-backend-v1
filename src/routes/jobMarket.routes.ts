@@ -14,6 +14,7 @@ import { aiChat, aiEnabled, parseJsonObject } from '../lib/ai';
 import { takeAiQuota } from '../services/aiQuota';
 import { artisanPlan, categories, isHighRisk, matchArtisans, resolveCategory } from '../services/artisanMarket';
 import { invoiceHtml, quoteHtml } from '../services/artisanDocs';
+import { isWebUrl } from '../lib/webAuth';
 import { QUOTE, checkQuote, mustWork, quoteRow, withPlace } from './jobs.routes';
 
 /**
@@ -334,7 +335,7 @@ r.post('/:id/variations', async (req, res) => {
 });
 r.post('/:id/variations/:vid/:decision', requireVerified, moneyLimit, async (req, res) => {
   const decision = z.enum(['approve', 'reject']).parse(req.params.decision);
-  const { note } = z.object({ note: z.string().max(300).optional() }).parse(req.body ?? {});
+  const { note, callbackUrl } = z.object({ note: z.string().max(300).optional(), callbackUrl: z.string().max(500).refine(isWebUrl, 'Unsupported callback URL').optional() }).parse(req.body ?? {});
   const job = await loadJob(String(req.params.id));
   if (payerOf(job) !== req.user.id) throw forbidden('Whoever pays for the job decides on extra work', 'NOT_PAYER');
   const { data: v } = await db.from('job_variations').select('*').eq('id', uuid.parse(req.params.vid)).eq('job_id', job.id).maybeSingle();
@@ -349,7 +350,7 @@ r.post('/:id/variations/:vid/:decision', requireVerified, moneyLimit, async (req
   const { data: e } = await db.from('escrows').select('id').eq('job_id', job.id).eq('kind', 'job').eq('status', 'held').maybeSingle();
   if (!e) throw conflict('There is no protected payment on this job to add to. Contact support.', 'NO_ESCROW');
   await db.from('job_variations').update({ status: 'awaiting_payment', decided_at: new Date().toISOString(), decision_note: note ?? null }).eq('id', v.id);
-  const payment = await createPayment(req.user, 'job_topup', Number(v.amount_kobo), { job_id: job.id, variation_id: v.id });
+  const payment = await createPayment(req.user, 'job_topup', Number(v.amount_kobo), { job_id: job.id, variation_id: v.id }, { callbackUrl });
   res.status(201).json({ status: 'awaiting_payment', payment });
 });
 r.post('/:id/variations/:vid/withdraw', async (req, res) => {

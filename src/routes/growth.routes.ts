@@ -35,15 +35,16 @@ referralsRouter.post('/claim', async (req, res) => {
 });
 
 export const partnersRouter = Router();
-const CATS = ['moving', 'cleaning', 'internet', 'insurance', 'legal', 'valuation', 'furniture', 'security', 'mortgage', 'other'] as const;
+const CATS = ['moving', 'cleaning', 'internet', 'insurance', 'legal', 'valuation', 'furniture', 'security', 'mortgage', 'materials', 'finance', 'training', 'health', 'other'] as const;
 
 /** Partner directory (filter by category / city). */
 partnersRouter.get('/', async (req, res) => {
-  const f = z.object({ category: z.enum(CATS).optional(), city: z.string().trim().max(60).optional() }).parse(req.query);
-  let q = db.from('partners').select('id, category, name, description, offer, logo_url, website, cities').eq('active', true).order('sort_order').order('name').limit(200);
+  const f = z.object({ category: z.enum(CATS).optional(), city: z.string().trim().max(60).optional(), audience: z.enum(['everyone', 'artisans']).default('everyone') }).parse(req.query);
+  let q = db.from('partners').select('*').eq('active', true).order('sort_order').order('name').limit(200);
   if (f.category) q = q.eq('category', f.category);
   const { data, error } = await q;
-  const list = error ? [] : (data ?? []).filter((p: any) => !f.city || !p.cities?.length || p.cities.some((c: string) => c.toLowerCase().includes(f.city!.toLowerCase())));
+  // Artisan partners (suppliers, finance, training: migration 051) show only in the artisans' directory.
+  const list = error ? [] : (data ?? []).filter((p: any) => f.audience === 'artisans' || (p.audience ?? 'everyone') === 'everyone').map((p: any) => ({ id: p.id, category: p.category, name: p.name, description: p.description, offer: p.offer, logo_url: p.logo_url, website: p.website, cities: p.cities, audience: p.audience ?? 'everyone' })).filter((p: any) => !f.city || !p.cities?.length || p.cities.some((c: string) => c.toLowerCase().includes(f.city!.toLowerCase())));
   res.json({ partners: list, categories: CATS });
 });
 

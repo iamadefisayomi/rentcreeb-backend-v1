@@ -13,6 +13,7 @@ import { approverOf, cancelOrder, cancelPolicy, payerOf, tellParties } from '../
 import { canQuote, categories, isHighRisk, matchArtisans, matchScore, refreshLevel, resolveCategory } from '../services/artisanMarket';
 import { teamAccess } from '../services/teams';
 import { lineTotal } from '../services/artisanDocs';
+import { isWebUrl } from '../lib/webAuth';
 
 const r = Router();
 r.use(authenticate);
@@ -133,7 +134,8 @@ r.post('/quotes/:quoteId/accept', requireVerified, async (req, res) => {
   if (job.status !== 'open' || q.status !== 'pending') throw conflict('This job already has an accepted quote', 'BAD_STATE');
   if (q.valid_until && Date.parse(q.valid_until) < Date.now()) throw badRequest('This quotation has expired. Ask the artisan to send a new one.', 'QUOTE_EXPIRED');
   if (q.counter_status === 'pending') throw badRequest('Wait for the artisan to answer your counter-offer', 'COUNTER_PENDING');
-  const payment = await createPayment(req.user, 'job_escrow', Number(q.amount_kobo), { job_id: job.id, quote_id: q.id });
+  const { callbackUrl } = z.object({ callbackUrl: z.string().max(500).refine(isWebUrl, 'Unsupported callback URL').optional() }).parse(req.body ?? {});
+  const payment = await createPayment(req.user, 'job_escrow', Number(q.amount_kobo), { job_id: job.id, quote_id: q.id }, { callbackUrl });
   res.status(201).json({ payment });
 });
 
@@ -409,10 +411,19 @@ r.get('/:id', async (req, res) => {
   const { properties, ...rest } = job;
   const parties = [job.landlord_id, job.tenant_id].includes(req.user.id);
   const cancel = parties ? cancelPolicy(req.user.id, null, job) : { allowed: false };
+  // Artisans see up front whether they may quote, and why not (spec §17, §27).
+  let gate: { ok: boolean; code?: string; message?: string } | null = null; let saved = false;
+  if (req.user.role === 'artisan' && job.status === 'open' && job.artisan_id !== req.user.id) {
+    const [{ data: ap }, rows, sv] = await Promise.all([db.from('artisan_profiles').select('*').eq('user_id', req.user.id).maybeSingle(), categories(),
+      db.from('saved_jobs').select('job_id').eq('artisan_id', req.user.id).eq('job_id', job.id).maybeSingle().then((x) => x, () => ({ data: null }))]);
+    const g = canQuote(req.user as any, ap, { ...job, high_risk: job.high_risk || isHighRisk(rows, job.service_code, job.category) }, rows);
+    gate = g.ok ? { ok: true } : { ok: false, code: (g as any).code, message: (g as any).message }; saved = !!sv.data;
+  }
   res.json({
     viewer: parties ? { isPayer: payerOf(job) === req.user.id, isApprover: approverOf(job) === req.user.id, canCancel: cancel.allowed, cancelBlockedReason: cancel.allowed ? null : (cancel as any).reason ?? null } : null,
     job: { ...rest, property: privileged ? properties : { area: properties.area, lat: properties.lat, lng: properties.lng, property_type: properties.property_type, bedrooms: properties.bedrooms },
            address: privileged ? job.address : null, access_notes: privileged ? job.access_notes : null },
+    gate, saved, highRisk: job.high_risk || false,
     media: media.data, landlord: landlord.data ? { ...landlord.data, jobsPosted: posted.count ?? 0 } : landlord.data, quotesCount: quotes.count ?? 0, myQuote: myQuote.data, report: privileged ? report.data : null,
   });
 });

@@ -13,6 +13,7 @@ import { runRentKeepaReminders } from '../services/rentkeepaNotify';
 import { runPlanExpiryReminders } from '../services/plans';
 import { runShortletExpiry, runShortletReminders, runShortletSettlement } from '../services/shortlets';
 import { runPromotionExpiry } from '../services/promotions';
+import { runArtisanDaily, runArtisanHourly } from '../services/artisanCron';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -49,6 +50,11 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
   cron.schedule('*/10 * * * *', () => { void runPromotionExpiry(); });
   cron.schedule('*/15 * * * *', () => { void runShortletSettlement(); });
   cron.schedule('0 8 * * *', () => { void runShortletReminders(); });
+
+  // Artisan marketplace (services/artisanCron.ts, migration 051): hourly reminders/expiry/follow-ups, daily 06:00 UTC
+  // credentials, warranties, satisfaction requests, contract visits and performance levels.
+  cron.schedule('20 * * * *', () => { void runArtisanHourly(); });
+  cron.schedule('0 6 * * *', () => { void runArtisanDaily(); });
 
   // Hourly: expire subscriptions (listings get hidden by the search query) and flag overdue rent.
   cron.schedule('0 * * * *', async () => {

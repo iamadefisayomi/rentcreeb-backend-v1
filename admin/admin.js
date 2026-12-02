@@ -209,16 +209,16 @@
   // ───────── shell ─────────
   var NAV = [
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
-    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'],
+    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -226,6 +226,8 @@
   var ALL_NAV = []; NAV.forEach(function (g) { ALL_NAV = ALL_NAV.concat(g[1]); });
   // Line icons (24×24, stroke) for the sidebar and controls.
   var ICON_PATHS = {
+    'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
+    'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
     system: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
     verifications: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',
@@ -1166,7 +1168,7 @@
         }).join('') || '<span class="faint">No references given</span>';
         var portfolio = (a.artisan_portfolio || []).filter(function (x) { return safeUrl(x.url); }).map(function (x) { return '<a target="_blank" rel="noopener" href="' + safeUrl(x.url) + '"><img alt="' + esc(x.caption || '') + '" src="' + safeUrl(x.url) + '"></a>'; }).join('');
         var acts = a.review_status === 'pending' ? '<button class="btn ghost-danger" data-areject="' + esc(a.user_id) + '">Send back</button><button class="btn ok" data-aapprove="' + esc(a.user_id) + '">Approve artisan</button>'
-          : a.review_status === 'approved' ? '<button class="btn ghost-danger" data-arevoke="' + esc(a.user_id) + '">Withdraw approval</button>' : '';
+          : a.review_status === 'approved' ? '<button class="btn" data-astatus="' + esc(a.user_id) + '">Account status</button><button class="btn ghost-danger" data-arevoke="' + esc(a.user_id) + '">Withdraw approval</button>' : '';
         return '<div class="card stack"><div class="row between"><div class="row">' + avatar(p) + '<div><h3><a href="#/users/' + esc(a.user_id) + '">' + name(p) + '</a></h3><div class="faint">' + esc(p.phone || '') + ' · ' + esc(p.email || '') + '</div></div></div>' +
           '<div class="row">' + (p.nin_verified ? badge('NIN verified', 'ok') : badge('NIN not verified', 'bad')) + statusBadge(a.review_status) + '<span class="faint">' + (a.submitted_at ? 'submitted ' + ago(a.submitted_at) : '') + '</span></div></div>' +
           kv([['Primary skill', '<b>' + esc(a.skill_category || '—') + '</b>'], ['Other skills', '<div class="chips">' + ((a.additional_skills || []).map(function (s) { return badge(s, 'grey'); }).join('') || '—') + '</div>'],
@@ -1178,6 +1180,15 @@
       }).join('') + '</div>' : '<div class="card empty">' + (tab === 'pending' ? 'No applications waiting. 🎉' : 'Nothing here.') + '</div>'));
       bind('[data-doc]', function (id) { api('/admin/artisan-documents/' + id + '/url').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(function (e) { toast(e.message, true); }); });
       bind('[data-aapprove]', function (id) { act(post('/admin/artisans/' + id + '/decision', { approve: true }), 'Artisan approved'); });
+      // Migration 051: active / restricted / under review / suspended, and categories they may not work in.
+      bind('[data-astatus]', function (id) {
+        var a = list.filter(function (x) { return x.user_id === id; })[0] || {};
+        form({ title: 'Artisan account status', body: 'Suspended artisans get no new jobs but can still withdraw money they have earned. Everything is audited.', fields: [
+          { name: 'status', label: 'Status', type: 'select', value: a.account_status || 'active', options: [['active', 'Active'], ['restricted', 'Restricted (some categories)'], ['under_review', 'Under review'], ['suspended', 'Suspended']] },
+          { name: 'restricted', label: 'Restricted categories (codes, comma separated, e.g. electrical, gas.install)', value: (a.restricted_categories || []).join(', ') },
+          { name: 'reason', label: 'Reason (sent to the artisan and kept in the audit log)', type: 'textarea', required: true, min: 3 }], confirm: 'Save' })
+          .then(function (v) { if (v) act(post('/admin/artisans/' + id + '/status', { status: v.status, reason: v.reason, restrictedCategories: String(v.restricted || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean) }), 'Status saved'); });
+      });
       bind('[data-areject]', function (id) { reason('Send application back', 'What needs fixing? (sent to the artisan)', { placeholder: 'e.g. Your ID photo is blurry: please upload a clearer one', confirm: 'Send back', danger: true })
         .then(function (m) { if (m) act(post('/admin/artisans/' + id + '/decision', { approve: false, reason: m.reason }), 'Application sent back'); }); });
       bind('[data-arevoke]', function (id) { reason('Withdraw artisan approval', 'Reason (sent to the artisan)', { body: 'They stop getting job alerts until they resubmit and you approve again.', confirm: 'Withdraw', danger: true })
@@ -1940,7 +1951,7 @@
   // ═════════ Partners & referrals (migration 050) ═════════
   PAGES.partners = function () {
     shell('partners', 'Partners & referrals', 'Vetted partner services shown to users (moving, cleaning, internet, insurance, legal…) and referral rewards. Only add partners you have checked and contracted.', '<button class="btn sm primary" id="partner-new">Add partner</button>');
-    var CATS = [['moving', 'Moving'], ['cleaning', 'Cleaning'], ['internet', 'Internet'], ['insurance', 'Insurance'], ['legal', 'Legal'], ['valuation', 'Valuation'], ['furniture', 'Furniture'], ['security', 'Security'], ['mortgage', 'Mortgage'], ['other', 'Other']];
+    var CATS = [['moving', 'Moving'], ['cleaning', 'Cleaning'], ['internet', 'Internet'], ['insurance', 'Insurance'], ['legal', 'Legal'], ['valuation', 'Valuation'], ['furniture', 'Furniture'], ['security', 'Security'], ['materials', 'Materials & hardware (artisans)'], ['finance', 'Finance (artisans)'], ['training', 'Training (artisans)'], ['health', 'Health cover (artisans)'], ['mortgage', 'Mortgage'], ['other', 'Other']];
     Promise.all([api('/admin/partners'), api('/admin/referrals')]).then(function (res) {
       var partners = res[0].partners, refs = res[1].referrals;
       view(section('Partners', table(['Partner', 'Category', 'Cities', 'Offer', 'Enquiries (90 days)', 'Status', ''], partners, function (p) {
@@ -1956,11 +1967,12 @@
           { name: 'description', label: 'What they do', type: 'textarea', value: p.description || '' }, { name: 'offer', label: 'Offer for RentCreeb users', value: p.offer || '' },
           { name: 'website', label: 'Website (https://…)', value: p.website || '' }, { name: 'email', label: 'Email for enquiries', value: p.email || '' }, { name: 'phone', label: 'Phone', value: p.phone || '' },
           { name: 'logoUrl', label: 'Logo URL', value: p.logo_url || '' }, { name: 'cities', label: 'Cities (comma separated, blank = everywhere)', value: (p.cities || []).join(', ') },
+          { name: 'artisansOnly', label: 'Artisans only (suppliers, finance, training)', type: 'checkbox', value: p.audience === 'artisans' },
           { name: 'active', label: 'Show to users', type: 'checkbox', value: p.active !== false }], confirm: 'Save' })
           .then(function (v) {
             if (!v) return;
             var body = { name: v.name, category: v.category, description: v.description || null, offer: v.offer || null, website: v.website || null, email: v.email || null, phone: v.phone || null, logoUrl: v.logoUrl || null,
-              cities: String(v.cities || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean), active: !!v.active };
+              cities: String(v.cities || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean), active: !!v.active, audience: v.artisansOnly ? 'artisans' : 'everyone' };
             act(p.id ? api('/admin/partners/' + p.id, { method: 'PATCH', body: body }) : post('/admin/partners', body), 'Partner saved');
           });
       };
@@ -1970,6 +1982,128 @@
   };
 
   // ═════════ KPI dashboard (master plan §23) ═════════
+
+  // ───────── Artisan marketplace (migration 051) ─────────
+  var DISPUTE_LABEL = { poor_workmanship: 'Poor workmanship', incomplete_work: 'Incomplete work', property_damage: 'Property damage', unauthorised_charges: 'Unauthorised charges', no_show: 'No-show', delays: 'Delays',
+    wrong_materials: 'Wrong materials', misrepresentation: 'Misrepresentation', payment: 'Payment', conduct: 'Conduct', safety: 'Safety incident', fraud: 'Suspected fraud', other: 'Other' };
+  /** Everyday artisan moderation: credentials (professional verification), disputes, flagged job reviews. */
+  PAGES['artisan-queue'] = function (r) {
+    var tab = r.q.tab || 'credentials';
+    shell('artisan-queue', 'Artisan reviews', 'Verify credentials (this clears artisans for safety-critical work), decide disputes on the evidence, and moderate reported reviews. Every decision is audited.');
+    var head = tabs([['credentials', 'Credentials'], ['disputes', 'Disputes'], ['reviews', 'Reported reviews']], tab, function (t) { return '/artisan-queue?tab=' + t; });
+    if (tab === 'credentials') return api('/admin/artisan-credentials?status=' + (r.q.status || 'pending')).then(function (j) {
+      var list = j.credentials || [];
+      view(head + tabs([['pending', 'Waiting'], ['verified', 'Verified'], ['rejected', 'Sent back'], ['expired', 'Expired']], r.q.status || 'pending', function (t) { return '/artisan-queue?tab=credentials&status=' + t; }) +
+        section('Credentials', table(['Artisan', 'Credential', 'Covers', 'Expires', 'Status', ''], list, function (c) {
+          return '<tr><td>' + userLink(c.artisan) + '</td><td><b>' + esc(c.title) + '</b><div class="faint">' + esc(c.kind) + (c.issuer ? ' · ' + esc(c.issuer) : '') + (c.number ? ' · ' + esc(c.number) : '') + '</div></td><td>' + esc((c.category_codes || []).join(', ') || '—') +
+            '</td><td class="num">' + esc(c.expires_on || '—') + '</td><td>' + statusBadge(c.status) + '</td><td class="row">' + (c.storage_path !== null ? '<button class="btn sm" data-cview="' + esc(c.id) + '">View</button>' : '') +
+            (c.status === 'pending' ? '<button class="btn sm ok" data-cok="' + esc(c.id) + '">Verify</button><button class="btn sm ghost-danger" data-cno="' + esc(c.id) + '">Send back</button>' : '') + '</td></tr>';
+        }, 'Nothing waiting.')));
+      bind('[data-cview]', function (id) { api('/admin/artisan-credentials/' + id + '/url').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-cok]', function (id) {
+        var c = list.filter(function (x) { return x.id === id; })[0] || {};
+        form({ title: 'Verify credential', body: 'Only verify a document you have checked with the issuer or registry. Listing services here clears the artisan to quote on that safety-critical work.', fields: [
+          { name: 'cats', label: 'Safety-critical services it covers (codes, comma separated; blank = none)', value: (c.category_codes || []).join(', ') }], confirm: 'Verify' })
+          .then(function (v) { if (v) act(post('/admin/artisan-credentials/' + id + '/decision', { approve: true, categoryCodes: String(v.cats || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) }), 'Credential verified'); });
+      });
+      bind('[data-cno]', function (id) { reason('Send credential back', 'What needs fixing? (sent to the artisan)').then(function (m) { if (m) act(post('/admin/artisan-credentials/' + id + '/decision', { approve: false, reason: m.reason }), 'Sent back'); }); });
+    }).catch(fail);
+    if (tab === 'disputes') return api('/admin/disputes?status=' + (r.q.status || 'active')).then(function (j) {
+      var list = j.disputes || [];
+      view(head + tabs([['active', 'Open'], ['resolved', 'Decided'], ['all', 'All']], r.q.status || 'active', function (t) { return '/artisan-queue?tab=disputes&status=' + t; }) +
+        (list.length ? list.map(function (d) {
+          var ev = (d.job_dispute_evidence || []).map(function (e) { return e.url ? '<a target="_blank" rel="noopener" href="' + esc(safeUrl(e.url) || '#') + '">' + esc(e.kind) + '</a>' : esc(e.note || e.kind); }).join(' · ');
+          var held = d.escrow && d.escrow.status === 'held';
+          return '<div class="card stack"><div class="row between"><div><h3>' + esc(DISPUTE_LABEL[d.category] || d.category) + ' · ' + esc((d.jobs || {}).title || '') + '</h3><div class="faint">Opened by ' + userLink(d.opener) + ' · ' + ago(d.created_at) +
+            (d.overdue ? ' · ' + badge('response overdue', 'bad') : '') + '</div></div><div class="row">' + statusBadge(d.status) + (d.escrow ? badge((held ? 'Held ' : 'Payment ' + d.escrow.status + ' ') + naira(d.escrow.amount_kobo), held ? 'warn' : 'grey') : badge('No protected payment', 'grey')) + '</div></div>' +
+            kv([['Complaint', esc(d.description)], ['Response', esc(d.response || '— (none yet)')], ['Mediation asked', d.mediation_requested ? 'Yes' : 'No'], ['Evidence', ev || '—'], d.appeal_reason ? ['Appeal', esc(d.appeal_reason)] : null, d.resolution ? ['Decision', esc(d.resolution) + ' · ' + esc(d.resolution_note || '') + (d.refund_kobo ? ' · refunded ' + naira(d.refund_kobo) : '')] : null]) +
+            (['resolved', 'closed'].indexOf(d.status) < 0 ? '<div class="row"><a class="btn sm" href="#/jobs?q=' + esc(d.job_id) + '">Open job</a><button class="btn sm" data-dclose="' + esc(d.id) + '">Close without decision</button><button class="btn sm ok" data-dres="' + esc(d.id) + '">Decide</button></div>' : '') + '</div>';
+        }).join('') : section('Disputes', '<p class="faint">No disputes here.</p>')));
+      bind('[data-dres]', function (id) {
+        var d = list.filter(function (x) { return x.id === id; })[0] || {};
+        form({ title: 'Decide dispute', body: 'Completion releases the held payment to the artisan; partial refund returns the amount to the payer and releases the rest; full refund returns everything and cancels the job; correction sends the job back to the artisan. Money already released is handled by finance.',
+          fields: [{ name: 'resolution', label: 'Outcome', type: 'select', value: 'completion', options: [['completion', 'Completion (pay artisan)'], ['correction', 'Correction (artisan fixes it)'], ['partial_refund', 'Partial refund'], ['full_refund', 'Full refund'], ['other', 'Other (no money movement)']] },
+            { name: 'refund', label: 'Refund amount in naira (partial refund only)', type: 'number' }, { name: 'note', label: 'Decision and reasons (sent to both sides)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide', danger: true })
+          .then(function (v) { if (v) act(post('/admin/disputes/' + id + '/resolve', { resolution: v.resolution, note: v.note, refundKobo: v.refund ? Math.round(Number(v.refund) * 100) : undefined }), 'Dispute decided'); });
+        void d;
+      });
+      bind('[data-dclose]', function (id) { reason('Close dispute', 'Why is it closed without a decision?').then(function (m) { if (m) act(post('/admin/disputes/' + id + '/close', { note: m.reason }), 'Closed'); }); });
+    }).catch(fail);
+    return api('/admin/reviews/flagged').then(function (j) {
+      var list = j.reviews || [];
+      view(head + section('Reported job reviews', table(['Review', 'By', 'About', 'Reason given', ''], list, function (x) {
+        return '<tr><td>' + esc('★'.repeat(x.rating)) + ' ' + esc(x.comment || '') + '<div class="faint">' + esc((x.jobs || {}).title || '') + '</div></td><td>' + name(x.reviewer || {}) + '</td><td>' + name(x.reviewee || {}) + '</td><td>' + esc(x.flag_reason || '') +
+          '</td><td class="row"><button class="btn sm" data-rkeep="' + esc(x.id) + '">Keep</button><button class="btn sm ghost-danger" data-rhide="' + esc(x.id) + '">Hide</button></td></tr>';
+      }, 'No reported reviews.')));
+      bind('[data-rkeep]', function (id) { reason('Keep review', 'Why does it stay up?').then(function (m) { if (m) act(post('/admin/job-reviews/' + id + '/moderate', { hide: false, reason: m.reason }), 'Kept'); }); });
+      bind('[data-rhide]', function (id) { reason('Hide review', 'Which policy does it break?').then(function (m) { if (m) act(post('/admin/job-reviews/' + id + '/moderate', { hide: true, reason: m.reason }), 'Hidden'); }); });
+    }).catch(fail);
+  };
+
+  /** Marketplace settings and health: artisan KPIs, service categories (incl. safety-critical), awards, Academy. */
+  PAGES['artisan-market'] = function (r) {
+    var tab = r.q.tab || 'kpis';
+    shell('artisan-market', 'Artisan marketplace', 'Supply, demand and quality for artisans; which services count as safety-critical; earned awards; and Artisan Academy courses.');
+    var head = tabs([['kpis', 'KPIs'], ['categories', 'Service categories'], ['awards', 'Awards'], ['academy', 'Academy']], tab, function (t) { return '/artisan-market?tab=' + t; });
+    if (tab === 'kpis') { var days = Number(r.q.days || 30); return api('/admin/artisan-kpis?days=' + days).then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); }; var pct = function (v) { return v == null ? '–' : esc(v) + '%'; };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      var list = function (xs) { return (xs || []).map(function (x) { return esc(x.key) + ' ' + esc(x.count); }).join(' · ') || '–'; };
+      view(head + tabs([['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '12 months']], String(days), function (t) { return '/artisan-market?tab=kpis&days=' + t; }) +
+        block('Supply', [[n(k.supply.total), 'Artisan accounts'], [n(k.supply.verified), 'Approved'], [n(k.supply.active), 'Active in period'], [n(k.supply.available), 'Available now'], [n(k.supply.newRegistrations), 'New registrations'],
+          [pct(k.supply.activationRate), 'Activation (first job done)'], [n(k.supply.professionallyVerified), 'Professionally verified'], [n(k.supply.suspended), 'Suspended']]) +
+        '<p class="faint">By account type: ' + list(k.supply.byAccountType) + ' · by level: ' + list(k.supply.byLevel) + '</p>' +
+        block('Demand', [[n(k.demand.jobRequests), 'Job requests'], [n(k.demand.customerRequests), 'From customers (not landlords)'], [pct(k.demand.acceptanceRate), 'Hired rate'], [pct(k.demand.completionRate), 'Completion rate'],
+          [k.demand.medianResponseMinutes == null ? '–' : esc(k.demand.medianResponseMinutes) + ' min', 'Median response']]) +
+        '<p class="faint">Top categories: ' + list(k.demand.byCategory) + '<br>Top areas: ' + list(k.demand.byArea) + '</p>' +
+        block('Money', [[naira(k.money.gmvKobo), 'Artisan GMV (released)'], [naira(k.money.commissionKobo), 'Commission earned'], [naira(k.money.avgJobKobo), 'Average job'], [n(k.money.subscriptions), 'Paid artisan plans'], [naira(k.money.subscriptionMrrKobo), 'Artisan plan MRR']]) +
+        block('Quality', [[n(k.quality.disputes), 'Disputes'], [pct(k.quality.disputeRate), 'Dispute rate'], [pct(k.quality.repeatCustomerRate), 'Repeat customers']]) +
+        '<p class="faint">Disputes by reason: ' + list(k.quality.disputesByCategory) + '</p>');
+    }).catch(fail); }
+    if (tab === 'categories') return api('/admin/service-categories').then(function (j) {
+      var rows = j.categories || [];
+      view(head + section('Service categories', '<p class="faint">Safety-critical services need a verified credential before an artisan can quote. Turning a service off hides it from new listings and requests.</p>' + table(['Code', 'Name', 'Safety-critical', 'Shown', ''], rows, function (c) {
+        return '<tr><td><code>' + esc(c.code) + '</code></td><td>' + (c.parent_code ? '&nbsp;&nbsp;↳ ' : '<b>') + esc(c.name) + (c.parent_code ? '' : '</b>') + '</td><td>' + (c.high_risk ? badge('Yes', 'warn') : '—') + '</td><td>' + (c.active ? 'Yes' : badge('Hidden', 'grey')) +
+          '</td><td class="row"><button class="btn sm" data-crisk="' + esc(c.code) + '">' + (c.high_risk ? 'Not safety-critical' : 'Make safety-critical') + '</button><button class="btn sm" data-cshow="' + esc(c.code) + '">' + (c.active ? 'Hide' : 'Show') + '</button></td></tr>';
+      }, 'No categories (run migration 051).') + '<div class="row"><button class="btn ok" id="cat-new">Add a service</button></div>'));
+      var find = function (code) { return rows.filter(function (x) { return x.code === code; })[0] || {}; };
+      bind('[data-crisk]', function (code) { act(api('/admin/service-categories/' + encodeURIComponent(code), { method: 'PATCH', body: { highRisk: !find(code).high_risk } }), 'Updated'); });
+      bind('[data-cshow]', function (code) { act(api('/admin/service-categories/' + encodeURIComponent(code), { method: 'PATCH', body: { active: !find(code).active } }), 'Updated'); });
+      on('cat-new', function () { form({ title: 'Add a service', fields: [{ name: 'code', label: 'Code (main.service, lowercase, e.g. plumbing.pumps)', required: true }, { name: 'parentCode', label: 'Main category code (blank for a new main category)' },
+        { name: 'name', label: 'Name', required: true }, { name: 'highRisk', label: 'Safety-critical', type: 'checkbox' }], confirm: 'Add' })
+        .then(function (v) { if (v) act(post('/admin/service-categories', { code: v.code, parentCode: v.parentCode || null, name: v.name, highRisk: !!v.highRisk }), 'Added'); }); });
+    }).catch(fail);
+    if (tab === 'awards') return api('/admin/artisan-awards').then(function (j) {
+      var AW = [['artisan_of_the_month', 'Artisan of the Month'], ['best_customer_service', 'Best Customer Service'], ['best_workmanship', 'Best Workmanship'], ['most_reliable', 'Most Reliable'], ['rising_artisan', 'Rising Artisan'], ['best_business', 'Best Artisan Business'], ['community_impact', 'Community Impact']];
+      view(head + section('Awards', '<p class="faint">Give awards on published, transparent criteria (e.g. highest rating with 20+ jobs this month). Awards are never sold.</p>' + table(['Artisan', 'Award', 'Period', 'Why', ''], j.awards || [], function (w) {
+        return '<tr><td>' + userLink(w.artisan) + '</td><td>' + esc((AW.filter(function (a) { return a[0] === w.award; })[0] || [0, w.award])[1]) + '</td><td>' + esc(w.period) + '</td><td>' + esc(w.note || '') + '</td><td>' + (w.revoked_at ? badge('Revoked', 'grey') : '<button class="btn sm ghost-danger" data-wrev="' + esc(w.id) + '">Revoke</button>') + '</td></tr>';
+      }, 'No awards yet.') + '<div class="row"><button class="btn ok" id="award-new">Give an award</button></div>'));
+      on('award-new', function () { form({ title: 'Give an award', fields: [{ name: 'artisanId', label: 'Artisan user ID', required: true }, { name: 'award', label: 'Award', type: 'select', value: 'artisan_of_the_month', options: AW },
+        { name: 'period', label: 'Period (YYYY-MM or YYYY)', required: true, value: new Date().toISOString().slice(0, 7) }, { name: 'note', label: 'Why (shown to the artisan, kept in the audit log)', type: 'textarea', required: true, min: 5 }], confirm: 'Give award' })
+        .then(function (v) { if (v) act(post('/admin/artisan-awards', { artisanId: v.artisanId.trim(), award: v.award, period: v.period.trim(), note: v.note }), 'Award given'); }); });
+      bind('[data-wrev]', function (id) { reason('Revoke award', 'Why?').then(function (m) { if (m) act(post('/admin/artisan-awards/' + id + '/revoke', { reason: m.reason }), 'Revoked'); }); });
+    }).catch(fail);
+    return api('/admin/academy').then(function (j) {
+      var rows = j.courses || [];
+      view(head + section('Artisan Academy', '<p class="faint">Course certificates show completion of RentCreeb training only; they are never presented as trade or statutory qualifications.</p>' + table(['Course', 'Module', 'Minutes', 'Completions', 'Shown', ''], rows, function (c) {
+        return '<tr><td><b>' + esc(c.title) + '</b><div class="faint">' + esc(c.summary) + '</div></td><td>' + esc(c.module) + '</td><td class="num">' + esc(c.minutes) + '</td><td class="num">' + esc(c.completions) + '</td><td>' + (c.published ? 'Yes' : badge('Draft', 'grey')) +
+          '</td><td><button class="btn sm" data-course="' + esc(c.id) + '">Edit</button></td></tr>';
+      }, 'No courses.') + '<div class="row"><button class="btn ok" id="course-new">Add course</button></div>'));
+      var MODS = [['customer_service', 'Customer service'], ['business', 'Business'], ['technical', 'Technical'], ['safety', 'Safety'], ['digital', 'Digital'], ['quotation', 'Quoting'], ['finance', 'Finance'], ['marketing', 'Marketing'], ['quality', 'Quality'], ['compliance', 'Compliance']];
+      var cform = function (c) { c = c || {}; form({ title: c.id ? 'Edit course' : 'Add course', fields: [
+        { name: 'slug', label: 'Slug (lowercase-with-dashes)', value: c.slug || '', required: true }, { name: 'module', label: 'Module', type: 'select', value: c.module || 'business', options: MODS },
+        { name: 'title', label: 'Title', value: c.title || '', required: true }, { name: 'summary', label: 'Summary', value: c.summary || '', required: true }, { name: 'body', label: 'Lesson (one point per line)', type: 'textarea', value: c.body || '', required: true },
+        { name: 'videoUrl', label: 'Video URL (optional)', value: c.video_url || '' }, { name: 'minutes', label: 'Minutes', type: 'number', value: c.minutes || 5 },
+        { name: 'quiz', label: 'Quiz JSON: [{"q":"…","options":["a","b"],"answer":0}]', type: 'textarea', value: JSON.stringify(c.quiz || []) }, { name: 'published', label: 'Show to artisans', type: 'checkbox', value: c.published !== false }], confirm: 'Save' })
+        .then(function (v) { if (!v) return; var quiz; try { quiz = JSON.parse(v.quiz || '[]'); } catch (e) { return toast('Quiz must be valid JSON', 'bad'); }
+          var body = { slug: v.slug, module: v.module, title: v.title, summary: v.summary, body: v.body, videoUrl: v.videoUrl || null, minutes: Number(v.minutes) || 5, quiz: quiz, published: !!v.published };
+          act(c.id ? api('/admin/academy/' + c.id, { method: 'PATCH', body: body }) : post('/admin/academy', body), 'Course saved'); }); };
+      on('course-new', function () { cform(); });
+      bind('[data-course]', function (id) { cform(rows.filter(function (x) { return x.id === id; })[0]); });
+    }).catch(fail);
+  };
+
   PAGES.kpis = function (r) {
     var days = Number(r.q.days || 30);
     shell('kpis', 'KPI dashboard', 'Weekly executive review: acquisition, supply, demand, marketplace, SaaS, shortlets, RentKeepa, finance and trust. GMV is not revenue: only RentCreeb’s fees count as revenue.');
