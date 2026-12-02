@@ -49,7 +49,7 @@ r.get('/directory', async (req, res) => {
     identityVerified: !!a.p.nin_verified, professionalVerified: a.professional_status === 'verified' })) });
 });
 r.get('/by-slug/:slug', async (req, res) => {
-  const { data } = await db.from('agent_profiles').select('user_id').ilike('public_slug', String(req.params.slug)).maybeSingle();
+  const { data } = await db.from('agent_profiles').select('user_id').eq('public_slug', String(req.params.slug).toLowerCase().slice(0, 80)).maybeSingle();
   if (!data) throw notFound('Agent not found');
   res.json({ id: data.user_id });
 });
