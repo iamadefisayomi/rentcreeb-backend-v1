@@ -212,7 +212,7 @@
     ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
-    ['Money', [['finance', 'Finance'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions']]],
+    ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
     ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
@@ -1935,6 +1935,64 @@
         { name: 'clear', label: 'Remove the inspection from this listing instead', type: 'checkbox' }], confirm: 'Save' })
         .then(function (v) { if (v) act(post('/admin/trust/listings/' + String(v.id).trim() + '/inspection', { date: v.date, scope: v.scope, findings: v.findings || undefined, clear: !!v.clear }), 'Inspection saved'); });
     });
+  };
+
+  // ═════════ Partners & referrals (migration 050) ═════════
+  PAGES.partners = function () {
+    shell('partners', 'Partners & referrals', 'Vetted partner services shown to users (moving, cleaning, internet, insurance, legal…) and referral rewards. Only add partners you have checked and contracted.', '<button class="btn sm primary" id="partner-new">Add partner</button>');
+    var CATS = [['moving', 'Moving'], ['cleaning', 'Cleaning'], ['internet', 'Internet'], ['insurance', 'Insurance'], ['legal', 'Legal'], ['valuation', 'Valuation'], ['furniture', 'Furniture'], ['security', 'Security'], ['mortgage', 'Mortgage'], ['other', 'Other']];
+    Promise.all([api('/admin/partners'), api('/admin/referrals')]).then(function (res) {
+      var partners = res[0].partners, refs = res[1].referrals;
+      view(section('Partners', table(['Partner', 'Category', 'Cities', 'Offer', 'Enquiries (90 days)', 'Status', ''], partners, function (p) {
+          return '<tr><td><b>' + esc(p.name) + '</b><div class="faint">' + esc(p.email || p.phone || '') + '</div></td><td>' + esc(p.category) + '</td><td>' + esc((p.cities || []).join(', ') || 'Everywhere') + '</td><td>' + esc(p.offer || '') + '</td><td class="num">' + esc(p.leads90d) + '</td><td>' + (p.active ? badge('Shown', 'ok') : badge('Hidden', 'grey')) + '</td><td><button class="btn sm" data-partner="' + esc(p.id) + '">Edit</button></td></tr>';
+        }, 'No partners yet.')) +
+        section('Referrals', table(['Referrer', 'Joined', 'Status', 'Credits', 'When'], refs, function (x) {
+          return '<tr><td>' + userLink(x.referrer) + '</td><td>' + userLink(x.referee) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + esc(x.reward_credits) + '</td><td class="num">' + day(x.created_at) + '</td></tr>';
+        }, 'No referrals yet.')));
+      var pform = function (p) {
+        p = p || {};
+        form({ title: p.id ? 'Edit ' + p.name : 'Add partner', fields: [
+          { name: 'name', label: 'Name', value: p.name, required: true }, { name: 'category', label: 'Category', type: 'select', value: p.category || 'moving', options: CATS },
+          { name: 'description', label: 'What they do', type: 'textarea', value: p.description || '' }, { name: 'offer', label: 'Offer for RentCreeb users', value: p.offer || '' },
+          { name: 'website', label: 'Website (https://…)', value: p.website || '' }, { name: 'email', label: 'Email for enquiries', value: p.email || '' }, { name: 'phone', label: 'Phone', value: p.phone || '' },
+          { name: 'logoUrl', label: 'Logo URL', value: p.logo_url || '' }, { name: 'cities', label: 'Cities (comma separated, blank = everywhere)', value: (p.cities || []).join(', ') },
+          { name: 'active', label: 'Show to users', type: 'checkbox', value: p.active !== false }], confirm: 'Save' })
+          .then(function (v) {
+            if (!v) return;
+            var body = { name: v.name, category: v.category, description: v.description || null, offer: v.offer || null, website: v.website || null, email: v.email || null, phone: v.phone || null, logoUrl: v.logoUrl || null,
+              cities: String(v.cities || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean), active: !!v.active };
+            act(p.id ? api('/admin/partners/' + p.id, { method: 'PATCH', body: body }) : post('/admin/partners', body), 'Partner saved');
+          });
+      };
+      on('partner-new', function () { pform(); });
+      bind('[data-partner]', function (id) { pform(partners.filter(function (x) { return x.id === id; })[0]); });
+    }).catch(fail);
+  };
+
+  // ═════════ KPI dashboard (master plan §23) ═════════
+  PAGES.kpis = function (r) {
+    var days = Number(r.q.days || 30);
+    shell('kpis', 'KPI dashboard', 'Weekly executive review: acquisition, supply, demand, marketplace, SaaS, shortlets, RentKeepa, finance and trust. GMV is not revenue: only RentCreeb’s fees count as revenue.');
+    api('/admin/kpis?days=' + days).then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); };
+      var m = function (v) { return v == null ? '–' : naira(v); };
+      var pct = function (v) { return v == null ? '–' : esc(v) + '%'; };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      var roles = Object.keys(k.acquisition.roleMix || {}).map(function (x) { return esc(label(x)) + ' ' + esc(k.acquisition.roleMix[x]); }).join(' · ') || '–';
+      var eng = k.finance.revenueByEngineKobo || {};
+      view(tabs([['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '12 months']], String(days), function (t) { return '/kpis?days=' + t; }) +
+        block('Acquisition', [[n(k.acquisition.signups), 'Sign-ups'], [n(k.acquisition.referrals), 'Referred sign-ups'], [pct(k.acquisition.referralShare), 'Referral share'], [roles, 'Role mix']]) +
+        block('Supply', [[n(k.supply.liveListings), 'Live listings'], [n(k.supply.newListings), 'New listings'], [n(k.supply.verifiedListings), 'Verified live listings'], [n(k.supply.liveShortlets), 'Live shortlets'], [n(k.supply.approvedArtisans), 'Approved artisans']]) +
+        block('Demand', [[n(k.demand.listingViews), 'Listing views'], [n(k.demand.saves), 'Saves'], [n(k.demand.inspectionRequests), 'Inspection requests'], [n(k.demand.completedInspections), 'Completed inspections'], [pct(k.demand.inspectionCompletionPct), 'Inspection completion'], [n(k.demand.inspectionCancellations), 'Inspection cancellations']]) +
+        block('Marketplace', [[n(k.marketplace.completedJobs), 'Completed jobs'], [m(k.marketplace.jobGmvKobo), 'Job GMV'], [m(k.marketplace.jobTakeKobo), 'Job fees earned']]) +
+        block('SaaS', [[n(k.saas.activePaidSubscriptions), 'Active paid plans'], [m(k.saas.mrrKobo), 'MRR'], [m(k.saas.arrRunRateKobo), 'ARR run-rate (MRR × 12)']]) +
+        block('Shortlets', [[n(k.shortlets.bookings), 'Bookings'], [n(k.shortlets.nights), 'Nights booked'], [m(k.shortlets.adrKobo), 'ADR'], [pct(k.shortlets.cancellationPct), 'Cancellation rate'], [m(k.shortlets.bookingGmvKobo), 'Stay GMV']]) +
+        block('RentKeepa', [[n(k.rentkeepa.activeGoals), 'Active goals'], [m(k.rentkeepa.balanceKobo), 'Saved balance']]) +
+        block('Finance', [[m(k.finance.gmvKobo), 'GMV (all successful payments)'], [m(k.finance.platformRevenueKobo), 'RentCreeb revenue'], [m(eng.subscriptions), 'Plans'], [m(eng.inspections), 'Inspection fees'], [m(eng.artisanJobs), 'Artisan fees'], [m(eng.shortlets), 'Shortlet fees'], [m(eng.promotions), 'Promotions'], [m(eng.idChecks), 'ID checks']]) +
+        block('Trust', [[pct(k.trust.identityVerifiedPct), 'Accounts identity-verified'], [n(k.trust.businessVerified), 'Businesses verified'], [n(k.trust.authorityReviewedListings), 'Listings with authority reviewed'], [n(k.trust.openReports), 'Open reports']]) +
+        '<p class="faint">One decision each week: scale, fix, pause or test. Figures marked – need a migration that hasn’t run yet.</p>');
+    }).catch(fail);
   };
 
   // ═════════ Tenancies ═════════

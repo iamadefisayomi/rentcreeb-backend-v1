@@ -4,6 +4,7 @@ import { mountPlatform } from './admin/platform';
 import { mountPeople } from './admin/people';
 import { mountContent } from './admin/content';
 import { mountMoney } from './admin/money';
+import { mountKpis } from './admin/kpis';
 import { mountMailing } from './admin/mailing';
 import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
@@ -33,6 +34,7 @@ mountPlatform(r);
 mountPeople(r);
 mountContent(r);
 mountMoney(r);
+mountKpis(r); // KPI dashboard (master plan §23)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);

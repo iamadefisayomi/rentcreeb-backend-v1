@@ -17,6 +17,7 @@ import { onUtilityPayment } from './utilities';
 import { onShortletPaid } from './shortlets';
 import { jobFee } from './jobFees';
 import { onPromotionPaid } from './promotions';
+import { onPaymentForReferral } from './referrals';
 
 /**
  * Single entry point for confirming a Paystack payment (webhook AND client-side verify).
@@ -54,6 +55,7 @@ export async function confirmPayment(reference: string) {
   };
   try { await handlers[payment.purpose](payment); }
   catch (err) { logger.error({ err, reference }, 'post-payment handler failed'); }
+  void onPaymentForReferral(payment.user_id, payment.purpose); // referral credits (migration 050)
   return { status: 'success', payment };
 }
 

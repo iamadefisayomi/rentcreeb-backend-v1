@@ -332,6 +332,50 @@ export function mountMoney(r: Router) {
     res.status(204).end();
   });
 
+  // ───────── Partners & referrals (migration 050) ─────────
+  const partnerBody = z.object({
+    category: z.enum(['moving', 'cleaning', 'internet', 'insurance', 'legal', 'valuation', 'furniture', 'security', 'mortgage', 'other']),
+    name: z.string().trim().min(2).max(80), description: z.string().trim().max(400).nullable().optional(), offer: z.string().trim().max(160).nullable().optional(),
+    logoUrl: z.string().url().max(500).nullable().optional(), website: z.string().url().max(300).nullable().optional(), phone: z.string().trim().max(30).nullable().optional(),
+    email: z.string().email().max(200).nullable().optional(), cities: z.array(z.string().trim().max(60)).max(40).default([]), active: z.boolean().default(true), sortOrder: z.number().int().min(0).max(1000).default(0),
+  });
+  const partnerRow = (b: Partial<z.infer<typeof partnerBody>>) => Object.fromEntries(Object.entries({ category: b.category, name: b.name, description: b.description, offer: b.offer, logo_url: b.logoUrl,
+    website: b.website, phone: b.phone, email: b.email, cities: b.cities, active: b.active, sort_order: b.sortOrder }).filter(([, v]) => v !== undefined));
+  r.get('/partners', async (_req, res) => {
+    const [{ data: partners, error }, { data: leads }] = await Promise.all([
+      db.from('partners').select('*').order('category').order('sort_order'),
+      db.from('partner_leads').select('partner_id, status, created_at').gte('created_at', new Date(Date.now() - 90 * 864e5).toISOString()).limit(5000),
+    ]);
+    if (error) throw dbError(error);
+    const n = new Map<string, number>(); for (const l of leads ?? []) n.set(l.partner_id, (n.get(l.partner_id) ?? 0) + 1);
+    res.json({ partners: (partners ?? []).map((p: any) => ({ ...p, leads90d: n.get(p.id) ?? 0 })) });
+  });
+  r.post('/partners', async (req, res) => {
+    const b = partnerBody.parse(req.body);
+    const p = unwrap(await db.from('partners').insert(partnerRow(b)).select().single());
+    await audit(req, 'partner.create', 'partner', p.id, b);
+    res.status(201).json({ partner: p });
+  });
+  r.patch('/partners/:id', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const raw = (req.body ?? {}) as Record<string, unknown>;
+    const b = partnerBody.partial().parse(raw);
+    const sent = Object.fromEntries(Object.entries(b).filter(([k]) => k in raw));
+    const p = unwrap(await db.from('partners').update(partnerRow(sent)).eq('id', id).select().single());
+    await audit(req, 'partner.edit', 'partner', id, sent);
+    res.json({ partner: p });
+  });
+  r.get('/partners/:id/leads', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const { data } = await db.from('partner_leads').select(`id, note, status, created_at, user:profiles!partner_leads_user_id_fkey(${PERSON})`).eq('partner_id', id).order('created_at', { ascending: false }).limit(200);
+    res.json({ leads: data ?? [] });
+  });
+  r.get('/referrals', async (_req, res) => {
+    const { data, error } = await db.from('referrals').select(`status, reward_credits, created_at, qualified_at, referrer:profiles!referrals_referrer_id_fkey(${PERSON}), referee:profiles!referrals_referee_id_fkey(${PERSON})`).order('created_at', { ascending: false }).limit(300);
+    if (error) throw dbError(error);
+    res.json({ referrals: data ?? [] });
+  });
+
   // ───────── Tenancies / RentKeepa / jobs (oversight) ─────────
   r.get('/tenancies', async (req, res) => {
     const { from, to } = paginate(req.query);
