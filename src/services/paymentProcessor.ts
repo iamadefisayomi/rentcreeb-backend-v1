@@ -1,3 +1,4 @@
+import { onDevInstallmentPaid, onDevReservationPaid } from './devOS';
 import { db } from '../lib/supabase';
 import { paystack } from '../lib/paystack';
 import { logger } from '../lib/logger';
@@ -49,7 +50,7 @@ export async function confirmPayment(reference: string) {
   if (!payment) return { status: 'success', payment: existing }; // another worker won the race
 
   const handlers: Record<string, (p: any) => Promise<void>> = {
-    inspection: onInspection, subscription: onSubscription, rent: onRent, rentsave: onRentSave, job_escrow: onJobEscrow, commission: onCommissionPaid, job_topup: onJobTopup, bill: settleBillPayment, utility: onUtilityPayment, wallet_topup: onWalletTopup,
+    inspection: onInspection, subscription: onSubscription, rent: onRent, rentsave: onRentSave, job_escrow: onJobEscrow, commission: onCommissionPaid, dev_reservation: onDevReservationPaid, dev_installment: onDevInstallmentPaid, job_topup: onJobTopup, bill: settleBillPayment, utility: onUtilityPayment, wallet_topup: onWalletTopup,
     // Nothing to settle: the paid row itself is the credit that POST /verification/nin claims (see used_at, migration 035).
     nin_verification: async () => {},
     shortlet: onShortletPaid,

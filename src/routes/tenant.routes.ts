@@ -6,7 +6,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { kobo, uuid, fullName } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { notify } from '../services/notify';
-import { teamAccess } from '../services/teams';
+import { heldRoles, teamAccess } from '../services/teams';
 import { signPrivateUrl } from '../lib/bunny';
 import { applyFilters, filtersSchema } from '../lib/propertyFilters';
 import { aiEnabled, aiJson } from '../lib/ai';
@@ -138,6 +138,9 @@ r.get('/dashboard', ...U, async (req, res) => {
     else if (t.daysRemaining != null && t.daysRemaining <= 90) next.push({ key: 'lease:' + t.id, label: `Lease ends in ${t.daysRemaining} days`, to: 'TenancyHub', params: { id: t.id }, tone: 'warn' });
   }
   for (const a of apps) if (a.status === 'info_requested' || a.status === 'approved') next.push({ key: 'app:' + a.id, label: a.status === 'approved' ? `Offer on ${a.properties?.title ?? 'a property'}: respond` : `More information requested: ${a.properties?.title ?? ''}`, to: 'ApplicationDetail', params: { id: a.id }, tone: 'primary' });
+  const tidsAll = tenancies.map((t: any) => t.id);
+  const unconfirmed = tidsAll.length ? await safe(db.from('rent_payments').select('id').in('tenancy_id', tidsAll).eq('status', 'paid').eq('confirmation', 'unconfirmed'), [] as any[]) : [];
+  if (unconfirmed.length) next.push({ key: 'confirm-rent', label: `Confirm ${unconfirmed.length} payment${unconfirmed.length === 1 ? '' : 's'} your landlord recorded`, to: 'ConfirmPayments', tone: 'primary' });
   for (const b of insp) if (b.reschedule_proposed_at) next.push({ key: 'insp:' + b.id, label: 'New inspection time proposed', to: 'BookingDetail', params: { id: b.id }, tone: 'primary' });
   const state = active.length || memberOf.length ? 'active' : 'prospective';
   let recommended: any[] = [];
@@ -303,7 +306,7 @@ r.post('/applications/:id/withdraw', ...U, async (req, res) => {
 });
 // Owner side. Decisions are made by a person and recorded with a reason; nothing here is automated.
 r.get('/received-applications', ...U, async (req, res) => {
-  if (!OWNERS.includes(req.user.role)) throw forbidden('This is for landlords, agents and property managers');
+  if (!heldRoles(req.user as any).some((x) => OWNERS.includes(x))) throw forbidden('This is for landlords, agents and property managers');
   const q = z.object({ status: z.string().max(20).optional(), propertyId: uuid.optional() }).parse(req.query);
   let s = db.from('rental_applications').select('id, status, submitted_at, updated_at, move_in_date, household_size, snapshot, property_id, properties(title, area), tenant:profiles!rental_applications_tenant_id_fkey(first_name, last_name, avatar_url, nin_verified)')
     .eq('owner_id', req.user.id).neq('status', 'draft').order('updated_at', { ascending: false }).limit(300);

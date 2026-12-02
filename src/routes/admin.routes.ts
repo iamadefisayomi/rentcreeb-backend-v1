@@ -8,6 +8,7 @@ import { mountKpis } from './admin/kpis';
 import { mountArtisanMarket } from './admin/artisanMarket';
 import { mountAgentOS } from './admin/agentOS';
 import { mountTenantOS } from './admin/tenantOS';
+import { mountPropertyOS } from './admin/propertyOS';
 import { mountMailing } from './admin/mailing';
 import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
@@ -41,6 +42,7 @@ mountKpis(r); // KPI dashboard (master plan §23)
 mountArtisanMarket(r); // artisan marketplace (migration 051)
 mountAgentOS(r); // Agent OS (migration 052)
 mountTenantOS(r); // Tenant OS (migration 053)
+mountPropertyOS(r); // Property OS + Developer OS (migration 054)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);

@@ -97,9 +97,15 @@ export async function usage(userId: string): Promise<Usage> {
     db.from('properties').select('id').eq('owner_id', userId).neq('status', 'archived'),
     db.from('dev_projects').select('id', { count: 'exact', head: true }).eq('developer_id', userId).eq('published', true),
   ]);
-  const ids = (props ?? []).map((p: any) => p.id);
-  const { count: units } = ids.length ? await db.from('units').select('id', { count: 'exact', head: true }).in('property_id', ids) : { count: 0 };
-  return { listings: listings ?? 0, properties: ids.length, units: units ?? 0, projects: projects ?? 0 };
+  // Units: the user's own properties, properties they manage under a live authorisation (managers), and developer
+  // inventory. Failing lookups (before migration 054) count as zero rather than blocking anyone.
+  const { data: managed } = await db.from('property_authorizations').select('property_id').eq('grantee_id', userId).eq('role', 'manager').eq('status', 'active').then((x) => x, () => ({ data: [] as any[] }));
+  const ids = [...new Set([...(props ?? []).map((p: any) => p.id), ...(managed ?? []).map((m: any) => m.property_id)])];
+  const [{ count: units }, { count: devUnits }] = await Promise.all([
+    ids.length ? db.from('units').select('id', { count: 'exact', head: true }).in('property_id', ids) : Promise.resolve({ count: 0 }),
+    db.from('dev_units').select('id, dev_projects!inner(developer_id)', { count: 'exact', head: true }).eq('dev_projects.developer_id', userId).not('status', 'in', '(withdrawn,draft)').then((x) => x, () => ({ count: 0 })),
+  ]);
+  return { listings: listings ?? 0, properties: (props ?? []).length, units: (units ?? 0) + (devUnits ?? 0), projects: projects ?? 0 };
 }
 /** Kept for older callers. */
 export const listingsUsed = async (ownerId: string) => (await usage(ownerId)).listings;

@@ -21,7 +21,14 @@ function tokenExpiry(token: string) {
 async function verifyToken(token: string): Promise<Verified | null> {
   const k = keyOf(token); const hit = verified.get(k);
   if (hit && hit.until > Date.now()) return hit;
-  const { data, error } = await db.auth.getUser(token);
+  const { data, error } = await db.auth.getUser(token).catch((e) => ({ data: { user: null }, error: e as any }));
+  // Supabase Auth rate-limited or down: that's not a bad token. Reuse a recent verification if we have one (never past the
+  // token's own expiry), otherwise answer 503 so apps retry instead of signing the person out on a 401.
+  const status = Number((error as any)?.status ?? 0);
+  if (error && (status === 429 || status >= 500 || !status)) {
+    if (hit && (tokenExpiry(token) || 0) > Date.now()) return hit;
+    throw new HttpError(503, 'Sign-in check is temporarily unavailable. Please try again.', 'AUTH_UNAVAILABLE');
+  }
   if (error || !data.user) { verified.delete(k); return null; }
   const v = { id: data.user.id, webEmailConfirmed: data.user.user_metadata?.signup_source === 'website' && !!data.user.email_confirmed_at,
     until: Math.min(Date.now() + TOKEN_TTL, tokenExpiry(token) || Date.now() + TOKEN_TTL) };

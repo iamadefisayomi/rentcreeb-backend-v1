@@ -11,6 +11,7 @@ import { authenticate, requireRole, requireVerified } from '../middleware/auth';
 import { createPayment } from '../services/payments';
 import { notify } from '../services/notify';
 import { settleRent } from '../services/rent';
+import { propertyAccess } from '../services/propertyOS';
 import { DEFAULT_REMINDER, sendRentReminder, TENANCY_SELECT, tenancyView, type TenancyState } from '../services/tenancy';
 
 const r = Router();
@@ -21,11 +22,13 @@ const today = () => new Date().toISOString().slice(0, 10);
 async function getTenancy(id: string, userId: string) {
   const { data } = await db.from('tenancies').select(TENANCY_SELECT).eq('id', id).maybeSingle();
   if (!data) throw notFound('Tenancy not found');
-  if (![(data as any).landlord_id, (data as any).tenant_id].includes(userId) && !(await teamAccess(userId, (data as any).landlord_id, 'tenancies'))) throw forbidden();
+  if (![(data as any).landlord_id, (data as any).tenant_id].includes(userId) && !(await teamAccess(userId, (data as any).landlord_id, 'tenancies')) && !(await authorised(userId, (data as any).property_id))) throw forbidden();
   return data as any;
 }
 /** The landlord, or a team member with the tenancies permission (migration 049). */
-const mustManage = async (t: any, userId: string) => { if (t.landlord_id !== userId && !(await teamAccess(userId, t.landlord_id, 'tenancies'))) throw forbidden(); };
+const mustManage = async (t: any, userId: string) => { if (t.landlord_id !== userId && !(await teamAccess(userId, t.landlord_id, 'tenancies')) && !(await authorised(userId, t.property_id))) throw forbidden(); };
+/** A manager the owner authorised on this property with the tenants permission (migration 054). */
+async function authorised(userId: string, propertyId: string) { const a = await propertyAccess(userId, propertyId).catch(() => null); return !!a && (a.isOwner || (a.role !== 'agent' && a.perms.has('tenants'))); }
 const channelEnum = z.enum(['in_app', 'sms', 'email']);
 
 /**
@@ -46,7 +49,7 @@ r.post('/', requireRole(...MANAGERS), requireVerified, async (req, res) => {
     .parse(req.body);
 
   const { data: prop } = await db.from('properties').select('owner_id, title').eq('id', b.propertyId).maybeSingle();
-  if (!prop || prop.owner_id !== req.user.id) throw forbidden('Not your property');
+  if (!prop || (prop.owner_id !== req.user.id && !(await authorised(req.user.id, b.propertyId)))) throw forbidden('Not your property');
   let unit: any = null;
   if (b.unitId) {
     unit = (await db.from('units').select('*').eq('id', b.unitId).eq('property_id', b.propertyId).maybeSingle()).data;

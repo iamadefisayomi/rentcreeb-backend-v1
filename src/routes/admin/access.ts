@@ -53,6 +53,11 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', new RegExp(`^/cases/${ID}$`)],
   ['POST', new RegExp(`^/cases/${ID}/update$`)],
   ['GET', /^\/record-challenges$/],
+  // Property OS (migration 054): review queues (evidence, verification and money decisions stay full-admin)
+  ['GET', /^\/property-authorizations$/],
+  ['GET', /^\/manager-profiles$/],
+  ['POST', new RegExp(`^/manager-profiles/${ID}/decide$`)],
+  ['GET', /^\/dev-projects$/],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],

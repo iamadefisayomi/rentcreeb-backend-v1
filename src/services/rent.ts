@@ -1,6 +1,7 @@
 import { db } from '../lib/supabase';
 import { addInterval } from '../lib/common';
 import { notify } from './notify';
+import { remitRent } from './propertyOS';
 
 export type RentMethod = 'paystack' | 'bank_transfer' | 'cash' | 'cheque' | 'escrow' | 'rentsave';
 
@@ -37,7 +38,13 @@ export async function settleRent(
   const t = (rp as any).tenancies;
 
   if (method === 'paystack' || method === 'rentsave') {
-    await db.rpc('wallet_credit', { p_user: t.landlord_id, p_amount: paid, p_kind: 'rent', p_desc: 'Rent payment', p_ref: `rent:${rp.id}` });
+    // Collected through RentCreeb: remitted to the property's owner, minus a manager's agreed fee when one collects (054).
+    await remitRent(rp, t, paid).catch(async () => {
+      await db.rpc('wallet_credit', { p_user: t.landlord_id, p_amount: paid, p_kind: 'rent', p_desc: 'Rent payment', p_ref: `rent:${rp.id}` });
+    });
+  } else {
+    // Recorded by the landlord/manager: not "verified" until the tenant confirms it (or disputes it).
+    await db.from('rent_payments').update({ confirmation: 'unconfirmed' }).eq('id', rp.id).then(() => null, () => null);
   }
 
   // Rent split into an approved instalment plan: the next rent period starts only after the LAST part is paid,

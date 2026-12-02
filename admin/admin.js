@@ -209,16 +209,16 @@
   // ───────── shell ─────────
   var NAV = [
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
-    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'],
+    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'], ['property-queue', 'Property reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -228,6 +228,8 @@
   var ICON_PATHS = {
     'agent-queue': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
     'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
+    'property-queue': 'M3 21h18M5 21V8l7-5 7 5v13M9 13h6M9 17h6',
+    'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
     'tenant-ops': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
@@ -2264,6 +2266,78 @@
         block('Discovery', [[n(k.discovery.inspections), 'Inspections held'], [pct(k.discovery.inspectionAttendanceRate), 'Completed'], [n(k.discovery.applications), 'Applications'], [pct(k.discovery.approvalRate), 'Approved'], [n(k.discovery.applicationsToTenancy), 'Became tenancies']]) +
         block('Renting', [[n(k.rental.activeTenancies), 'Active tenancies'], [n(k.rental.rentPaymentsPaid), 'Rent payments'], [n(k.rental.rentOverdue), 'Overdue rent items'], [pct(k.rental.renewalRate), 'Renewals accepted']]) +
         block('Engagement and support', [[n(k.engagement.maintenanceRequests), 'Maintenance requests'], [pct(k.engagement.maintenanceCompletionRate), 'Completed'], [n(k.engagement.rentkeepaGoals), 'RentKeepa goals'], [n(k.support.casesOpened), 'Cases opened'], [n(k.support.casesOpen), 'Cases open']]));
+    }).catch(fail);
+  };
+
+  /** Property OS review queues (migration 054): authorisation requests, manager profiles, developer project documents. */
+  PAGES['property-queue'] = function (r) {
+    var tab = r.q.tab || 'auth';
+    shell('property-queue', 'Property reviews', 'A verified landlord, manager or developer is not a verified property or project: authority is reviewed per property and per project. Reviewing documents is not a legal certification of title.');
+    var head = tabs([['auth', 'Authorisation requests'], ['managers', 'Manager profiles'], ['projects', 'Developer projects']], tab, function (t) { return '/property-queue?tab=' + t; });
+    if (tab === 'managers') return api('/admin/manager-profiles?status=' + (r.q.status || 'submitted')).then(function (j) {
+      view(head + section('Manager profiles', table(['Manager', 'Type', 'Experience', 'Areas', 'References', ''], j.managers || [], function (m) {
+        var p = m.p || {};
+        return '<tr><td>' + userLink(p) + '<div class="row">' + (p.nin_verified ? badge('NIN', 'ok') : badge('No NIN', 'warn')) + (p.business_status === 'verified' ? badge('Business', 'ok') : '') + '</div></td><td>' + esc(m.account_type) + '</td><td>' + esc(m.years_experience == null ? '—' : m.years_experience + ' yrs') +
+          '</td><td>' + esc((m.areas || []).join(', ')) + '</td><td class="faint">' + esc(m.client_references || '—') + '</td><td class="row">' + (m.professional_status === 'submitted' ? '<button class="btn sm ok" data-mok="' + esc(m.user_id) + '">Verify</button><button class="btn sm ghost-danger" data-mno="' + esc(m.user_id) + '">Send back</button>' : statusBadge(m.professional_status)) + '</td></tr>';
+      }, 'Nothing waiting.')));
+      bind('[data-mok]', function (id) { act(post('/admin/manager-profiles/' + id + '/decide', { approve: true }), 'Verified'); });
+      bind('[data-mno]', function (id) { reason('Send back', 'What needs fixing?').then(function (m) { if (m) act(post('/admin/manager-profiles/' + id + '/decide', { approve: false, note: m.reason }), 'Sent back'); }); });
+    }).catch(fail);
+    if (tab === 'projects') return api('/admin/dev-projects?status=' + (r.q.status || 'submitted')).then(function (j) {
+      var list = j.projects || [];
+      view(head + tabs([['submitted', 'Waiting'], ['authorized', 'Rights reviewed'], ['verified', 'Documents reviewed'], ['rejected', 'Sent back'], ['all', 'All']], r.q.status || 'submitted', function (t) { return '/property-queue?tab=projects&status=' + t; }) +
+        (list.length ? list.map(function (p) {
+          var docs = (p.dev_project_documents || []).map(function (d) {
+            return '<tr><td>' + esc(d.title) + '<div class="faint">' + esc(d.kind) + '</div></td><td>' + statusBadge(d.status) + '</td><td class="row">' + (canSee('property-ops') ? '<button class="btn sm" data-dview="' + esc(d.id) + '">Open (audited)</button><button class="btn sm ok" data-drev="' + esc(d.id) + '">Reviewed</button><button class="btn sm" data-dauth="' + esc(d.id) + '">Authority approved</button><button class="btn sm ghost-danger" data-dfix="' + esc(d.id) + '">Needs correction</button>' : '') + '</td></tr>';
+          }).join('');
+          return '<div class="card stack"><div class="row between"><div><h3>' + esc(p.name) + '</h3><div class="faint">' + esc([p.area, p.city].filter(Boolean).join(', ')) + ' · ' + esc(p.lifecycle) + ' · ' + userLink(p.developer) + '</div></div><div class="row">' + statusBadge(p.verification_status) + (p.frozen_reservations ? badge('Reservations frozen', 'bad') : '') + '</div></div>' +
+            '<table class="tbl"><tbody>' + (docs || '<tr><td class="faint">No documents uploaded.</td></tr>') + '</tbody></table>' +
+            (canSee('property-ops') ? '<div class="row"><button class="btn ok" data-pauth="' + esc(p.id) + '">Marketing rights reviewed</button><button class="btn ok" data-pver="' + esc(p.id) + '">Documents reviewed</button><button class="btn ghost-danger" data-prej="' + esc(p.id) + '">Send back</button><button class="btn" data-pfrz="' + esc(p.id) + '" data-frozen="' + (p.frozen_reservations ? '1' : '0') + '">' + (p.frozen_reservations ? 'Reopen reservations' : 'Freeze new reservations') + '</button></div>' : '') + '</div>';
+        }).join('') : section('Projects', '<p class="faint">Nothing waiting.</p>')));
+      bind('[data-dview]', function (id) { api('/admin/dev-documents/' + id + '/url').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-drev]', function (id) { act(post('/admin/dev-documents/' + id + '/status', { status: 'reviewed' }), 'Marked reviewed'); });
+      bind('[data-dauth]', function (id) { act(post('/admin/dev-documents/' + id + '/status', { status: 'authority_approved' }), 'Marked authority approved'); });
+      bind('[data-dfix]', function (id) { reason('Needs correction', 'What is wrong?').then(function (m) { if (m) act(post('/admin/dev-documents/' + id + '/status', { status: 'needs_correction', note: m.reason }), 'Sent back'); }); });
+      bind('[data-pauth]', function (id) { act(post('/admin/dev-projects/' + id + '/verification', { status: 'authorized' }), 'Marketing rights reviewed'); });
+      bind('[data-pver]', function (id) { act(post('/admin/dev-projects/' + id + '/verification', { status: 'verified' }), 'Documents reviewed'); });
+      bind('[data-prej]', function (id) { reason('Send project back', 'What needs fixing?').then(function (m) { if (m) act(post('/admin/dev-projects/' + id + '/verification', { status: 'rejected', note: m.reason }), 'Sent back'); }); });
+      bind('[data-pfrz]', function (id, el) { var frozen = el.getAttribute('data-frozen') === '1'; reason(frozen ? 'Reopen reservations' : 'Freeze new reservations', 'Reason (sent to the developer; existing buyers are not affected)').then(function (m) { if (m) act(post('/admin/dev-projects/' + id + '/freeze', { frozen: !frozen, reason: m.reason }), 'Saved'); }); });
+    }).catch(fail);
+    return api('/admin/property-authorizations?status=' + (r.q.status || 'pending')).then(function (j) {
+      view(head + section('Authorisation requests', '<p class="faint">A manager or agent asked for authority. Owners on RentCreeb answer themselves; review the signed authorisation when they are not.</p>' + table(['Property', 'Requested by', 'Role', 'Owner', 'Asked', ''], j.authorizations || [], function (a) {
+        return '<tr><td>' + esc((a.properties || {}).title || '') + '<div class="faint">' + esc((a.properties || {}).address || '') + '</div></td><td>' + userLink(a.grantee) + ((a.grantee || {}).nin_verified ? ' ' + badge('NIN', 'ok') : '') + '</td><td>' + esc(a.role) + '<div class="faint">' + esc((a.permissions || []).join(', ')) + '</div></td><td>' + userLink(a.owner) +
+          '</td><td class="num">' + ago(a.created_at) + '</td><td class="row">' + (a.evidence_path && canSee('property-ops') ? '<button class="btn sm" data-aev="' + esc(a.id) + '">Evidence (audited)</button>' : '') + (a.status === 'pending' && canSee('property-ops') ? '<button class="btn sm ok" data-aok="' + esc(a.id) + '">Approve</button><button class="btn sm ghost-danger" data-ano="' + esc(a.id) + '">Decline</button>' : statusBadge(a.status)) + '</td></tr>';
+      }, 'Nothing waiting.')));
+      bind('[data-aev]', function (id) { api('/admin/property-authorizations/' + id + '/evidence').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-aok]', function (id) { act(post('/admin/property-authorizations/' + id + '/decide', { approve: true }), 'Approved'); });
+      bind('[data-ano]', function (id) { reason('Decline', 'Why? (sent to both)').then(function (m) { if (m) act(post('/admin/property-authorizations/' + id + '/decide', { approve: false, note: m.reason }), 'Declined'); }); });
+    }).catch(fail);
+  };
+
+  /** Landlord / manager / developer ecosystem: KPIs and reservation disputes (money). Full admins. */
+  PAGES['property-ops'] = function (r) {
+    var tab = r.q.tab || 'kpis';
+    shell('property-ops', 'Property OS', 'Landlords, property managers and developers on one shared property model. Reservation fees are held by RentCreeb until a sale is confirmed.');
+    var head = tabs([['kpis', 'KPIs'], ['reservations', 'Reservation disputes']], tab, function (t) { return '/property-ops?tab=' + t; });
+    if (tab === 'reservations') return api('/admin/dev-reservations').then(function (j) {
+      view(head + section('Disputed reservations', table(['Project', 'Unit', 'Buyer', 'Fee', 'Reason', ''], j.reservations || [], function (x) {
+        return '<tr><td>' + esc((x.dev_projects || {}).name || '') + '<div class="faint">' + esc((x.dev_projects || {}).refund_policy || 'No refund policy stated') + '</div></td><td>' + esc((x.dev_units || {}).unit_no || '') + '</td><td>' + (x.buyer ? userLink(x.buyer) : esc(x.buyer_name)) +
+          '</td><td class="num">' + naira(x.fee_kobo) + '</td><td>' + esc(x.cancel_reason || '') + '</td><td><button class="btn sm ok" data-rres="' + esc(x.id) + '" data-fee="' + esc(x.fee_kobo) + '">Decide</button></td></tr>';
+      }, 'No disputes.')));
+      bind('[data-rres]', function (id, el) {
+        var fee = Number(el.getAttribute('data-fee')) / 100;
+        form({ title: 'Decide reservation dispute', body: 'The unit goes back on sale. Refund from the fee held by RentCreeb (up to ₦' + fee.toLocaleString('en-NG') + ').', fields: [{ name: 'refund', label: 'Refund to buyer (₦)', type: 'number', value: fee, required: true }, { name: 'note', label: 'Reasons (sent to both)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide' })
+          .then(function (v) { if (v) act(post('/admin/dev-reservations/' + id + '/resolve', { refundKobo: Math.round(Number(v.refund) * 100), note: v.note }), 'Decided'); });
+      });
+    }).catch(fail);
+    return api('/admin/property-kpis').then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      view(head + '<p class="faint">A dash means the data isn’t available yet (migration not run).</p>' +
+        block('Landlords', [[n(k.landlords.total), 'Landlord accounts'], [n(k.landlords.verified), 'Identity verified'], [n(k.landlords.properties), 'Properties'], [n(k.landlords.authorityReviewed), 'Authority reviewed'], [n(k.landlords.units), 'Units'], [n(k.landlords.occupied), 'Occupied'], [n(k.landlords.vacant), 'Vacant']]) +
+        block('Property managers', [[n(k.managers.total), 'Manager accounts'], [n(k.managers.activeAgreements), 'Active agreements'], [n(k.managers.expiredAuthorisations), 'Expired authorisations'], [n(k.managers.disputedStatements), 'Disputed statements']]) +
+        block('Developers', [[n(k.developers.total), 'Developer accounts'], [n(k.developers.projects), 'Projects'], [n(k.developers.verifiedProjects), 'Reviewed projects'], [n(k.developers.units), 'Units'], [n(k.developers.sold), 'Sold'], [n(k.developers.liveReservations), 'Live reservations'], [n(k.developers.disputedReservations), 'Disputed reservations']]));
     }).catch(fail);
   };
 

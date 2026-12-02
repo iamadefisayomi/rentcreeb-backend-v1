@@ -40,6 +40,8 @@ import agentOSRoutes from './routes/agentOS.routes';
 import agentDealsRoutes from './routes/agentDeals.routes';
 import tenantRoutes from './routes/tenant.routes';
 import tenantLifeRoutes from './routes/tenantLife.routes';
+import propertyOSRoutes from './routes/propertyOS.routes';
+import devOSRoutes from './routes/devOS.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
 import webRoutes from './routes/web.routes';
@@ -157,6 +159,8 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/agent', agentDealsRoutes); // offers, deals, commissions, collaboration, agency, analytics
   v1.use('/tenant', tenantRoutes); // Tenant OS (migration 053): profile, dashboard, discovery, applications, inspections, leases, AI
   v1.use('/tenant', tenantLifeRoutes); // move-out, deposits, households, estate, utility accounts, cases, checklists
+  v1.use('/pm', propertyOSRoutes); // Property OS (054): landlords and managers on one property model + authorisations
+  v1.use('/devos', devOSRoutes); // Developer OS (054): inventory, reservations, sales, instalments, construction, handover
   v1.use('/artisan', artisanBizRoutes); // business tools + public search (migration 051), before /artisan/:id
   v1.use('/artisan', artisanRoutes);
   v1.use('/dashboard', dashboardRoutes);
