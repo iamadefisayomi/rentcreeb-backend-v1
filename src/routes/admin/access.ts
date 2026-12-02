@@ -48,6 +48,11 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', new RegExp(`^/offer-proofs/${ID}/url$`)],
   ['POST', new RegExp(`^/offer-proofs/${ID}/(reviewed|rejected)$`)],
   ['GET', /^\/collaborations$/],
+  // Tenant OS (migration 053): complaint cases and record challenges (evidence and deposit decisions stay full-admin)
+  ['GET', /^\/cases$/],
+  ['GET', new RegExp(`^/cases/${ID}$`)],
+  ['POST', new RegExp(`^/cases/${ID}/update$`)],
+  ['GET', /^\/record-challenges$/],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],

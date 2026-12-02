@@ -209,16 +209,16 @@
   // ───────── shell ─────────
   var NAV = [
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
-    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'],
+    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -228,6 +228,8 @@
   var ICON_PATHS = {
     'agent-queue': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
     'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
+    'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
+    'tenant-ops': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
@@ -1828,7 +1830,7 @@
     shell('subscriptions', 'Subscriptions & plans', 'Plans for every role (agents, landlords, property managers, developers, investors, shortlet hosts, artisans): who is on what, and what each plan costs.', '<button class="btn sm primary" id="plan-new">New plan</button>');
     Promise.all([api('/admin/plans'), api('/admin/subscriptions' + qs({ status: tab === 'all' ? '' : tab, page: page, limit: PAGE }))]).then(function (res) {
       var plans = res[0].plans, j = res[1];
-      var AUD = { agent: 'Agents', landlord: 'Landlords', manager: 'Property managers', developer: 'Developers', investor: 'Investors', host: 'Shortlet hosts', artisan: 'Artisans' };
+      var AUD = { agent: 'Agents', landlord: 'Landlords', manager: 'Property managers', developer: 'Developers', investor: 'Investors', host: 'Shortlet hosts', artisan: 'Artisans', tenant: 'Tenants' };
       var capText = function (p) {
         var l = p.limits || {}; var out = [];
         if (l.listings != null || (p.audience === 'agent' && p.listing_limit != null)) out.push((l.listings != null ? l.listings : p.listing_limit) + ' listings');
@@ -2171,6 +2173,97 @@
       }, 'No collaboration disputes.')));
       bind('[data-cres]', function (id) { form({ title: 'Decide collaboration dispute', fields: [{ name: 'status', label: 'Outcome', type: 'select', value: 'accepted', options: [['accepted', 'Agreement stands'], ['completed', 'Completed as agreed'], ['cancelled', 'Cancelled']] }, { name: 'note', label: 'Decision (sent to both agents)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide' })
         .then(function (v) { if (v) act(post('/admin/collaborations/' + id + '/resolve', { status: v.status, note: v.note }), 'Decided'); }); });
+    }).catch(fail);
+  };
+
+  /** Complaint cases and record challenges (Tenant OS, migration 053). Managers can work cases; evidence is full-admin only and audited. */
+  PAGES['tenant-cases'] = function (r) {
+    var tab = r.q.tab || 'cases';
+    shell('tenant-cases', 'Complaints', 'Every complaint gets a case reference. Ask for information with a visible note, keep investigation notes internal, and write the resolution the complainant will see. They can appeal once.');
+    var head = tabs([['cases', 'Cases'], ['challenges', 'Record challenges']], tab, function (t) { return '/tenant-cases?tab=' + t; });
+    if (tab === 'challenges') return api('/admin/record-challenges?status=' + (r.q.status || 'open')).then(function (j) {
+      var list = j.challenges || [];
+      view(head + tabs([['open', 'Open'], ['corrected', 'Corrected'], ['upheld', 'Upheld'], ['rejected', 'Rejected'], ['all', 'All']], r.q.status || 'open', function (t) { return '/tenant-cases?tab=challenges&status=' + t; }) +
+        section('Challenges to rental records', '<p class="faint">A tenant says a record about them is wrong (late payment, deduction, reference). Check the evidence, then correct it or explain why it stands.</p>' +
+        table(['Person', 'Record', 'Reason', 'Opened', 'Status', ''], list, function (c) {
+          return '<tr><td>' + userLink(c.p) + '</td><td>' + esc(String(c.record_type).replace(/_/g, ' ')) + (c.record_id ? '<div class="faint">' + esc(String(c.record_id).slice(0, 8)) + '</div>' : '') + '</td><td>' + esc(c.reason) +
+            (c.resolution ? '<div class="faint">→ ' + esc(c.resolution) + '</div>' : '') + '</td><td class="num">' + ago(c.created_at) + '</td><td>' + statusBadge(c.status) + '</td><td>' +
+            (c.status === 'open' && canSee('tenant-ops') ? '<button class="btn sm ok" data-chres="' + esc(c.id) + '">Decide</button>' : '') + '</td></tr>';
+        }, 'No challenges.')));
+      bind('[data-chres]', function (id) {
+        form({ title: 'Decide record challenge', fields: [{ name: 'status', label: 'Outcome', type: 'select', value: 'corrected', options: [['corrected', 'Record corrected'], ['upheld', 'Challenge upheld (record removed)'], ['rejected', 'Record stands']] },
+          { name: 'resolution', label: 'Explanation (sent to the person)', type: 'textarea', required: true, min: 5 }], confirm: 'Save' })
+          .then(function (v) { if (v) act(post('/admin/record-challenges/' + id + '/resolve', { status: v.status, resolution: v.resolution }), 'Saved'); });
+      });
+    }).catch(fail);
+    if (r.q.id) return Promise.all([api('/admin/cases/' + r.q.id)]).then(function (x) {
+      var c = x[0].case, ev = x[0].events || [];
+      view(head + '<p><a href="#/tenant-cases">← All cases</a></p><div class="card stack"><div class="row between"><div><h3>' + esc(c.ref) + ' · ' + esc(c.title) + '</h3><div class="faint">' + esc(String(c.category).replace(/_/g, ' ')) +
+        (c.subject_type ? ' · ' + esc(c.subject_type) + ' ' + esc(String(c.subject_id || '').slice(0, 8)) : '') + '</div></div><div class="row">' + (c.urgent ? badge('Urgent', 'bad') : '') + statusBadge(c.status) + '</div></div>' +
+        kv([['Complainant', userLink(c.complainant)], ['About', c.against ? userLink(c.against) : '—'], ['Opened', ago(c.created_at)], ['Evidence', esc(c.evidenceCount || 0) + ' file(s)'], ['Appeal', esc(c.appeal_reason || '—')], ['Resolution', esc(c.resolution || '—')]]) +
+        '<p>' + esc(c.description) + '</p><div class="row">' + (c.evidenceCount && canSee('tenant-ops') ? '<button class="btn" data-cev="' + esc(c.id) + '">Open evidence (audited)</button>' : '') +
+        '<button class="btn" data-cme="' + esc(c.id) + '">Assign to me</button><button class="btn" data-cnote="' + esc(c.id) + '">Add note</button><button class="btn" data-cask="' + esc(c.id) + '">Ask for information</button>' +
+        '<button class="btn ok" data-cres="' + esc(c.id) + '">Resolve</button><button class="btn ghost-danger" data-cclose="' + esc(c.id) + '">Close</button></div></div>' +
+        section('Timeline', table(['When', 'Who', 'What', ''], ev, function (e) {
+          return '<tr><td class="num">' + ago(e.created_at) + '</td><td>' + esc(e.actor ? (e.actor.first_name || '') + ' ' + (e.actor.last_name || '') + ' (' + e.actor.role + ')' : 'System') + '</td><td><b>' + esc(e.kind) + '</b> ' + esc(e.body || '') + '</td><td>' + (e.internal ? badge('Internal', 'warn') : '') + '</td></tr>';
+        }, 'Nothing yet.')));
+      var upd = function (id, body, msg) { act(post('/admin/cases/' + id + '/update', body), msg); };
+      bind('[data-cev]', function (id) { api('/admin/cases/' + id + '/evidence').then(function (j) { (j.urls || []).forEach(function (u) { window.open(u, '_blank', 'noopener'); }); }).catch(fail); });
+      bind('[data-cme]', function (id) { upd(id, { assignToMe: true, status: 'investigating' }, 'Assigned to you'); });
+      bind('[data-cnote]', function (id) { form({ title: 'Add note', fields: [{ name: 'note', label: 'Note', type: 'textarea', required: true }, { name: 'internal', label: 'Visible to', type: 'select', value: 'true', options: [['true', 'Staff only'], ['false', 'Complainant too']] }], confirm: 'Add' })
+        .then(function (v) { if (v) upd(id, { note: v.note, internal: v.internal === 'true' }, 'Note added'); }); });
+      bind('[data-cask]', function (id) { reason('Ask for information', 'What do you need from them? (they see this)').then(function (m) { if (m) upd(id, { status: 'awaiting_info', note: m.reason, internal: false }, 'Asked'); }); });
+      bind('[data-cres]', function (id) { reason('Resolve case', 'Resolution (sent to the complainant)').then(function (m) { if (m) upd(id, { status: 'resolved', resolution: m.reason }, 'Resolved'); }); });
+      bind('[data-cclose]', function (id) { upd(id, { status: 'closed' }, 'Closed'); });
+    }).catch(fail);
+    return api('/admin/cases?status=' + (r.q.status || 'active') + (r.q.category ? '&category=' + r.q.category : '')).then(function (j) {
+      var list = j.cases || [];
+      view(head + tabs([['active', 'Open'], ['resolved', 'Resolved'], ['closed', 'Closed'], ['all', 'All']], r.q.status || 'active', function (t) { return '/tenant-cases?status=' + t; }) +
+        section('Cases', table(['Ref', 'Complaint', 'From', 'About', 'Opened', 'Status', ''], list, function (c) {
+          return '<tr><td class="num">' + esc(c.ref) + (c.urgent ? ' ' + badge('Urgent', 'bad') : '') + '</td><td><b>' + esc(c.title) + '</b><div class="faint">' + esc(String(c.category).replace(/_/g, ' ')) + '</div></td><td>' + userLink(c.complainant) +
+            '</td><td>' + (c.against ? userLink(c.against) : '—') + '</td><td class="num">' + ago(c.created_at) + '</td><td>' + statusBadge(c.status) + (c.assignee ? '<div class="faint">' + esc(c.assignee.first_name || '') + '</div>' : '') +
+            '</td><td><a class="btn sm" href="#/tenant-cases?id=' + esc(c.id) + '">Open</a></td></tr>';
+        }, 'No cases.')));
+    }).catch(fail);
+  };
+
+  /** Tenant ecosystem: KPIs, deposit disputes (money outcomes) and application oversight (metadata only). Full admins. */
+  PAGES['tenant-ops'] = function (r) {
+    var tab = r.q.tab || 'kpis';
+    shell('tenant-ops', 'Tenant OS', 'Tenant acquisition, discovery, rentals and support. Deposit disputes are decided here; tenants’ application documents are never shown to staff.');
+    var head = tabs([['kpis', 'KPIs'], ['deposits', 'Deposit disputes'], ['applications', 'Applications']], tab, function (t) { return '/tenant-ops?tab=' + t; });
+    if (tab === 'deposits') return api('/admin/deposit-disputes?status=' + (r.q.status || 'disputed')).then(function (j) {
+      var list = j.disputes || [];
+      view(head + tabs([['disputed', 'Disputed'], ['all', 'All']], r.q.status || 'disputed', function (t) { return '/tenant-ops?tab=deposits&status=' + t; }) +
+        (list.length ? list.map(function (x) {
+          var ded = (x.deductions || []).map(function (d) { return esc(d.reason) + ': ' + naira(d.amountKobo) + ' (' + (d.evidence || []).length + ' file(s))'; }).join('<br>');
+          return '<div class="card stack"><div class="row between"><div><h3>' + esc(((x.tenancies || {}).properties || {}).title || 'Tenancy') + ' · deposit ' + naira(x.deposit_kobo) + '</h3><div class="faint">Tenant ' + userLink(x.tenant) + ' · Landlord ' + userLink(x.landlord) + '</div></div>' + statusBadge(x.status) + '</div>' +
+            kv([['Deductions', ded || '—'], ['Proposed refund', naira(x.refund_kobo)], ['Tenant says', esc(x.dispute_reason || '—')], ['Resolution', esc(x.resolution || '—')]]) +
+            '<div class="row"><button class="btn" data-dev="' + esc(x.id) + '">Open evidence (audited)</button>' + (x.status === 'disputed' ? '<button class="btn ok" data-dres="' + esc(x.id) + '" data-dep="' + esc(x.deposit_kobo) + '">Decide</button>' : '') + '</div></div>';
+        }).join('') : section('Deposit disputes', '<p class="faint">Nothing disputed.</p>')));
+      bind('[data-dev]', function (id) { api('/admin/deposit-disputes/' + id + '/evidence').then(function (j) { (j.deductions || []).forEach(function (d) { (d.evidence || []).forEach(function (u) { window.open(u, '_blank', 'noopener'); }); }); }).catch(fail); });
+      bind('[data-dres]', function (id, el) {
+        var dep = Number(el.getAttribute('data-dep')) / 100;
+        form({ title: 'Decide deposit dispute', body: 'RentCreeb doesn’t hold the deposit. Your decision sets what the landlord should refund; they then record the refund.', fields: [
+          { name: 'refund', label: 'Refund to tenant (₦, max ' + dep.toLocaleString('en-NG') + ')', type: 'number', required: true }, { name: 'resolution', label: 'Reasons (sent to both)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide' })
+          .then(function (v) { if (v) act(post('/admin/deposit-disputes/' + id + '/resolve', { refundKobo: Math.round(Number(v.refund) * 100), resolution: v.resolution }), 'Decided'); });
+      });
+    }).catch(fail);
+    if (tab === 'applications') return api('/admin/rental-applications' + (r.q.status ? '?status=' + r.q.status : '')).then(function (j) {
+      var list = j.applications || [];
+      view(head + section('Rental applications', '<p class="faint">' + esc(j.note || '') + '</p>' + table(['Property', 'Applicant', 'Owner', 'Submitted', 'Status', 'Decision note'], list, function (a) {
+        return '<tr><td>' + esc((a.properties || {}).title || '') + '</td><td>' + userLink(a.tenant) + '</td><td>' + userLink(a.owner) + '</td><td class="num">' + ago(a.submitted_at || a.created_at) + '</td><td>' + statusBadge(a.status) + '</td><td class="faint">' + esc(a.decision_note || '') + '</td></tr>';
+      }, 'No applications yet.')));
+    }).catch(fail);
+    return api('/admin/tenant-kpis').then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); }; var pct = function (v) { return v == null ? '–' : esc(v) + '%'; };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      view(head + '<p class="faint">Last ' + esc(k.window) + '. A dash means the data isn’t available yet (migration not run).</p>' +
+        block('Acquisition', [[n(k.acquisition.tenants), 'Tenant accounts'], [n(k.acquisition.newTenants), 'New'], [n(k.acquisition.verifiedTenants), 'Identity verified'], [pct(k.acquisition.verificationRate), 'Verification rate']]) +
+        block('Discovery', [[n(k.discovery.inspections), 'Inspections held'], [pct(k.discovery.inspectionAttendanceRate), 'Completed'], [n(k.discovery.applications), 'Applications'], [pct(k.discovery.approvalRate), 'Approved'], [n(k.discovery.applicationsToTenancy), 'Became tenancies']]) +
+        block('Renting', [[n(k.rental.activeTenancies), 'Active tenancies'], [n(k.rental.rentPaymentsPaid), 'Rent payments'], [n(k.rental.rentOverdue), 'Overdue rent items'], [pct(k.rental.renewalRate), 'Renewals accepted']]) +
+        block('Engagement and support', [[n(k.engagement.maintenanceRequests), 'Maintenance requests'], [pct(k.engagement.maintenanceCompletionRate), 'Completed'], [n(k.engagement.rentkeepaGoals), 'RentKeepa goals'], [n(k.support.casesOpened), 'Cases opened'], [n(k.support.casesOpen), 'Cases open']]));
     }).catch(fail);
   };
 

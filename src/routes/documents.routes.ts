@@ -16,7 +16,7 @@ const r = Router();
 r.use(authenticate);
 
 // cac / license / agreement / certificate: business documents (migration 039).
-const CATEGORY = z.enum(['lease', 'id', 'receipt', 'utility', 'letter', 'other', 'cac', 'license', 'agreement', 'certificate']);
+const CATEGORY = z.enum(['lease', 'id', 'receipt', 'utility', 'letter', 'other', 'cac', 'license', 'agreement', 'certificate', 'employment_letter', 'proof_of_income', 'bank_statement', 'reference', 'guarantor']);
 const LINK_TTL = 10 * 60;
 
 /** The tenancy must be the caller's own (as tenant) to share a document into it. */

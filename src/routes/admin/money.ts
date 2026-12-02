@@ -267,7 +267,7 @@ export function mountMoney(r: Router) {
   const planBody = z.object({
     name: z.string().trim().min(2).max(40), priceKobo: z.number().int().min(0), intervalDays: z.number().int().min(1).max(730), listingLimit: z.number().int().min(0).nullable().optional(), active: z.boolean().default(true),
     analytics: z.enum(['basic', 'full']).default('basic'), prioritySupport: z.boolean().default(false), description: z.string().trim().max(120).nullable().optional(), sortOrder: z.number().int().min(0).max(100).default(0),
-    audience: z.enum(['agent', 'landlord', 'manager', 'developer', 'investor', 'host', 'artisan']).default('agent'),
+    audience: z.enum(['agent', 'landlord', 'manager', 'developer', 'investor', 'host', 'artisan', 'tenant']).default('agent'),
     code: z.string().trim().regex(/^[a-z0-9_]{2,40}$/).optional(), yearlyPriceKobo: z.number().int().min(0).nullable().optional(),
     limits: limitsBody.default({}), features: z.array(z.string().trim().min(1).max(80)).max(12).default([]),
     commissionPct: z.number().min(0).max(30).nullable().optional(), contactSales: z.boolean().default(false),

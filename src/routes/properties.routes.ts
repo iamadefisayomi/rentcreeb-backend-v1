@@ -49,6 +49,10 @@ const propertyBody = z.object({
   amenities: z.array(z.string()).default([]), inspectionFeeKobo: kobo.optional(),
   parkingSpaces: z.number().int().min(0).max(50).optional(), yearBuilt: z.number().int().min(1900).max(2100).optional(),
   landmark: z.string().trim().max(120).optional(), cautionFeeKobo: kobo.optional(), agencyFeeKobo: kobo.optional(),
+  /** Itemised move-in costs (tenant spec §4B): each fee separately, never folded into the rent. */
+  legalFeeKobo: kobo.optional(), serviceChargeKobo: kobo.optional(),
+  furnishing: z.enum(['unfurnished', 'semi_furnished', 'furnished']).optional(), condition: z.enum(['new', 'renovated', 'good', 'fair', 'needs_work']).optional(),
+  availableFrom: z.string().regex(/^d{4}-d{2}-d{2}$/).optional(),
   securityFeatures: z.array(z.string().max(40)).max(12).optional(),
   /** Land: title document and number of plots. Commercial: intended use. */
   titleDocument: z.string().trim().max(80).optional(), plotCount: z.number().positive().max(10000).optional(), commercialUse: z.string().trim().max(80).optional(),
@@ -102,6 +106,7 @@ const row = (b: z.infer<typeof propertyBody>) => ({
   inspection_fee_kobo: b.inspectionFeeKobo,
   parking_spaces: b.parkingSpaces, year_built: b.yearBuilt, landmark: b.landmark,
   caution_fee_kobo: b.cautionFeeKobo, agency_fee_kobo: b.agencyFeeKobo, security_features: b.securityFeatures,
+  legal_fee_kobo: b.legalFeeKobo, service_charge_kobo: b.serviceChargeKobo, furnishing: b.furnishing, condition: b.condition, available_from: b.availableFrom,
   title_document: b.titleDocument, plot_count: b.plotCount, commercial_use: b.commercialUse,
   video_urls: b.videoUrls,
   listed_in: b.listedIn, web_details: b.webDetails,

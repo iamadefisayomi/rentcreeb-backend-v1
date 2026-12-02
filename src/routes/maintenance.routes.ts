@@ -4,6 +4,7 @@ import { db, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { kobo, uuid } from '../lib/common';
 import { authenticate, requireRole } from '../middleware/auth';
+import { tenancyAccess } from '../services/tenantOS';
 import { notify } from '../services/notify';
 import { logMaintenance, SLA_HOURS } from '../services/maintenance';
 import { approverOf, cancelOrder, cancelPolicy, createJobForRequest, payerOf } from '../services/jobOrders';
@@ -62,20 +63,25 @@ r.post('/', requireRole('tenant'), async (req, res) => {
     priority: z.enum(['low', 'medium', 'high', 'emergency']).optional(),
     funding: z.enum(['tenant', 'landlord']).default('landlord'),
     budgetMinKobo: kobo.optional(), budgetMaxKobo: kobo.optional(), accessNotes: z.string().max(500).optional(),
+    // Tenant spec §11: who is expected to pay (shown before anything chargeable is approved) and when to visit.
+    responsibility: z.enum(['landlord', 'tenant_damage', 'shared', 'improvement', 'emergency']).optional(), preferredTimes: z.string().trim().max(300).optional(),
   }).parse(req.body);
   if (b.funding === 'tenant' && (!b.budgetMinKobo || !b.budgetMaxKobo)) throw badRequest('Set your budget range so artisans can quote', 'BUDGET_REQUIRED');
   if (b.funding === 'tenant' && b.budgetMinKobo! > b.budgetMaxKobo!) throw badRequest('Min budget cannot exceed max');
   const urgency = b.priority ? (b.priority === 'high' || b.priority === 'emergency' ? 'urgent' : 'standard') : b.urgency;
-  const { data: t } = await db.from('tenancies').select('*').eq('id', b.tenancyId).eq('tenant_id', req.user.id).eq('status', 'active').maybeSingle();
+  // The tenant, or a household member / joint tenant the tenant allowed to report repairs (migration 053).
+  const acc = await tenancyAccess(req.user.id, b.tenancyId, 'maintenance');
+  const t = acc && acc.role !== 'landlord' && acc.t.status === 'active' ? acc.t : null;
   if (!t) throw notFound('Active tenancy not found');
   const selfPay = b.funding === 'tenant';
   const m = unwrap(await db.from('maintenance_requests').insert({
-    tenancy_id: t.id, property_id: t.property_id, tenant_id: req.user.id, landlord_id: t.landlord_id,
+    tenancy_id: t.id, property_id: t.property_id, tenant_id: t.tenant_id ?? req.user.id, landlord_id: t.landlord_id,
     category: b.category, description: b.description, urgency, ...(b.priority ? { priority: b.priority } : {}),
     created_by: 'tenant', funding: b.funding, funding_status: selfPay ? null : 'pending',
     status: selfPay ? 'job_posted' : 'open' }).select().single());
   if (b.mediaUrls.length) await db.from('maintenance_media').insert(b.mediaUrls.map((url) => ({ request_id: m.id, url })));
-  await logMaintenance(m.id, req.user.id, 'submitted', 'Job order created by tenant');
+  if (b.responsibility || b.preferredTimes || t.tenant_id !== req.user.id) await db.from('maintenance_requests').update({ responsibility: b.responsibility ?? (b.priority === 'emergency' ? 'emergency' : null), preferred_times: b.preferredTimes ?? null, reported_by: req.user.id }).eq('id', m.id).then(() => null, () => null);
+  await logMaintenance(m.id, req.user.id, 'submitted', t.tenant_id === req.user.id ? 'Job order created by tenant' : 'Reported by a household member');
   let job = null;
   if (selfPay) {
     job = await createJobForRequest(m, { payer: 'tenant', budgetMinKobo: b.budgetMinKobo!, budgetMaxKobo: b.budgetMaxKobo!, urgency, accessNotes: b.accessNotes });

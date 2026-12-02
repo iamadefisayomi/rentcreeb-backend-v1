@@ -12,6 +12,11 @@ export const filtersSchema = z.object({
   period: z.enum(['year', 'month', 'outright']).optional(),
   verified: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(), parking: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
   minSize: z.coerce.number().positive().optional(),
+  // Tenant search (spec §4A): place, furnishing, condition, move-in date and fee caps. Fees are itemised, never folded into the rent.
+  state: z.string().trim().max(60).optional(), city: z.string().trim().max(60).optional(),
+  furnishing: z.enum(['furnished', 'semi_furnished', 'unfurnished']).optional(), condition: z.string().trim().max(40).optional(),
+  availableBy: z.string().regex(/^d{4}-d{2}-d{2}$/).optional(),
+  maxServiceCharge: z.coerce.number().min(0).optional(), maxAgencyFee: z.coerce.number().min(0).optional(), maxCaution: z.coerce.number().min(0).optional(),
   /** Map area: a drawn polygon ("lat,lng;lat,lng;…") or the visible box. */
   poly: z.string().max(4000).optional(),
   minLat: z.coerce.number().optional(), maxLat: z.coerce.number().optional(), minLng: z.coerce.number().optional(), maxLng: z.coerce.number().optional(),
@@ -61,6 +66,14 @@ export function applyFilters(query: any, f: Filters) {
   if (yes(f.verified)) query = query.eq('is_verified', true);
   if (yes(f.parking)) query = query.eq('parking', true);
   if (f.minSize) query = query.gte('size_sqm', f.minSize);
+  if (f.state) query = query.ilike('state', f.state.replace(/[%_]/g, ' '));
+  if (f.city) query = query.ilike('city', f.city.replace(/[%_]/g, ' '));
+  if (f.furnishing) query = query.eq('furnishing', f.furnishing);
+  if (f.condition) query = query.eq('condition', f.condition);
+  if (f.availableBy) query = query.or(`available_from.is.null,available_from.lte.${f.availableBy}`);
+  if (f.maxServiceCharge != null) query = query.or(`service_charge_kobo.is.null,service_charge_kobo.lte.${Math.floor(f.maxServiceCharge)}`);
+  if (f.maxAgencyFee != null) query = query.or(`agency_fee_kobo.is.null,agency_fee_kobo.lte.${Math.floor(f.maxAgencyFee)}`);
+  if (f.maxCaution != null) query = query.or(`caution_fee_kobo.is.null,caution_fee_kobo.lte.${Math.floor(f.maxCaution)}`);
   const b = boundsOf(f);
   if (b) query = query.gte('lat', b.minLat).lte('lat', b.maxLat).gte('lng', b.minLng).lte('lng', b.maxLng);
   return query;

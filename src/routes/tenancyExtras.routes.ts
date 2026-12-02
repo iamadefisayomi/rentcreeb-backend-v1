@@ -321,6 +321,7 @@ r.post('/leases/:lid/send', requireRole(...MANAGERS), async (req, res) => {
   if (!l.tenant_id) throw badRequest('The tenant has not joined RentCreeb yet. Send it once they sign up with the invited email or phone.', 'NO_TENANT');
   const now = new Date().toISOString();
   await db.from('lease_agreements').update({ status: 'sent', landlord_signature: signature, landlord_signed_at: now, tenant_signature: null, tenant_signed_at: null, declined_reason: null, sent_at: now, content_hash: contentHash(l.fields, l.clauses), updated_at: now }).eq('id', l.id);
+  await db.from('lease_agreements').update({ landlord_sign_meta: { ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '').slice(0, 200), hash: contentHash(l.fields, l.clauses), method: 'in_app' } }).eq('id', l.id).then(() => null, () => null);
   await notify(l.tenant_id, 'lease_agreement', 'Tenancy agreement to sign', `${l.title}: read it and sign in the app.`, { tenancyId: l.tenancy_id, leaseId: l.id });
   res.json({ status: 'sent' });
 });
@@ -331,6 +332,8 @@ r.post('/leases/:lid/sign', requireRole('tenant'), async (req, res) => {
   if (l.status !== 'sent') throw badRequest('Nothing to sign', 'BAD_STATE');
   if (l.content_hash !== contentHash(l.fields, l.clauses)) throw conflict('This agreement changed after it was sent. Ask your landlord to resend it.', 'CHANGED');
   await db.from('lease_agreements').update({ status: 'signed', tenant_signature: signature, tenant_signed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', l.id);
+  // Signing audit (053): who, from where, and the hash of the exact version signed. Ignored before the migration.
+  await db.from('lease_agreements').update({ tenant_sign_meta: { ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '').slice(0, 200), hash: l.content_hash, method: 'in_app' } }).eq('id', l.id).then(() => null, () => null);
   await notify(l.landlord_id, 'lease_agreement', 'Tenancy agreement signed ✅', `${fullName(req.user) || 'Your tenant'} signed ${l.title}.`, { tenancyId: l.tenancy_id, leaseId: l.id });
   res.json({ status: 'signed' });
 });
