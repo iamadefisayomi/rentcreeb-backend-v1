@@ -16,8 +16,10 @@ import { PERMISSIONS } from '../services/teams';
  */
 const r = Router();
 r.use(authenticate);
-const OWNER_ROLES = ['agent', 'landlord', 'estate_manager', 'developer'];
-const PERM = z.array(z.enum(PERMISSIONS as [string, ...string[]])).min(1).max(4);
+const OWNER_ROLES = ['agent', 'landlord', 'estate_manager', 'developer', 'artisan'];
+/** Artisan businesses (migration 051): team roles for technicians and office staff. */
+const ARTISAN_ROLE = z.enum(['admin', 'operations', 'supervisor', 'technician', 'finance', 'support']);
+const PERM = z.array(z.enum(PERMISSIONS as [string, ...string[]])).min(1).max(PERMISSIONS.length);
 const name = (p: any) => [p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.email || 'RentCreeb user';
 const PERSON = 'id, first_name, last_name, avatar_url, email, phone, role';
 
@@ -44,12 +46,12 @@ r.get('/mine', async (req, res) => {
   if (contact) await db.from('team_members').update({ user_id: req.user.id }).is('user_id', null).eq('status', 'invited').or(contact);
   const [members, mine] = await Promise.all([
     team ? db.from('team_members').select(`*, member:profiles!team_members_user_id_fkey(${PERSON})`).eq('team_id', team.id).in('status', ['invited', 'active']).order('created_at') : Promise.resolve({ data: [] as any[] }),
-    db.from('team_members').select(`id, status, permissions, created_at, teams!inner(id, name, owner:profiles!teams_owner_id_fkey(${PERSON}))`).eq('user_id', req.user.id).in('status', ['invited', 'active']),
+    db.from('team_members').select(`*, teams!inner(id, name, owner:profiles!teams_owner_id_fkey(${PERSON}))`).eq('user_id', req.user.id).in('status', ['invited', 'active']),
   ]);
   res.json({
     team, seats: businessRole(req.user as any) ? await seatInfo(req.user as any, team?.id ?? null) : null,
-    members: (members.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, name: m.member ? name(m.member) : m.invite_email ?? m.invite_phone, avatarUrl: m.member?.avatar_url ?? null, contact: m.invite_email ?? m.invite_phone ?? m.member?.email ?? null, joinedAt: m.joined_at })),
-    memberships: (mine.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, teamName: m.teams?.name, owner: m.teams?.owner ? { id: m.teams.owner.id, name: name(m.teams.owner), avatarUrl: m.teams.owner.avatar_url, role: m.teams.owner.role } : null })),
+    members: (members.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, artisanRole: m.artisan_role ?? null, skills: m.skills ?? [], userId: m.user_id ?? null, name: m.member ? name(m.member) : m.invite_email ?? m.invite_phone, avatarUrl: m.member?.avatar_url ?? null, contact: m.invite_email ?? m.invite_phone ?? m.member?.email ?? null, joinedAt: m.joined_at })),
+    memberships: (mine.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, artisanRole: m.artisan_role ?? null, teamName: m.teams?.name, owner: m.teams?.owner ? { id: m.teams.owner.id, name: name(m.teams.owner), avatarUrl: m.teams.owner.avatar_url, role: m.teams.owner.role } : null })),
   });
 });
 
@@ -62,8 +64,9 @@ r.patch('/mine', async (req, res) => {
 
 /** Invite by email or phone (an existing account is notified now; otherwise the invite waits for them to sign up). */
 r.post('/members', async (req, res) => {
-  if (!businessRole(req.user as any)) throw forbidden('Teams are for agents, landlords, property managers and developers');
-  const b = z.object({ email: z.string().trim().email().max(200).optional(), phone: z.string().trim().max(20).optional(), permissions: PERM }).refine((x) => x.email || x.phone, 'Enter an email or phone number').parse(req.body);
+  if (!businessRole(req.user as any)) throw forbidden('Teams are for agents, landlords, property managers, developers and artisan businesses');
+  const b = z.object({ email: z.string().trim().email().max(200).optional(), phone: z.string().trim().max(20).optional(), permissions: PERM,
+    artisanRole: ARTISAN_ROLE.optional(), skills: z.array(z.string().trim().max(60)).max(20).optional() }).refine((x) => x.email || x.phone, 'Enter an email or phone number').parse(req.body);
   const team = await ownTeam(req.user.id, true, `${name(req.user)}'s team`);
   const seats = await seatInfo(req.user, team.id);
   if (seats.limit != null && seats.used >= seats.limit)
@@ -78,7 +81,7 @@ r.post('/members', async (req, res) => {
     const { data: dup } = await db.from('team_members').select('id').eq('team_id', team.id).eq('user_id', found.id).in('status', ['invited', 'active']).maybeSingle();
     if (dup) throw badRequest('This person is already on your team or invited', 'ALREADY_MEMBER');
   }
-  const m = unwrap(await db.from('team_members').insert({ team_id: team.id, user_id: found?.id ?? null, invite_email: found ? null : b.email?.toLowerCase() ?? null, invite_phone: found ? null : phone, permissions: b.permissions, invited_by: req.user.id }).select().single());
+  const m = unwrap(await db.from('team_members').insert({ team_id: team.id, user_id: found?.id ?? null, invite_email: found ? null : b.email?.toLowerCase() ?? null, invite_phone: found ? null : phone, permissions: b.permissions, invited_by: req.user.id, ...(b.artisanRole ? { artisan_role: b.artisanRole, skills: b.skills ?? [] } : {}) }).select().single());
   if (found) void notify(found.id, 'announcement', 'Team invitation', `${name(req.user)} invited you to join ${team.name} on RentCreeb. Open Team to accept.`, { teamMemberId: m.id });
   else if (b.email) void sendEmail(b.email, `${name(req.user)} invited you to their RentCreeb team`,
     `<p>${name(req.user)} invited you to help manage their properties on RentCreeb.</p><p>Download the RentCreeb app or visit rentcreeb.com, sign up with this email address, and open <b>Team</b> to accept.</p>`).catch(() => {});
@@ -99,10 +102,14 @@ r.post('/invites/:id/:decision', async (req, res) => {
 /** Owner: change permissions. */
 r.patch('/members/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const { permissions } = z.object({ permissions: PERM }).parse(req.body);
+  const b = z.object({ permissions: PERM, artisanRole: ARTISAN_ROLE.nullable().optional(), skills: z.array(z.string().trim().max(60)).max(20).optional(), workingHours: z.string().max(120).optional() }).parse(req.body);
   const team = await ownTeam(req.user.id);
   if (!team) throw notFound('Member not found');
-  const { data } = await db.from('team_members').update({ permissions }).eq('id', id).eq('team_id', team.id).select('id').maybeSingle();
+  const patch: Record<string, unknown> = { permissions: b.permissions };
+  if (b.artisanRole !== undefined) patch.artisan_role = b.artisanRole;
+  if (b.skills) patch.skills = b.skills;
+  if (b.workingHours !== undefined) patch.working_hours = b.workingHours;
+  const { data } = await db.from('team_members').update(patch).eq('id', id).eq('team_id', team.id).select('id').maybeSingle();
   if (!data) throw notFound('Member not found');
   res.json({ ok: true });
 });

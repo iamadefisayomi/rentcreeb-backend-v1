@@ -4,7 +4,7 @@ import { paystack } from '../lib/paystack';
 import { HttpError } from '../lib/errors';
 
 export type Purpose = 'inspection' | 'subscription' | 'rent' | 'rentsave' | 'job_escrow' | 'job_topup' | 'bill' | 'utility' | 'wallet_topup' | 'nin_verification' | 'shortlet' | 'promotion';
-type Refs = Partial<Record<'promotion_id' | 'booking_id' | 'subscription_id' | 'job_id' | 'quote_id' | 'tenancy_id' | 'rent_payment_id' | 'rentsave_plan_id' | 'bill_item_id' | 'utility_order_id' | 'shortlet_booking_id', string>>;
+type Refs = Partial<Record<'variation_id' | 'promotion_id' | 'booking_id' | 'subscription_id' | 'job_id' | 'quote_id' | 'tenancy_id' | 'rent_payment_id' | 'rentsave_plan_id' | 'bill_item_id' | 'utility_order_id' | 'shortlet_booking_id', string>>;
 
 /** Creates a pending payment row and a Paystack transaction. Returns what the RN client needs. */
 /** `callbackUrl`: where Paystack sends the payer afterwards (the website passes its own page; the app uses the default). */

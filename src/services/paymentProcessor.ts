@@ -16,6 +16,7 @@ import { activateSubscription } from './plans';
 import { onUtilityPayment } from './utilities';
 import { onShortletPaid } from './shortlets';
 import { jobFee } from './jobFees';
+import { issueInvoice } from './artisanDocs';
 import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
 
@@ -120,6 +121,9 @@ async function onJobEscrow(p: any) {
     amount_kobo: q.amount_kobo, fee_kobo: await jobFee(job.id, Number(q.amount_kobo), q), // 8% of labour (materials excluded)
   });
   await db.from('job_quotes').update({ status: 'accepted' }).eq('id', q.id);
+  // Invoice + receipt (migration 051): paid in full into the protected payment.
+  void issueInvoice({ jobId: job.id, artisanId: q.artisan_id, customerId: p.user_id, lines: q.breakdown ?? [], totalKobo: Number(q.amount_kobo), commissionKobo: await jobFee(job.id, Number(q.amount_kobo), q), paidKobo: Number(q.amount_kobo) });
+  if (q.technician_id) await db.from('jobs').update({ assigned_technician_id: q.technician_id }).eq('id', job.id).then(() => null, () => null);
   await db.from('job_quotes').update({ status: 'declined' }).eq('job_id', job.id).neq('id', q.id).eq('status', 'pending');
   await db.from('jobs').update({ status: 'assigned', artisan_id: q.artisan_id, accepted_quote_id: q.id }).eq('id', job.id);
   if (job.maintenance_request_id) await db.from('maintenance_requests').update({ status: 'in_progress' }).eq('id', job.maintenance_request_id);
@@ -146,6 +150,14 @@ async function onJobTopup(p: any) {
     if (ok) { e = cur; break; }
   }
   if (!e) { logger.error({ payment: p.id }, 'TOP-UP ESCROW UPDATE KEPT CONFLICTING'); return; }
+  if (p.variation_id) {
+    // Approved variation (extra work) paid: it joins the protected payment and gets its own invoice.
+    const { data: v } = await db.from('job_variations').update({ status: 'paid' }).eq('id', p.variation_id).select('*').maybeSingle();
+    const lines = [...((v?.materials ?? []) as any[]).map((m: any) => ({ item: m.item, amountKobo: Number(m.qty ?? 1) * Number(m.costKobo ?? 0), kind: 'materials' })), ...(v?.labour_kobo ? [{ item: 'Extra labour', amountKobo: Number(v.labour_kobo), kind: 'labour' }] : [])];
+    void issueInvoice({ jobId: p.job_id, artisanId: e.payee_id, customerId: p.user_id, lines, totalKobo: Number(p.amount_kobo), commissionKobo: Math.round((Number(v?.labour_kobo ?? p.amount_kobo) * env.JOB_PLATFORM_FEE_PCT) / 100), paidKobo: Number(p.amount_kobo), note: `Variation: ${v?.description ?? ''}` });
+    await notify(e.payee_id, 'revision_approved', 'Variation approved and paid', 'The extra work was approved and paid. It is released when the work is confirmed.', { jobId: p.job_id });
+    return;
+  }
   await db.from('jobs').update({ revision_status: 'approved' }).eq('id', p.job_id);
   await notify(e.payee_id, 'revision_approved', 'Revised amount approved', 'Your updated final cost was approved and paid. It is released when the work is confirmed.', { jobId: p.job_id });
   const { data: job } = await db.from('jobs').select('id, title, landlord_id, tenant_id').eq('id', p.job_id).maybeSingle();

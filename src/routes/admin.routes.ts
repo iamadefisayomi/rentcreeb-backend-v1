@@ -5,6 +5,7 @@ import { mountPeople } from './admin/people';
 import { mountContent } from './admin/content';
 import { mountMoney } from './admin/money';
 import { mountKpis } from './admin/kpis';
+import { mountArtisanMarket } from './admin/artisanMarket';
 import { mountMailing } from './admin/mailing';
 import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
@@ -35,6 +36,7 @@ mountPeople(r);
 mountContent(r);
 mountMoney(r);
 mountKpis(r); // KPI dashboard (master plan §23)
+mountArtisanMarket(r); // artisan marketplace (migration 051)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);

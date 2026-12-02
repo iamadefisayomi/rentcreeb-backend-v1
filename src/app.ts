@@ -33,7 +33,9 @@ import rentsaveRoutes from './routes/rentsave.routes';
 import maintenanceRoutes from './routes/maintenance.routes';
 import { getSettings } from './services/settings';
 import jobsRoutes from './routes/jobs.routes';
+import jobMarketRoutes from './routes/jobMarket.routes';
 import artisanRoutes from './routes/artisan.routes';
+import artisanBizRoutes from './routes/artisanBiz.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
 import webRoutes from './routes/web.routes';
@@ -145,7 +147,9 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/partners', partnersRouter); // Partner services (migration 050) // Shortlet marketplace (migration 045)
   v1.use('/rentkeepa', rentsaveRoutes); // same API under the product name
   v1.use('/maintenance', maintenanceRoutes);
+  v1.use('/jobs', jobMarketRoutes); // artisan marketplace (migration 051), before /jobs/:id
   v1.use('/jobs', jobsRoutes);
+  v1.use('/artisan', artisanBizRoutes); // business tools + public search (migration 051), before /artisan/:id
   v1.use('/artisan', artisanRoutes);
   v1.use('/dashboard', dashboardRoutes);
   v1.use('/support', supportRoutes);

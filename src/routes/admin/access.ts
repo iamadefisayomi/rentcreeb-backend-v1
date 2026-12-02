@@ -29,6 +29,13 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', /^\/artisans(\/pending)?$/],
   ['GET', new RegExp(`^/artisan-documents/${ID}/url$`)],
   ['POST', new RegExp(`^/artisans/${ID}/(decision|revoke)$`)],
+  // artisan marketplace (migration 051): credentials, disputes, flagged reviews (no money outcomes, no categories, no awards)
+  ['GET', /^\/artisan-credentials$/],
+  ['GET', new RegExp(`^/artisan-credentials/${ID}/url$`)],
+  ['POST', new RegExp(`^/artisan-credentials/${ID}/decision$`)],
+  ['GET', /^\/disputes$/],
+  ['GET', /^\/reviews\/flagged$/],
+  ['POST', new RegExp(`^/job-reviews/${ID}/moderate$`)],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],
