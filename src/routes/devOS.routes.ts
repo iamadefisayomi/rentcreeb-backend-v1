@@ -174,6 +174,24 @@ r.post('/units/bulk', ...U, async (req, res) => {
   }
   res.json({ updated, skipped, note: skipped ? `${skipped} reserved or sold unit(s) left unchanged.` : undefined });
 });
+/** Public project page: what buyers may see. Verification is shown as exactly what was reviewed, never as a title guarantee. */
+r.get('/public/projects/:id', async (req, res) => {
+  const { data: p } = await db.from('dev_projects').select('id, name, tagline, description, kind, city, area, address, lat, lng, images, amenities, progress_pct, lifecycle, verification_status, completion_date, launch_date, payment_plan, developer_id, published, refund_policy, reservation_fee_kobo, frozen_reservations')
+    .eq('id', uuid.parse(req.params.id)).maybeSingle();
+  if (!p || !p.published) throw notFound('Project not found');
+  const [{ data: dev }, { data: ms }, { data: docs }, { data: updates }] = await Promise.all([
+    db.from('profiles').select('first_name, last_name, agency_name, avatar_url, nin_verified, business_status').eq('id', p.developer_id).maybeSingle(),
+    db.from('dev_milestones').select('stage, title, pct, status, planned_on, revised_on, completed_on, independently_verified').eq('project_id', p.id).eq('published', true).order('position'),
+    db.from('dev_project_documents').select('id, kind, title, status, public').eq('project_id', p.id),
+    db.from('dev_project_updates').select('title, body, progress_pct, images, created_at').eq('project_id', p.id).eq('internal', false).order('created_at', { ascending: false }).limit(10),
+  ]);
+  const VER: Record<string, string> = { none: 'Not reviewed yet', submitted: 'Documents submitted for review', authorized: 'Marketing rights reviewed by RentCreeb', verified: 'Project documents reviewed by RentCreeb', rejected: 'Review not passed' };
+  res.json({ project: { ...p, developer_id: undefined, reservationsOpen: !p.frozen_reservations, verificationLabel: VER[p.verification_status] ?? p.verification_status },
+    developer: dev ? { name: dev.agency_name || nm(dev), avatarUrl: dev.avatar_url, identityVerified: !!dev.nin_verified, businessVerified: dev.business_status === 'verified' } : null,
+    milestones: ms ?? [], updates: updates ?? [],
+    documents: (docs ?? []).map((d: any) => ({ id: d.id, kind: d.kind, title: d.title, status: d.status, downloadable: d.public })),
+    note: 'Reviewing documents is not a legal certification of title. Do your own legal search before paying. Progress is reported by the developer unless marked independently verified.' });
+});
 /** Public inventory for buyers (and the plot map): availability only, never other buyers' details. */
 r.get('/public/projects/:id/units', async (req, res) => {
   const { data: p } = await db.from('dev_projects').select('id, name, published, verification_status, reservation_fee_kobo, refund_policy, reservation_hours, frozen_reservations').eq('id', uuid.parse(req.params.id)).maybeSingle();
