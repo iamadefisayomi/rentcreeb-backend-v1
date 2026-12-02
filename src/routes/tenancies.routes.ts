@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { db, unwrap } from '../lib/supabase';
+import { teamAccess } from '../services/teams';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { kobo, phoneSchema, uuid } from '../lib/common';
 import { sendSms } from '../lib/sms';
@@ -20,10 +21,11 @@ const today = () => new Date().toISOString().slice(0, 10);
 async function getTenancy(id: string, userId: string) {
   const { data } = await db.from('tenancies').select(TENANCY_SELECT).eq('id', id).maybeSingle();
   if (!data) throw notFound('Tenancy not found');
-  if (![(data as any).landlord_id, (data as any).tenant_id].includes(userId)) throw forbidden();
+  if (![(data as any).landlord_id, (data as any).tenant_id].includes(userId) && !(await teamAccess(userId, (data as any).landlord_id, 'tenancies'))) throw forbidden();
   return data as any;
 }
-const mustManage = (t: any, userId: string) => { if (t.landlord_id !== userId) throw forbidden(); };
+/** The landlord, or a team member with the tenancies permission (migration 049). */
+const mustManage = async (t: any, userId: string) => { if (t.landlord_id !== userId && !(await teamAccess(userId, t.landlord_id, 'tenancies'))) throw forbidden(); };
 const channelEnum = z.enum(['in_app', 'sms', 'email']);
 
 /**
@@ -141,9 +143,11 @@ r.delete('/renewals/:renewalId', requireRole(...MANAGERS), async (req, res) => {
  * ?state=active|overdue|expiring|vacating|invited|ended  ?q=search  ?propertyId=
  */
 r.get('/', async (req, res) => {
-  const f = z.object({ state: z.enum(['active', 'overdue', 'expiring', 'vacating', 'invited', 'ended']).optional(), q: z.string().optional(), propertyId: uuid.optional() }).parse(req.query);
-  const col = req.user.role === 'tenant' ? 'tenant_id' : 'landlord_id';
-  let q = db.from('tenancies').select(TENANCY_SELECT).eq(col, req.user.id).order('created_at', { ascending: false });
+  const f = z.object({ state: z.enum(['active', 'overdue', 'expiring', 'vacating', 'invited', 'ended']).optional(), q: z.string().optional(), propertyId: uuid.optional(), owner: uuid.optional() }).parse(req.query);
+  // Team view: a member with the tenancies permission lists the owner's tenancies.
+  if (f.owner && f.owner !== req.user.id && !(await teamAccess(req.user.id, f.owner, 'tenancies'))) throw forbidden('You need the tenants permission on this team');
+  const col = f.owner ? 'landlord_id' : req.user.role === 'tenant' ? 'tenant_id' : 'landlord_id';
+  let q = db.from('tenancies').select(TENANCY_SELECT).eq(col, f.owner ?? req.user.id).order('created_at', { ascending: false });
   if (f.propertyId) q = q.eq('property_id', f.propertyId);
   const rows = ((await q).data ?? []) as any[];
   const views = rows.map((t) => ({ ...t, rent_payments: undefined, lease_renewals: undefined, rent_reminders: undefined, view: tenancyView(t) }));
@@ -159,7 +163,7 @@ r.get('/', async (req, res) => {
 /** Documents the tenant chose to share with the landlord of this tenancy. */
 r.get('/:id/documents', async (req, res) => {
   const t = await getTenancy(String(req.params.id), req.user.id);
-  mustManage(t, req.user.id);
+  await mustManage(t, req.user.id);
   const { data, error } = await db.from('user_documents').select('id, title, category, mime_type, size_bytes, created_at')
     .eq('tenancy_id', t.id).eq('shared_with_landlord', true).order('created_at', { ascending: false });
   res.json({ documents: error ? [] : data }); // empty before migration 012
@@ -177,7 +181,7 @@ r.get('/:id', async (req, res) => {
 
 r.patch('/:id', requireRole(...MANAGERS), async (req, res) => {
   const t = await getTenancy(String(req.params.id), req.user.id);
-  mustManage(t, req.user.id);
+  await mustManage(t, req.user.id);
   const b = z.object({
     leaseEnd: z.string().date().optional(), status: z.enum(['active', 'ended']).optional(), unitLabel: z.string().optional(),
     emergencyContactName: z.string().max(120).optional(), emergencyContactPhone: z.string().max(30).optional(),
@@ -199,7 +203,7 @@ r.patch('/:id', requireRole(...MANAGERS), async (req, res) => {
  */
 r.post('/:id/record-payment', requireRole(...MANAGERS), async (req, res) => {
   const t = await getTenancy(String(req.params.id), req.user.id);
-  mustManage(t, req.user.id);
+  await mustManage(t, req.user.id);
   const b = z.object({
     rentPaymentId: uuid.optional(), amountKobo: kobo,
     paidOn: z.string().date().refine((d) => d <= today(), 'Payment date can’t be in the future'),
@@ -220,7 +224,7 @@ r.post('/:id/record-payment', requireRole(...MANAGERS), async (req, res) => {
 /** Landlord sends the tenant a renewal to sign (accept) in the app. */
 r.post('/:id/renewals', requireRole(...MANAGERS), async (req, res) => {
   const t = await getTenancy(String(req.params.id), req.user.id);
-  mustManage(t, req.user.id);
+  await mustManage(t, req.user.id);
   if (t.status !== 'active' || t.terminates_on) throw badRequest('Only active leases without a termination notice can be renewed', 'BAD_STATE');
   if (!t.tenant_id) throw badRequest('The tenant hasn’t joined RentCreeb yet, so they can’t sign a renewal', 'TENANT_NOT_JOINED');
   const b = z.object({ newLeaseEnd: z.string().date(), newRentKobo: kobo }).parse(req.body);
@@ -237,7 +241,7 @@ r.post('/:id/renewals', requireRole(...MANAGERS), async (req, res) => {
 /** Landlord gives notice to end the lease. The tenancy ends automatically on `terminates_on` (scheduler). */
 r.post('/:id/terminate', requireRole(...MANAGERS), async (req, res) => {
   const t = await getTenancy(String(req.params.id), req.user.id);
-  mustManage(t, req.user.id);
+  await mustManage(t, req.user.id);
   if (t.status !== 'active') throw badRequest('This lease has already ended', 'BAD_STATE');
   if (t.terminates_on) throw conflict('Notice has already been given on this lease', 'NOTICE_GIVEN');
   const b = z.object({

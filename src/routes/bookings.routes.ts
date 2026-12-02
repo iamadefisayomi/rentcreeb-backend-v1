@@ -3,6 +3,7 @@ import { ensureConversation } from '../services/conversations';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { db, unwrap } from '../lib/supabase';
+import { teamAccess } from '../services/teams';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { pct, uuid } from '../lib/common';
 import { issueOtp, verifyOtp } from '../lib/otp';
@@ -23,9 +24,11 @@ const SELECT = '*, properties(id, title, address, area, price_kobo, property_med
 async function getBooking(id: string, userId: string) {
   const { data } = await db.from('bookings').select(SELECT).eq('id', id).maybeSingle();
   if (!data) throw notFound('Booking not found');
-  if (![data.tenant_id, data.host_id].includes(userId)) throw forbidden();
+  if (![data.tenant_id, data.host_id].includes(userId) && !(await teamAccess(userId, data.host_id, 'bookings'))) throw forbidden();
   return data as any;
 }
+/** The host, or a team member with the bookings permission (migration 049). */
+const actsAsHost = async (b: any, userId: string) => b.host_id === userId || (b.tenant_id !== userId && (await teamAccess(userId, b.host_id, 'bookings')));
 
 /** Step 5–6: create booking + start Paystack payment. Requires NIN verification. */
 r.post('/', requireRole('tenant'), requireVerified, async (req, res) => {
@@ -54,8 +57,11 @@ r.post('/', requireRole('tenant'), requireVerified, async (req, res) => {
 });
 
 r.get('/', async (req, res) => {
-  const { status } = z.object({ status: z.string().optional() }).parse(req.query);
-  let q = db.from('bookings').select(SELECT).or(`tenant_id.eq.${req.user.id},host_id.eq.${req.user.id}`).order('scheduled_at', { ascending: false });
+  const { status, host } = z.object({ status: z.string().optional(), host: uuid.optional() }).parse(req.query);
+  // Team view: a member with the bookings permission lists the owner's inspection bookings.
+  if (host && host !== req.user.id && !(await teamAccess(req.user.id, host, 'bookings'))) throw forbidden('You need the bookings permission on this team');
+  let q = host ? db.from('bookings').select(SELECT).eq('host_id', host).order('scheduled_at', { ascending: false })
+    : db.from('bookings').select(SELECT).or(`tenant_id.eq.${req.user.id},host_id.eq.${req.user.id}`).order('scheduled_at', { ascending: false });
   if (status) q = q.in('status', status.split(','));
   res.json({ bookings: (await q).data });
 });
@@ -131,7 +137,7 @@ r.post('/:id/inspection-code', async (req, res) => {
 r.post('/:id/validate-inspection', requireRole('agent', 'landlord', 'estate_manager'), async (req, res) => {
   const { code } = z.object({ code: z.string().length(6) }).parse(req.body);
   const b = await getBooking(String(req.params.id), req.user.id);
-  if (b.host_id !== req.user.id) throw forbidden();
+  if (!(await actsAsHost(b, req.user.id))) throw forbidden();
   if (b.status !== 'confirmed') throw badRequest('Booking is not confirmed', 'BAD_STATE');
   await verifyOtp({ purpose: 'booking_inspection', bookingId: b.id }, code);
 
@@ -153,7 +159,7 @@ r.post('/:id/complete-virtual', async (req, res) => {
   if (b.mode !== 'virtual') throw badRequest('This is an in-person inspection: use the inspection code at the property', 'NOT_VIRTUAL');
   if (b.status !== 'confirmed') throw badRequest('Booking is not confirmed', 'BAD_STATE');
   if (new Date(b.scheduled_at).getTime() - Date.now() > 30 * 60_000) throw badRequest('The virtual inspection has not started yet', 'TOO_EARLY');
-  if (req.user.id === b.host_id) {
+  if (await actsAsHost(b, req.user.id)) {
     const { data: conv } = await db.from('conversations').select('id').eq('context_type', 'booking').eq('context_id', b.id).limit(1).maybeSingle();
     const { data: calls } = conv ? await db.from('calls').select('answered_at, ended_at').eq('conversation_id', conv.id).eq('kind', 'video').not('answered_at', 'is', null) : { data: [] as any[] };
     const longest = Math.max(0, ...(calls ?? []).map((c: any) => (Date.parse(c.ended_at ?? new Date().toISOString()) - Date.parse(c.answered_at)) / 1000));
@@ -198,7 +204,7 @@ r.post('/:id/cancel', requireRole('tenant'), async (req, res) => {
 r.post('/:id/decline', requireRole('agent', 'landlord', 'estate_manager'), async (req, res) => {
   const { reason } = z.object({ reason: z.string().optional() }).parse(req.body ?? {});
   const b = await getBooking(String(req.params.id), req.user.id);
-  if (b.host_id !== req.user.id) throw forbidden();
+  if (!(await actsAsHost(b, req.user.id))) throw forbidden();
   res.json(await cancel(b, 'host', reason));
 });
 

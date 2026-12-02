@@ -31,6 +31,9 @@ export const audienceFor = (role: string): Audience | null =>
 /** Who may buy plans of an audience. */
 export const canBuy = (role: string, audience: Audience) =>
   audience === 'host' ? ['agent', 'landlord', 'estate_manager'].includes(role) : audienceFor(role) === audience;
+/** Any role the person holds (migration 049), not only the active one: a landlord in tenant mode still owns their landlord plan. */
+export const canBuyHeld = (p: { role: string; roles?: string[] | null }, audience: Audience) =>
+  [p.role, ...(p.roles ?? [])].some((r) => canBuy(r, audience));
 
 /** Yearly billing = 10 × the monthly price (two months free) unless the plan sets its own yearly price. */
 export const yearlyPrice = (monthlyKobo: number) => monthlyKobo * 10;

@@ -6,7 +6,7 @@ import { badRequest, forbidden, notFound } from '../lib/errors';
 import { authenticate, requireVerified } from '../middleware/auth';
 import { createPayment } from '../services/payments';
 import { isWebUrl } from '../lib/webAuth';
-import { AUDIENCES, audienceFor, canBuy, entitlements, extraUnitsPrice, planFeatures, priceFor, quote, type Audience, type Plan } from '../services/plans';
+import { AUDIENCES, audienceFor, canBuy, canBuyHeld, entitlements, extraUnitsPrice, planFeatures, priceFor, quote, type Audience, type Plan } from '../services/plans';
 
 export { yearlyPrice } from '../services/plans';
 
@@ -49,7 +49,7 @@ r.get('/plans', async (req, res) => {
 /** The user's plan for an audience (paid or free), what it allows right now, and their usage. */
 r.get('/current', authenticate, async (req, res) => {
   const audience = audienceOf(req.query, req.user.role);
-  if (!canBuy(req.user.role, audience)) throw forbidden('This plan type is not available for your account');
+  if (!canBuyHeld(req.user as any, audience)) throw forbidden('This plan type is not available for your account');
   const [{ data }, ent] = await Promise.all([
     db.from('subscriptions').select('*, subscription_plans!inner(*)').eq('agent_id', req.user.id).eq('subscription_plans.audience', audience).in('status', ['active', 'expired'])
       .order('expires_at', { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
@@ -64,9 +64,9 @@ r.get('/current', authenticate, async (req, res) => {
 });
 
 const buyBody = z.object({ planId: uuid, billing: BILLING, extraUnits: z.number().int().min(0).max(5000).default(0) });
-async function buyable(userRole: string, planId: string, extraUnits: number) {
+async function buyable(user: { role: string; roles?: string[] | null }, planId: string, extraUnits: number) {
   const plan = await activePlan(planId);
-  if (!canBuy(userRole, plan.audience)) throw forbidden('This plan is not available for your account type');
+  if (!canBuyHeld(user, plan.audience)) throw forbidden('This plan is not available for your account type');
   if (plan.contact_sales) throw badRequest('This plan is arranged with our team. Contact RentCreeb to set it up.', 'CONTACT_SALES');
   if (Number(plan.price_kobo) === 0) throw badRequest('The free plan is already yours. Nothing to pay.', 'FREE_PLAN');
   if (extraUnits && !plan.limits?.extraUnitKobo) throw badRequest('This plan has no extra units', 'NO_EXTRA_UNITS');
@@ -76,7 +76,7 @@ async function buyable(userRole: string, planId: string, extraUnits: number) {
 /** Price and dates before paying: new plan, renewal (time is added) or plan change (unused value carried over). */
 r.post('/quote', authenticate, async (req, res) => {
   const b = buyBody.parse(req.body);
-  const plan = await buyable(req.user.role, b.planId, b.extraUnits);
+  const plan = await buyable(req.user as any, b.planId, b.extraUnits);
   const q = await quote(req.user.id, plan, b.billing, b.extraUnits);
   res.json({ quote: { kind: q.kind, amountKobo: q.amountKobo, planKobo: priceFor(plan, b.billing), extraUnitsKobo: extraUnitsPrice(plan, b.extraUnits, b.billing),
     days: q.days, carriedDays: q.carriedDays, startsAt: q.startsAt, expiresAt: q.expiresAt,
@@ -86,7 +86,7 @@ r.post('/quote', authenticate, async (req, res) => {
 /** Pay via Paystack → webhook activates the plan (services/plans.activateSubscription). */
 r.post('/checkout', authenticate, requireVerified, async (req, res) => {
   const b = buyBody.extend({ callbackUrl: z.string().max(500).refine(isWebUrl, 'Unsupported callback URL').optional() }).parse(req.body);
-  const plan = await buyable(req.user.role, b.planId, b.extraUnits);
+  const plan = await buyable(req.user as any, b.planId, b.extraUnits);
   const amount = priceFor(plan, b.billing) + extraUnitsPrice(plan, b.extraUnits, b.billing);
   // Old unpaid checkouts for the same audience are dropped so the history stays clean (a paid one is never pending).
   const { data: stale } = await db.from('subscriptions').select('id, subscription_plans!inner(audience)').eq('agent_id', req.user.id).eq('status', 'pending').eq('subscription_plans.audience', plan.audience);

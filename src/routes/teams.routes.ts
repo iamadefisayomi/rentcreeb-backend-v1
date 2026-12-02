@@ -6,7 +6,7 @@ import { badRequest, forbidden, notFound } from '../lib/errors';
 import { authenticate } from '../middleware/auth';
 import { notify } from '../services/notify';
 import { sendEmail } from '../lib/email';
-import { entitlements } from '../services/plans';
+import { entitlements, audienceFor } from '../services/plans';
 import { PERMISSIONS } from '../services/teams';
 
 /**
@@ -21,8 +21,11 @@ const PERM = z.array(z.enum(PERMISSIONS as [string, ...string[]])).min(1).max(4)
 const name = (p: any) => [p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.email || 'RentCreeb user';
 const PERSON = 'id, first_name, last_name, avatar_url, email, phone, role';
 
-async function seatInfo(user: { id: string; role: string }, teamId: string | null) {
-  const ent = await entitlements(user);
+/** The role whose plan sets the seats: the active role if it can own a team, else the first business role held. */
+const businessRole = (u: { role: string; roles?: string[] | null }) => (OWNER_ROLES.includes(u.role) ? u.role : (u.roles ?? []).find((r) => OWNER_ROLES.includes(r)) ?? null);
+async function seatInfo(user: { id: string; role: string; roles?: string[] | null }, teamId: string | null) {
+  const role = businessRole(user) ?? user.role;
+  const ent = await entitlements({ id: user.id, role }, audienceFor(role));
   const limit = ent.limits.seats; // null = unlimited; owner counts as one seat
   const { count } = teamId ? await db.from('team_members').select('id', { count: 'exact', head: true }).eq('team_id', teamId).in('status', ['invited', 'active']) : { count: 0 };
   return { used: 1 + (count ?? 0), limit, plan: ent.plan?.name ?? 'Free' };
@@ -44,7 +47,7 @@ r.get('/mine', async (req, res) => {
     db.from('team_members').select(`id, status, permissions, created_at, teams!inner(id, name, owner:profiles!teams_owner_id_fkey(${PERSON}))`).eq('user_id', req.user.id).in('status', ['invited', 'active']),
   ]);
   res.json({
-    team, seats: OWNER_ROLES.includes(req.user.role) ? await seatInfo(req.user, team?.id ?? null) : null,
+    team, seats: businessRole(req.user as any) ? await seatInfo(req.user as any, team?.id ?? null) : null,
     members: (members.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, name: m.member ? name(m.member) : m.invite_email ?? m.invite_phone, avatarUrl: m.member?.avatar_url ?? null, contact: m.invite_email ?? m.invite_phone ?? m.member?.email ?? null, joinedAt: m.joined_at })),
     memberships: (mine.data ?? []).map((m: any) => ({ id: m.id, status: m.status, permissions: m.permissions, teamName: m.teams?.name, owner: m.teams?.owner ? { id: m.teams.owner.id, name: name(m.teams.owner), avatarUrl: m.teams.owner.avatar_url, role: m.teams.owner.role } : null })),
   });
@@ -59,7 +62,7 @@ r.patch('/mine', async (req, res) => {
 
 /** Invite by email or phone (an existing account is notified now; otherwise the invite waits for them to sign up). */
 r.post('/members', async (req, res) => {
-  if (!OWNER_ROLES.includes(req.user.role)) throw forbidden('Teams are for agents, landlords, property managers and developers');
+  if (!businessRole(req.user as any)) throw forbidden('Teams are for agents, landlords, property managers and developers');
   const b = z.object({ email: z.string().trim().email().max(200).optional(), phone: z.string().trim().max(20).optional(), permissions: PERM }).refine((x) => x.email || x.phone, 'Enter an email or phone number').parse(req.body);
   const team = await ownTeam(req.user.id, true, `${name(req.user)}'s team`);
   const seats = await seatInfo(req.user, team.id);
