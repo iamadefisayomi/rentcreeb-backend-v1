@@ -443,6 +443,7 @@ r.post('/leases/:id/upload-signed', ...U, async (req, res) => {
   const { path } = z.object({ path: z.string().startsWith(`user-docs/${req.user.id}/`).max(500) }).parse(req.body);
   const { l } = await leaseFor(String(req.params.id), req.user.id);
   if (!['draft', 'sent', 'declined'].includes(l.status)) throw badRequest('This agreement is already signed or void', 'BAD_STATE');
+  if (l.status === 'draft' && req.user.id !== l.tenancies.landlord_id) throw notFound('Agreement not found');
   await db.from('lease_agreements').update({ sign_method: 'upload', signed_copy_path: path, signed_copy_by: req.user.id, signed_copy_at: new Date().toISOString(), signed_copy_confirmed_at: null,
     status: 'sent', updated_at: new Date().toISOString() }).eq('id', l.id);
   const other = req.user.id === l.tenancies.landlord_id ? l.tenancies.tenant_id : l.tenancies.landlord_id;
