@@ -36,6 +36,18 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', /^\/disputes$/],
   ['GET', /^\/reviews\/flagged$/],
   ['POST', new RegExp(`^/job-reviews/${ID}/moderate$`)],
+  // Agent OS (migration 052): verification, status, duplicates, offer proofs, collaboration view (no commission money outcomes)
+  ['GET', /^\/agents$/],
+  ['POST', new RegExp(`^/agents/${ID}/(professional|status)$`)],
+  ['GET', /^\/agent-credentials$/],
+  ['GET', new RegExp(`^/agent-credentials/${ID}/url$`)],
+  ['POST', new RegExp(`^/agent-credentials/${ID}/decision$`)],
+  ['GET', /^\/property-duplicates$/],
+  ['POST', new RegExp(`^/property-duplicates/${ID}/(dismiss|confirm)$`)],
+  ['GET', /^\/offer-proofs$/],
+  ['GET', new RegExp(`^/offer-proofs/${ID}/url$`)],
+  ['POST', new RegExp(`^/offer-proofs/${ID}/(reviewed|rejected)$`)],
+  ['GET', /^\/collaborations$/],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],

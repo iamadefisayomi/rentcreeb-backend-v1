@@ -11,7 +11,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test:security": "tsx --test tests/security.test.ts",
-    "test:artisan": "tsx --test tests/artisan-market.test.ts"
+    "test:artisan": "tsx --test tests/artisan-market.test.ts",
+    "test:agent": "tsx --test tests/agent-os.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

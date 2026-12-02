@@ -28,6 +28,12 @@ const LIVE = ['approved', 'paused', 'unlisted'];
 const PROPERTY_STATUSES = ['unlisted', 'pending', 'approved', 'rejected', 'rented', 'archived'] as const;
 
 async function decideProperty(req: Request, id: string, approve: boolean, reason?: string) {
+  // Agent OS (§3.5): an agent's identity is not authority to market a property. Require authority evidence first.
+  if (approve) {
+    const { data: cur } = await db.from('properties').select('authority_status, owner:profiles!properties_owner_id_fkey(role)').eq('id', id).maybeSingle();
+    if (cur && (cur as any).owner?.role === 'agent' && (!cur.authority_status || cur.authority_status === 'none' || cur.authority_status === 'rejected'))
+      throw badRequest('This agent listing has no authority evidence (mandate, appointment letter or owner authorisation). Ask the agent to upload it, then approve.', 'AUTHORITY_REQUIRED');
+  }
   const p = unwrapMaybe(await db.from('properties').update(approve
     ? { status: 'approved', is_verified: true, rejection_reason: null, updated_at: new Date().toISOString() }
     : { status: 'rejected', rejection_reason: reason ?? 'Does not meet listing requirements', updated_at: new Date().toISOString() })

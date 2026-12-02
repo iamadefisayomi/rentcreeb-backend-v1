@@ -179,6 +179,11 @@ export async function reviewListing(propertyId: string, opts: { apply: boolean }
     if (review.ai.photos.some((x) => !x.ok)) review.reasons.push('AI questioned one or more photos');
   }
   if (!settings.listingAutoApprove) review.reasons.push('Auto-approval is switched off');
+  // Agent OS (§3.5): agent listings need authority evidence before anyone (or anything) approves them.
+  if (opts.apply) {
+    const { data: own } = await db.from('properties').select('authority_status, owner:profiles!properties_owner_id_fkey(role)').eq('id', p.id).maybeSingle();
+    if ((own as any)?.owner?.role === 'agent' && (!own?.authority_status || ['none', 'rejected'].includes(own.authority_status))) review.reasons.push('Agent listing has no authority evidence yet');
+  }
 
   let approved = false;
   if (opts.apply && p.status === 'pending' && review.decision !== 'error' && review.reasons.length === 0) {

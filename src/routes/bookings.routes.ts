@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../config/env';
 import { db, unwrap } from '../lib/supabase';
 import { teamAccess } from '../services/teams';
+import { leadFromEnquiry } from '../services/agentOS';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { pct, uuid } from '../lib/common';
 import { issueOtp, verifyOtp } from '../lib/otp';
@@ -53,6 +54,7 @@ r.post('/', requireRole('tenant'), requireVerified, async (req, res) => {
     ...(mode === 'virtual' ? { mode } : {}), // only sent when used, so in-person booking works before migration 022
   }).select().single());
   const payment = await createPayment(req.user, 'inspection', amount, { booking_id: booking.id }, { callbackUrl });
+  void leadFromEnquiry({ propertyId, customerId: req.user.id, source: 'inspection' }).then((leadId) => leadId && db.from('bookings').update({ lead_id: leadId }).eq('id', booking.id).then(() => null, () => null));
   res.status(201).json({ booking, payment });
 });
 

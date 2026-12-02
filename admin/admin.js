@@ -209,16 +209,16 @@
   // ───────── shell ─────────
   var NAV = [
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
-    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'],
+    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -226,6 +226,8 @@
   var ALL_NAV = []; NAV.forEach(function (g) { ALL_NAV = ALL_NAV.concat(g[1]); });
   // Line icons (24×24, stroke) for the sidebar and controls.
   var ICON_PATHS = {
+    'agent-queue': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
+    'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
@@ -2101,6 +2103,120 @@
           act(c.id ? api('/admin/academy/' + c.id, { method: 'PATCH', body: body }) : post('/admin/academy', body), 'Course saved'); }); };
       on('course-new', function () { cform(); });
       bind('[data-course]', function (id) { cform(rows.filter(function (x) { return x.id === id; })[0]); });
+    }).catch(fail);
+  };
+
+
+  // ───────── Agent OS (migration 052) ─────────
+  /** Everyday agent moderation (managers too): professional profiles, credentials, duplicate listings, owner-acceptance proofs, collaboration disputes. */
+  PAGES['agent-queue'] = function (r) {
+    var tab = r.q.tab || 'profiles';
+    shell('agent-queue', 'Agent reviews', 'A verified agent is not a verified property: listing authority is reviewed per listing (Trust reviews). Here: agents’ professional profiles, credentials, possible duplicate listings and uploaded owner acceptances.');
+    var head = tabs([['profiles', 'Professional profiles'], ['credentials', 'Credentials'], ['duplicates', 'Duplicate listings'], ['proofs', 'Owner acceptances'], ['collabs', 'Collaboration disputes']], tab, function (t) { return '/agent-queue?tab=' + t; });
+    if (tab === 'profiles') return api('/admin/agents?status=' + (r.q.status || 'submitted')).then(function (j) {
+      var list = j.agents || [];
+      view(head + tabs([['submitted', 'Waiting'], ['verified', 'Verified'], ['rejected', 'Sent back'], ['suspended', 'Restricted / suspended'], ['all', 'All']], r.q.status || 'submitted', function (t) { return '/agent-queue?tab=profiles&status=' + t; }) +
+        (list.length ? list.map(function (a) {
+          var p = a.p || {};
+          return '<div class="card stack"><div class="row between"><div><h3>' + userLink(p) + '</h3><div class="faint">' + esc(a.account_type) + ' · ' + esc(a.title || '') + '</div></div><div class="row">' + (p.nin_verified ? badge('NIN verified', 'ok') : badge('NIN not verified', 'bad')) + statusBadge(a.professional_status) + (a.account_status !== 'active' ? badge(a.account_status, 'bad') : '') + '</div></div>' +
+            kv([['Experience', esc(a.years_experience == null ? '—' : a.years_experience + ' years')], ['Specialisations', esc((a.specializations || []).join(', ') || '—')], ['Areas', esc((a.service_areas || []).join(', ') || '—')],
+              ['Previous agencies', esc(a.previous_agencies || '—')], ['Qualifications', esc(a.qualifications || '—')], ['Associations', esc(a.associations || '—')], ['Level', esc(a.level)]]) +
+            '<div class="row">' + (a.professional_status === 'submitted' ? '<button class="btn ghost-danger" data-pno="' + esc(a.user_id) + '">Send back</button><button class="btn ok" data-pok="' + esc(a.user_id) + '">Verify profile</button>' : '') +
+            '<button class="btn" data-astat="' + esc(a.user_id) + '">Account status</button></div></div>';
+        }).join('') : section('Agents', '<p class="faint">Nothing here.</p>')));
+      bind('[data-pok]', function (id) { act(post('/admin/agents/' + id + '/professional', { approve: true }), 'Profile verified'); });
+      bind('[data-pno]', function (id) { reason('Send profile back', 'What needs fixing? (sent to the agent)').then(function (m) { if (m) act(post('/admin/agents/' + id + '/professional', { approve: false, reason: m.reason }), 'Sent back'); }); });
+      bind('[data-astat]', function (id) {
+        form({ title: 'Agent account status', body: 'Restricted, under-review or suspended agents keep access to their records, leads and earned commissions. Everything is audited.', fields: [
+          { name: 'status', label: 'Status', type: 'select', value: 'active', options: [['active', 'Active'], ['restricted', 'Restricted'], ['under_review', 'Under review'], ['suspended', 'Suspended']] },
+          { name: 'reason', label: 'Reason (sent to the agent, kept in the audit log)', type: 'textarea', required: true, min: 3 }], confirm: 'Save' })
+          .then(function (v) { if (v) act(post('/admin/agents/' + id + '/status', { status: v.status, reason: v.reason }), 'Status saved'); });
+      });
+    }).catch(fail);
+    if (tab === 'credentials') return api('/admin/agent-credentials?status=' + (r.q.status || 'pending')).then(function (j) {
+      var list = j.credentials || [];
+      view(head + section('Credentials', '<p class="faint">Only verify a licence or membership you have confirmed with the issuer. Unverified ones never show publicly.</p>' + table(['Agent', 'Credential', 'Expires', 'Status', ''], list, function (c) {
+        return '<tr><td>' + userLink(c.agent) + '</td><td><b>' + esc(c.title) + '</b><div class="faint">' + esc(c.kind) + (c.issuer ? ' · ' + esc(c.issuer) : '') + (c.number ? ' · ' + esc(c.number) : '') + '</div></td><td class="num">' + esc(c.expires_on || '—') + '</td><td>' + statusBadge(c.status) +
+          '</td><td class="row">' + (c.storage_path ? '<button class="btn sm" data-gview="' + esc(c.id) + '">View</button>' : '') + (c.status === 'pending' ? '<button class="btn sm ok" data-gok="' + esc(c.id) + '">Verify</button><button class="btn sm ghost-danger" data-gno="' + esc(c.id) + '">Send back</button>' : '') + '</td></tr>';
+      }, 'Nothing waiting.')));
+      bind('[data-gview]', function (id) { api('/admin/agent-credentials/' + id + '/url').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-gok]', function (id) { act(post('/admin/agent-credentials/' + id + '/decision', { approve: true }), 'Verified'); });
+      bind('[data-gno]', function (id) { reason('Send back', 'What needs fixing?').then(function (m) { if (m) act(post('/admin/agent-credentials/' + id + '/decision', { approve: false, reason: m.reason }), 'Sent back'); }); });
+    }).catch(fail);
+    if (tab === 'duplicates') return api('/admin/property-duplicates').then(function (j) {
+      var list = j.duplicates || [];
+      view(head + section('Possible duplicates', '<p class="faint">Flagged by address, location, landlord contact and description. Nothing is merged automatically.</p>' + table(['Listing', 'Possible duplicate', 'Score', 'Why', ''], list, function (d) {
+        var a = d.a || {}, b = d.b || {};
+        return '<tr><td><a href="#/properties/' + esc(a.id) + '">' + esc(a.title) + '</a><div class="faint">' + esc(a.address || '') + '</div></td><td><a href="#/properties/' + esc(b.id) + '">' + esc(b.title) + '</a><div class="faint">' + esc(b.address || '') + (a.owner_id === b.owner_id ? ' · same owner' : '') + '</div></td><td class="num">' + esc(d.score) +
+          '</td><td>' + esc((d.reasons || []).join(', ')) + '</td><td class="row"><button class="btn sm" data-ddis="' + esc(d.id) + '">Not a duplicate</button><button class="btn sm ghost-danger" data-dcon="' + esc(d.id) + '">Duplicate</button></td></tr>';
+      }, 'No open duplicates.')));
+      bind('[data-ddis]', function (id) { act(post('/admin/property-duplicates/' + id + '/dismiss', {}), 'Dismissed'); });
+      bind('[data-dcon]', function (id) { act(post('/admin/property-duplicates/' + id + '/confirm', {}), 'Marked duplicate'); });
+    }).catch(fail);
+    if (tab === 'proofs') return api('/admin/offer-proofs').then(function (j) {
+      var list = j.offers || [];
+      view(head + section('Owner acceptances uploaded by agents', '<p class="faint">The owner isn’t on RentCreeb, so the agent uploaded their signed acceptance. Rejecting puts the deal into dispute.</p>' + table(['Property', 'Agent', 'Offer', 'Uploaded', ''], list, function (o) {
+        return '<tr><td>' + esc((o.properties || {}).title || '') + '</td><td>' + userLink(o.agent) + '</td><td class="num">' + naira(o.amount_kobo) + ' · ' + esc(o.kind) + '</td><td class="num">' + ago(o.decided_at) +
+          '</td><td class="row"><button class="btn sm" data-oview="' + esc(o.id) + '">View</button><button class="btn sm ok" data-ook="' + esc(o.id) + '">Looks right</button><button class="btn sm ghost-danger" data-ono="' + esc(o.id) + '">Reject</button></td></tr>';
+      }, 'Nothing waiting.')));
+      bind('[data-oview]', function (id) { api('/admin/offer-proofs/' + id + '/url').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-ook]', function (id) { act(post('/admin/offer-proofs/' + id + '/reviewed', {}), 'Marked reviewed'); });
+      bind('[data-ono]', function (id) { reason('Reject owner acceptance', 'What is wrong with it?').then(function (m) { if (m) act(post('/admin/offer-proofs/' + id + '/rejected', { note: m.reason }), 'Rejected'); }); });
+    }).catch(fail);
+    return api('/admin/collaborations?status=disputed').then(function (j) {
+      var list = j.collaborations || [];
+      view(head + section('Collaboration disputes', table(['Agents', 'Type', 'Property', 'Terms', 'Reason', ''], list, function (c) {
+        return '<tr><td>' + userLink(c.initiator) + ' & ' + userLink(c.partner) + '</td><td>' + esc(String(c.kind).replace(/_/g, ' ')) + '</td><td>' + esc((c.properties || {}).title || '—') + '</td><td class="faint">' + esc((c.initiator_pct != null ? c.initiator_pct + '/' + c.partner_pct + '% · ' : '') + (c.terms || '')) +
+          '</td><td>' + esc(c.cancelled_reason || '') + '</td><td>' + (canSee('agent-market') ? '<button class="btn sm ok" data-cres="' + esc(c.id) + '">Decide</button>' : '') + '</td></tr>';
+      }, 'No collaboration disputes.')));
+      bind('[data-cres]', function (id) { form({ title: 'Decide collaboration dispute', fields: [{ name: 'status', label: 'Outcome', type: 'select', value: 'accepted', options: [['accepted', 'Agreement stands'], ['completed', 'Completed as agreed'], ['cancelled', 'Cancelled']] }, { name: 'note', label: 'Decision (sent to both agents)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide' })
+        .then(function (v) { if (v) act(post('/admin/collaborations/' + id + '/resolve', { status: v.status, note: v.note }), 'Decided'); }); });
+    }).catch(fail);
+  };
+
+  /** Agent marketplace health and money: KPIs, commission disputes (money outcomes), awards. Full admins only. */
+  PAGES['agent-market'] = function (r) {
+    var tab = r.q.tab || 'kpis';
+    shell('agent-market', 'Agent OS', 'The five metrics that matter: verified inventory, qualified leads, inspection-to-offer conversion, completed deals and repeat customers. Commission disputes and awards are here too.');
+    var head = tabs([['kpis', 'KPIs'], ['commissions', 'Commission disputes'], ['awards', 'Awards']], tab, function (t) { return '/agent-market?tab=' + t; });
+    if (tab === 'kpis') { var days = Number(r.q.days || 30); return api('/admin/agent-kpis?days=' + days).then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); }; var pct = function (v) { return v == null ? '–' : esc(v) + '%'; };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      view(head + tabs([['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', '12 months']], String(days), function (t) { return '/agent-market?tab=kpis&days=' + t; }) +
+        block('The five that matter', [[n(k.top5.verifiedInventory), 'Verified inventory (authority on file)'], [n(k.top5.qualifiedLeads), 'Qualified leads'], [pct(k.top5.inspectionToOffer), 'Inspection → offer'], [n(k.top5.completedTransactions), 'Completed deals'], [pct(k.top5.repeatCustomerRate), 'Repeat customers']]) +
+        block('Agents', [[n(k.agents.total), 'Agent accounts'], [n(k.agents.verified), 'ID verified'], [n(k.agents.active), 'Active in period'], [n(k.agents.newRegistrations), 'New']]) +
+        block('Inventory', [[n(k.inventory.activeListings), 'Live agent listings'], [n(k.inventory.authorityOnFile), 'With authority'], [pct(k.inventory.availabilityRate), 'Confirmed available (30 days)']]) +
+        block('Demand', [[n(k.demand.listingViews), 'Listing views'], [n(k.demand.enquiries), 'Enquiries (leads)'], [k.demand.medianResponseMinutes == null ? '–' : esc(k.demand.medianResponseMinutes) + ' min', 'Median first response'], [n(k.demand.inspectionRequests), 'Inspections'], [pct(k.demand.attendanceRate), 'Attendance']]) +
+        block('Deals and money', [[n(k.deals.completed), 'Completed'], [naira(k.deals.valueKobo), 'Deal value'], [pct(k.deals.offerConversion), 'Lead → offer'], [naira(k.money.commissionKobo), 'Commission paid'], [naira(k.money.collectedByRentCreebKobo), 'Collected by RentCreeb'], [naira(k.money.subscriptionMrrKobo), 'Agent plan MRR'], [n(k.quality.commissionDisputes), 'Open commission disputes']]));
+    }).catch(fail); }
+    if (tab === 'commissions') return api('/admin/commissions?status=' + (r.q.status || 'disputed')).then(function (j) {
+      var list = j.commissions || [];
+      view(head + tabs([['disputed', 'Disputed'], ['funded', 'Held (funded)'], ['all', 'All']], r.q.status || 'disputed', function (t) { return '/agent-market?tab=commissions&status=' + t; }) +
+        (list.length ? list.map(function (c) {
+          var t = c.property_transactions || {};
+          var splits = (c.commission_splits || []).map(function (s) { return name(s.beneficiary || {}) + ' ' + esc(s.pct) + '% (' + naira(s.amount_kobo) + ')' + (s.accepted_at ? '' : ' · not accepted'); }).join('<br>');
+          return '<div class="card stack"><div class="row between"><div><h3>' + esc((t.properties || {}).title || 'Deal') + ' · ' + naira(c.total_kobo) + '</h3><div class="faint">' + esc(c.basis) + (c.rate_pct ? ' ' + esc(c.rate_pct) + '%' : '') + ' · paid by ' + esc(c.payer) + ' · ' + (c.settlement === 'rentcreeb' ? 'collected by RentCreeb' : 'paid privately') + '</div></div>' + statusBadge(c.status) + '</div>' +
+            kv([['Deal', esc(t.kind || '') + ' · ' + naira(t.agreed_amount_kobo || 0) + ' · ' + esc(t.status || '')], ['Splits', splits || '—'], ['Notes', esc(c.terms || '—')]]) +
+            (c.status === 'disputed' ? '<div class="row"><button class="btn sm" data-kre="' + esc(c.id) + '">Decide</button></div>' : '') + '</div>';
+        }).join('') : section('Commissions', '<p class="faint">Nothing here.</p>')));
+      bind('[data-kre]', function (id) {
+        form({ title: 'Decide commission dispute', body: 'Release pays every beneficiary their agreed share from the held money. Refund returns it to the payer. Reinstate puts the agreement back as it was.', fields: [
+          { name: 'outcome', label: 'Outcome', type: 'select', value: 'release', options: [['release', 'Release to agents'], ['refund', 'Full refund to payer'], ['partial_refund', 'Partial refund'], ['reinstate', 'Reinstate agreement']] },
+          { name: 'refund', label: 'Refund in naira (partial refund only)', type: 'number' }, { name: 'note', label: 'Decision and reasons (sent to everyone involved)', type: 'textarea', required: true, min: 5 }], confirm: 'Decide', danger: true })
+          .then(function (v) { if (v) act(post('/admin/commissions/' + id + '/resolve', { outcome: v.outcome, note: v.note, refundKobo: v.refund ? Math.round(Number(v.refund) * 100) : undefined }), 'Decided'); });
+      });
+    }).catch(fail);
+    return api('/admin/agent-awards').then(function (j) {
+      var AW = [['agent_of_the_month', 'Agent of the Month'], ['top_rental_agent', 'Top Rental Agent'], ['top_sales_agent', 'Top Sales Agent'], ['best_customer_experience', 'Best Customer Experience'], ['best_commercial_agent', 'Best Commercial Property Agent'],
+        ['most_reliable_agent', 'Most Reliable Agent'], ['top_agency', 'Top Performing Agency'], ['rising_agent', 'Rising Agent'], ['best_developer_partner', 'Best Developer Sales Partner'], ['highest_retention', 'Highest Customer Retention']];
+      view(head + section('Awards', '<p class="faint">Awards follow measured performance, never plan or advertising spend.</p>' + table(['Agent', 'Award', 'Period', 'Why', ''], j.awards || [], function (w) {
+        return '<tr><td>' + userLink(w.agent) + '</td><td>' + esc((AW.filter(function (a) { return a[0] === w.award; })[0] || [0, w.award])[1]) + '</td><td>' + esc(w.period) + '</td><td>' + esc(w.note || '') + '</td><td>' + (w.revoked_at ? badge('Revoked', 'grey') : '<button class="btn sm ghost-danger" data-awrev="' + esc(w.id) + '">Revoke</button>') + '</td></tr>';
+      }, 'No awards yet.') + '<div class="row"><button class="btn ok" id="agaward-new">Give an award</button></div>'));
+      on('agaward-new', function () { form({ title: 'Give an award', fields: [{ name: 'agentId', label: 'Agent user ID', required: true }, { name: 'award', label: 'Award', type: 'select', value: 'agent_of_the_month', options: AW },
+        { name: 'period', label: 'Period (YYYY-MM or YYYY)', required: true, value: new Date().toISOString().slice(0, 7) }, { name: 'note', label: 'Measured reason', type: 'textarea', required: true, min: 5 }], confirm: 'Give award' })
+        .then(function (v) { if (v) act(post('/admin/agent-awards', { agentId: v.agentId.trim(), award: v.award, period: v.period.trim(), note: v.note }), 'Award given'); }); });
+      bind('[data-awrev]', function (id) { reason('Revoke award', 'Why?').then(function (m) { if (m) act(post('/admin/agent-awards/' + id + '/revoke', { reason: m.reason }), 'Revoked'); }); });
     }).catch(fail);
   };
 

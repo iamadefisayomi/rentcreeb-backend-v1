@@ -17,6 +17,7 @@ import { onUtilityPayment } from './utilities';
 import { onShortletPaid } from './shortlets';
 import { jobFee } from './jobFees';
 import { issueInvoice } from './artisanDocs';
+import { onCommissionPaid } from './agentCommission';
 import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
 
@@ -48,7 +49,7 @@ export async function confirmPayment(reference: string) {
   if (!payment) return { status: 'success', payment: existing }; // another worker won the race
 
   const handlers: Record<string, (p: any) => Promise<void>> = {
-    inspection: onInspection, subscription: onSubscription, rent: onRent, rentsave: onRentSave, job_escrow: onJobEscrow, job_topup: onJobTopup, bill: settleBillPayment, utility: onUtilityPayment, wallet_topup: onWalletTopup,
+    inspection: onInspection, subscription: onSubscription, rent: onRent, rentsave: onRentSave, job_escrow: onJobEscrow, commission: onCommissionPaid, job_topup: onJobTopup, bill: settleBillPayment, utility: onUtilityPayment, wallet_topup: onWalletTopup,
     // Nothing to settle: the paid row itself is the credit that POST /verification/nin claims (see used_at, migration 035).
     nin_verification: async () => {},
     shortlet: onShortletPaid,

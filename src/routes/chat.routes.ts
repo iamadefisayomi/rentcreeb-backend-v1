@@ -10,6 +10,7 @@ import { logger } from '../lib/logger';
 import { isTyping, presenceOf, setTyping } from '../services/presence';
 import { PRIVACY_DEFAULTS } from './support.routes';
 import { ensureConversation } from '../services/conversations';
+import { leadFromEnquiry } from '../services/agentOS';
 import { SUPPORT_PERSON, onUserSupportMessage } from '../services/supportChat';
 import { removePhoneNumbers } from '../lib/webAuth';
 import { screenMessage } from '../services/scamGuard';
@@ -129,6 +130,8 @@ r.post('/open', async (req, res) => {
   }
   if (!other || other === me) throw badRequest('There is no one to message here', 'CHAT_LOCKED');
   const conv0 = await ensureConversation(b.contextType, b.contextId, me, other);
+  // Agent OS (migration 052): an enquiry on a listing becomes a lead for its owner.
+  if (b.contextType === 'property' && conv0) void leadFromEnquiry({ propertyId: b.contextId, customerId: me, source: 'listing' });
   if (!conv0) throw badRequest('Could not open this chat. Please try again from Messages.', 'CHAT_UNAVAILABLE');
   const { data: prof } = await db.from('profiles').select('id, first_name, last_name, avatar_url, nin_verified, role').eq('id', other).maybeSingle();
   const conv: any = { id: conv0.id, contextType: b.contextType, contextId: b.contextId, other: prof };

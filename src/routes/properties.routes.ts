@@ -15,6 +15,7 @@ import { ownerListingReport, queueIfPending, queueListingReview } from '../servi
 import { assertCapacity } from '../services/plans';
 import { alertPriceDrop } from '../services/listingInsights';
 import { teamAccess } from '../services/teams';
+import { hasAgentColumns } from '../services/agentOS';
 
 const r = Router();
 const LISTER_ROLES = ['agent', 'landlord', 'estate_manager'] as const;
@@ -180,6 +181,7 @@ r.get('/', async (req, res) => {
   const cols = q.withOwner === 'true' ? `${CARD}, owner:profiles!properties_owner_id_fkey(id, first_name, last_name, avatar_url, username, role, nin_verified, rating_avg)` : CARD;
   const webCols = await hasWebColumns();
   // Same filters for the results and for the sponsored slots.
+  const agentCols = await hasAgentColumns();
   const filter = (qb: any) => {
     if (term) qb = qb.or(`title.ilike.%${term}%,address.ilike.%${term}%,area.ilike.%${term}%`);
     if (q.area) qb = qb.ilike('area', `%${q.area}%`);
@@ -199,11 +201,14 @@ r.get('/', async (req, res) => {
     if (q.state) qb = qb.ilike('state', q.state.replace(/[%_]/g, ''));
     if (q.lga && webCols) qb = qb.ilike('web_details->>lga', q.lga.replace(/[%_]/g, ''));
     if (q.owner) qb = qb.eq('owner_id', q.owner);
+    // Agent OS (migration 052): listings not confirmed available for 44 days are paused, not shown.
+    if (agentCols) qb = qb.is('availability_paused_at', null);
     if (q.minLat !== undefined && q.maxLat !== undefined && q.minLng !== undefined && q.maxLng !== undefined)
       qb = qb.gte('lat', q.minLat).lte('lat', q.maxLat).gte('lng', q.minLng).lte('lng', q.maxLng);
     return qb;
   };
   let query = filter(db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved'));
+  void agentCols;
   query = q.sort === 'price_asc' ? query.order('price_kobo') : q.sort === 'price_desc' ? query.order('price_kobo', { ascending: false })
     : query.order('created_at', { ascending: q.sort === 'oldest' });
 

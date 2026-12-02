@@ -14,6 +14,7 @@ import { runPlanExpiryReminders } from '../services/plans';
 import { runShortletExpiry, runShortletReminders, runShortletSettlement } from '../services/shortlets';
 import { runPromotionExpiry } from '../services/promotions';
 import { runArtisanDaily, runArtisanHourly } from '../services/artisanCron';
+import { runAgentDaily, runAgentHourly } from '../services/agentCron';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -55,6 +56,9 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
   // credentials, warranties, satisfaction requests, contract visits and performance levels.
   cron.schedule('20 * * * *', () => { void runArtisanHourly(); });
   cron.schedule('0 6 * * *', () => { void runArtisanDaily(); });
+  // Agent OS (services/agentCron.ts, migration 052): hourly leads, viewings, offers, publishing, matches; daily 06:30 UTC availability, authority, collaborations, contacts, levels.
+  cron.schedule('40 * * * *', () => { void runAgentHourly(); });
+  cron.schedule('30 6 * * *', () => { void runAgentDaily(); });
 
   // Hourly: expire subscriptions (listings get hidden by the search query) and flag overdue rent.
   cron.schedule('0 * * * *', async () => {
