@@ -131,11 +131,14 @@ async function finish(c: any) {
   await db.from('user_campaigns').update({ status: sent ? 'sent' : 'failed', sent_count: sent, failed_count: failed, skipped_count: skipped, refunded_kobo: refunded, sent_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', c.id).in('status', ['sending']);
   void notify(c.sender_id, 'announcement', 'Campaign sent', `${sent} delivered${failed ? `, ${failed} failed` : ''}${skipped ? `, ${skipped} skipped` : ''}${refunded ? `. ₦${(refunded / 100).toLocaleString('en-NG')} credited back` : ''}.`, { campaignId: c.id });
 }
+let running = false;
 export async function runCampaigns() {
+  if (running) return; // a slow batch must never be picked up twice
+  running = true;
   try {
     await db.from('user_campaigns').update({ status: 'sending', updated_at: new Date().toISOString() }).eq('status', 'scheduled').lte('scheduled_at', new Date().toISOString());
     const { data } = await db.from('user_campaigns').select('*').eq('status', 'sending').order('created_at').limit(5);
     for (const c of data ?? []) await processCampaign(c);
-  } catch (e) { logger.warn({ err: e }, 'campaign runner failed'); }
+  } catch (e) { logger.warn({ err: e }, 'campaign runner failed'); } finally { running = false; }
 }
 export const channelReady = (channel: 'email' | 'sms') => (channel === 'email' ? emailEnabled() : !!(process.env.SMARTSMS_API_KEY || process.env.AT_API_KEY));

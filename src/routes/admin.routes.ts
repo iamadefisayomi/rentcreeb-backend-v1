@@ -9,6 +9,7 @@ import { mountArtisanMarket } from './admin/artisanMarket';
 import { mountAgentOS } from './admin/agentOS';
 import { mountTenantOS } from './admin/tenantOS';
 import { mountPropertyOS } from './admin/propertyOS';
+import { mountBusinessTools } from './admin/businessTools';
 import { mountMailing } from './admin/mailing';
 import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
@@ -43,6 +44,7 @@ mountArtisanMarket(r); // artisan marketplace (migration 051)
 mountAgentOS(r); // Agent OS (migration 052)
 mountTenantOS(r); // Tenant OS (migration 053)
 mountPropertyOS(r); // Property OS + Developer OS (migration 054)
+mountBusinessTools(r); // campaigns, imports, assistant, accounting usage (migration 055)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);

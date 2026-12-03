@@ -17,6 +17,7 @@ import { runArtisanDaily, runArtisanHourly } from '../services/artisanCron';
 import { runAgentDaily, runAgentHourly } from '../services/agentCron';
 import { runTenantDaily } from '../services/tenantCron';
 import { runPropertyDaily, runPropertyHourly } from '../services/propertyCron';
+import { runCampaigns } from '../services/campaigns';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -62,6 +63,7 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
   cron.schedule('40 * * * *', () => { void runAgentHourly(); });
   cron.schedule('30 6 * * *', () => { void runAgentDaily(); });
   cron.schedule('0 7 * * *', () => { void runTenantDaily(); }); // lease reminders, application + visitor pass expiry (053)
+  cron.schedule('* * * * *', () => { void runCampaigns(); }); // user email/SMS campaigns, 100 recipients a minute each (055)
   cron.schedule('15 * * * *', () => { void runPropertyHourly(); }); // reservation expiry (054)
   cron.schedule('30 7 * * *', () => { void runPropertyDaily(); }); // authorisations, auto tasks, instalments, statements (054)
 

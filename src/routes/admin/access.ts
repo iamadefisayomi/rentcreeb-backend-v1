@@ -58,6 +58,9 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', /^\/manager-profiles$/],
   ['POST', new RegExp(`^/manager-profiles/${ID}/decide$`)],
   ['GET', /^\/dev-projects$/],
+  // Business tools (migration 055): campaign and usage oversight (stopping a campaign refunds money, so full-admin)
+  ['GET', /^\/user-campaigns$/],
+  ['GET', /^\/business-tools\/usage$/],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],

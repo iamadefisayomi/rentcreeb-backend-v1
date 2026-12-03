@@ -42,6 +42,10 @@ import tenantRoutes from './routes/tenant.routes';
 import tenantLifeRoutes from './routes/tenantLife.routes';
 import propertyOSRoutes from './routes/propertyOS.routes';
 import devOSRoutes from './routes/devOS.routes';
+import campaignsRoutes from './routes/campaigns.routes';
+import accountingRoutes from './routes/accounting.routes';
+import importsRoutes from './routes/imports.routes';
+import copilotRoutes from './routes/copilot.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
 import webRoutes from './routes/web.routes';
@@ -160,6 +164,10 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/tenant', tenantRoutes); // Tenant OS (migration 053): profile, dashboard, discovery, applications, inspections, leases, AI
   v1.use('/tenant', tenantLifeRoutes); // move-out, deposits, households, estate, utility accounts, cases, checklists
   v1.use('/pm', propertyOSRoutes); // Property OS (054): landlords and managers on one property model + authorisations
+  v1.use('/campaigns', campaignsRoutes); // Business tools (055): email/SMS campaigns to people with a relationship, opt-outs, SMS from wallet
+  v1.use('/accounting', accountingRoutes); // journal, P&L, exports, QuickBooks/Xero sync (off until keys)
+  v1.use('/imports', importsRoutes); // bulk CSV/xlsx import with preview and undo
+  v1.use('/copilot', copilotRoutes); // role work assistant: answers, drafts, confirm-to-run actions
   v1.use('/devos', devOSRoutes); // Developer OS (054): inventory, reservations, sales, instalments, construction, handover
   v1.use('/artisan', artisanBizRoutes); // business tools + public search (migration 051), before /artisan/:id
   v1.use('/artisan', artisanRoutes);

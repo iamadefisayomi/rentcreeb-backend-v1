@@ -213,7 +213,7 @@
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
@@ -229,6 +229,7 @@
     'agent-queue': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
     'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
     'property-queue': 'M3 21h18M5 21V8l7-5 7 5v13M9 13h6M9 17h6',
+    'business-tools': 'M4 4h16v12H5.17L4 17.17V4zM8 8h8M8 12h5',
     'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
     'tenant-ops': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
@@ -2315,6 +2316,28 @@
   };
 
   /** Landlord / manager / developer ecosystem: KPIs and reservation disputes (money). Full admins. */
+  PAGES['business-tools'] = function (r) {
+    var tab = r.q.tab || 'campaigns';
+    shell('business-tools', 'Business tools', 'Campaigns people send to their own tenants, leads, buyers and customers; bulk imports; the work assistant; accounting exports. SMS is paid from the sender’s wallet.');
+    var head = tabs([['campaigns', 'Campaigns'], ['usage', 'Usage']], tab, function (t) { return '/business-tools?tab=' + t; });
+    if (tab === 'usage') return api('/admin/business-tools/usage').then(function (j) {
+      var obj = function (o) { var k = Object.keys(o || {}); return k.length ? k.map(function (x) { return esc(x) + ': <b>' + esc(o[x]) + '</b>'; }).join(' · ') : '<span class="faint">None</span>'; };
+      view(head + section('Last 30 days', kv([['Imports by kind', obj(j.importsByKind)], ['Assistant suggestions', obj(j.assistantActions.byKind)], ['Suggestion outcomes', obj(j.assistantActions.byStatus)],
+        ['Accounting exports', obj(j.exportsByFormat)], ['Connected books', obj(j.connections)], ['Live sync switched on', 'Xero ' + (j.syncAvailable.xero ? badge('on', 'ok') : badge('off')) + ' · QuickBooks ' + (j.syncAvailable.quickbooks ? badge('on', 'ok') : badge('off'))]])) +
+        section('Recent imports', table(['Person', 'Kind', 'Rows', 'Status', 'When'], j.imports || [], function (x) { return '<tr><td>' + userLink(x.user) + '</td><td>' + esc(x.kind) + '</td><td class="num">' + esc(x.created_rows) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + ago(x.created_at) + '</td></tr>'; }, 'No imports.')));
+    }).catch(fail);
+    return api('/admin/user-campaigns?status=' + (r.q.status || 'all')).then(function (j) {
+      var st = j.stats || {};
+      view(head + section('Last 30 days', kv([['Emails delivered', esc(st.emails30d || 0)], ['SMS delivered', esc(st.sms30d || 0)], ['SMS paid (net of refunds)', naira(st.smsRevenue30dKobo || 0)], ['Opt-outs', esc(st.optOuts30d || 0)]])) +
+        tabs([['all', 'All'], ['sending', 'Sending'], ['scheduled', 'Scheduled'], ['sent', 'Sent'], ['cancelled', 'Stopped / cancelled']], r.q.status || 'all', function (t) { return '/business-tools?tab=campaigns&status=' + t; }) +
+        section('Campaigns', table(['Sender', 'Channel', 'Audience', 'Message', 'Status', 'Reach', 'Paid', ''], j.campaigns || [], function (c) {
+          return '<tr><td>' + userLink(c.sender) + '</td><td>' + esc(c.channel) + '</td><td>' + esc((c.audience || {}).source || '') + '</td><td>' + (c.subject ? '<b>' + esc(c.subject) + '</b><br>' : '') + '<span class="faint">' + esc(String(c.body || '').slice(0, 140)) + '</span></td><td>' + statusBadge(c.status) +
+            '</td><td class="num">' + esc(c.sent_count) + '/' + esc(c.recipient_count) + (c.failed_count ? ' <span class="faint">(' + esc(c.failed_count) + ' failed)</span>' : '') + '</td><td class="num">' + (c.charged_kobo ? naira(c.charged_kobo - (c.refunded_kobo || 0)) : '—') +
+            '</td><td>' + (['draft', 'scheduled', 'sending'].indexOf(c.status) >= 0 && !isManager() ? '<button class="btn sm ghost-danger" data-cstop="' + esc(c.id) + '">Stop</button>' : '') + '</td></tr>';
+        }, 'No campaigns yet.')));
+      bind('[data-cstop]', function (id) { reason('Stop campaign', 'Why? (sent to the sender; unsent SMS is credited back to their wallet)').then(function (m) { if (m) act(post('/admin/user-campaigns/' + id + '/stop', { reason: m.reason }), 'Stopped'); }); });
+    }).catch(fail);
+  };
   PAGES['property-ops'] = function (r) {
     var tab = r.q.tab || 'kpis';
     shell('property-ops', 'Property OS', 'Landlords, property managers and developers on one shared property model. Reservation fees are held by RentCreeb until a sale is confirmed.');

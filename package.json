@@ -14,7 +14,8 @@
     "test:artisan": "tsx --test tests/artisan-market.test.ts",
     "test:agent": "tsx --test tests/agent-os.test.ts",
     "test:tenant": "tsx --test tests/tenant-os.test.ts",
-    "test:property": "tsx --test tests/property-os.test.ts"
+    "test:property": "tsx --test tests/property-os.test.ts",
+    "test:tools": "tsx --test tests/business-tools.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
