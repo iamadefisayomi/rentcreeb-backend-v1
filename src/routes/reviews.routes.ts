@@ -84,7 +84,15 @@ r.post('/', authenticate, requireRole('tenant'), requireVerified, async (req, re
   res.status(201).json({ review });
 });
 
+/** Helpful / flag only on reviews that exist (no stray rows, no false success). */
+async function mustReview(id: string) {
+  const rid = uuid.parse(id);
+  const { data } = await db.from('reviews').select('id').eq('id', rid).maybeSingle();
+  if (!data) throw notFound('Review not found');
+  return rid;
+}
 r.post('/:id/helpful', authenticate, async (req, res) => {
+  req.params.id = await mustReview(String(req.params.id));
   const { data: have } = await db.from('review_helpful').select('review_id').eq('review_id', req.params.id).eq('user_id', req.user.id).maybeSingle();
   if (have) await db.from('review_helpful').delete().eq('review_id', req.params.id).eq('user_id', req.user.id);
   else await db.from('review_helpful').insert({ review_id: req.params.id, user_id: req.user.id });
@@ -94,6 +102,7 @@ r.post('/:id/helpful', authenticate, async (req, res) => {
 });
 
 r.post('/:id/flag', authenticate, async (req, res) => {
+  req.params.id = await mustReview(String(req.params.id));
   const { reason } = z.object({ reason: z.string().max(300).optional() }).parse(req.body ?? {});
   await db.from('review_flags').upsert({ review_id: req.params.id, user_id: req.user.id, reason });
   const { count } = await db.from('review_flags').select('review_id', { count: 'exact', head: true }).eq('review_id', req.params.id);

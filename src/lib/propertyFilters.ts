@@ -15,7 +15,7 @@ export const filtersSchema = z.object({
   // Tenant search (spec §4A): place, furnishing, condition, move-in date and fee caps. Fees are itemised, never folded into the rent.
   state: z.string().trim().max(60).optional(), city: z.string().trim().max(60).optional(),
   furnishing: z.enum(['furnished', 'semi_furnished', 'unfurnished']).optional(), condition: z.string().trim().max(40).optional(),
-  availableBy: z.string().regex(/^d{4}-d{2}-d{2}$/).optional(),
+  availableBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   maxServiceCharge: z.coerce.number().min(0).optional(), maxAgencyFee: z.coerce.number().min(0).optional(), maxCaution: z.coerce.number().min(0).optional(),
   /** Map area: a drawn polygon ("lat,lng;lat,lng;…") or the visible box. */
   poly: z.string().max(4000).optional(),

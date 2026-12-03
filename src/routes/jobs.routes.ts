@@ -400,6 +400,11 @@ r.get('/:id', async (req, res) => {
   const privileged = [job.landlord_id, job.tenant_id, job.artisan_id].includes(req.user.id) || worker;
   if (!privileged && req.user.role !== 'artisan') throw forbidden();
   if (!privileged && job.invited_artisan_id && job.invited_artisan_id !== req.user.id) throw forbidden('This customer asked a specific artisan');
+  // Other artisans see a job only while it is open for quotes, or if they quoted on it (to follow the outcome).
+  if (!privileged && job.status !== 'open') {
+    const { data: q } = await db.from('job_quotes').select('id').eq('job_id', job.id).eq('artisan_id', req.user.id).maybeSingle();
+    if (!q) throw notFound('Job not found');
+  }
   const [media, landlord, quotes, myQuote, report, posted] = await Promise.all([
     db.from('job_media').select('kind, url').eq('job_id', job.id),
     db.from('profiles').select('id, first_name, last_name, avatar_url, rating_avg, nin_verified').eq('id', job.landlord_id).single(),

@@ -52,7 +52,7 @@ const propertyBody = z.object({
   /** Itemised move-in costs (tenant spec §4B): each fee separately, never folded into the rent. */
   legalFeeKobo: kobo.optional(), serviceChargeKobo: kobo.optional(),
   furnishing: z.enum(['unfurnished', 'semi_furnished', 'furnished']).optional(), condition: z.enum(['new', 'renovated', 'good', 'fair', 'needs_work']).optional(),
-  availableFrom: z.string().regex(/^d{4}-d{2}-d{2}$/).optional(),
+  availableFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   securityFeatures: z.array(z.string().max(40)).max(12).optional(),
   /** Land: title document and number of plots. Commercial: intended use. */
   titleDocument: z.string().trim().max(80).optional(), plotCount: z.number().positive().max(10000).optional(), commercialUse: z.string().trim().max(80).optional(),
@@ -437,9 +437,12 @@ r.get('/:id', optionalAuth, async (req, res) => {
   });
 });
 
-r.get('/:id/nearby', async (req, res) => {
-  const { category } = z.object({ category: z.string().optional() }).parse(req.query);
-  let q = db.from('nearby_places').select('*').eq('property_id', req.params.id).order('distance_km');
+r.get('/:id/nearby', optionalAuth, async (req, res) => {
+  const { category } = z.object({ category: z.string().max(30).optional() }).parse(req.query);
+  // Same visibility as the listing itself: live listings for everyone, anything else only for the owner.
+  const { data: p } = await db.from('properties').select('owner_id, status').eq('id', uuid.parse(req.params.id)).maybeSingle();
+  if (!p || (!['approved', 'rented'].includes(p.status) && req.user?.id !== p.owner_id)) throw notFound('Property not found');
+  let q = db.from('nearby_places').select('*').eq('property_id', String(req.params.id)).order('distance_km');
   if (category) q = q.eq('category', category);
   res.json({ places: (await q).data });
 });

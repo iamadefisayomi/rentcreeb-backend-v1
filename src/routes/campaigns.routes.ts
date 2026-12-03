@@ -5,7 +5,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/err
 import { uuid } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { heldRoles } from '../services/teams';
-import { channelReady, MAX_RECIPIENTS, normContact, optedOut, readOptout, resolveAudience, segments, SMS_PRICE_KOBO, smsCost, SOURCES, type Source } from '../services/campaigns';
+import { channelReady, MAX_RECIPIENTS, normContact, optedOut, resolveAudience, resolveOptout, senderLabel, smsParts, SMS_PRICE_KOBO, smsCost, SOURCES, type Source } from '../services/campaigns';
 
 /**
  * Email / SMS campaigns from users (migration 055). Only to people the sender has a relationship with; opt-outs are
@@ -37,7 +37,7 @@ r.post('/preview', ...U, async (req, res) => {
   const b = z.object({ channel: z.enum(['email', 'sms']), audience: AUDIENCE, body: z.string().max(20000).default('') }).parse(req.body);
   const a = await audienceFor(req.user, b.channel, b.audience);
   res.json({ total: a.total, reachable: a.reachable.length, noContact: a.noContact, optedOut: a.optedOut, sample: a.reachable.slice(0, 5).map((x) => x.name),
-    segments: b.channel === 'sms' ? segments(b.body) : null, costKobo: b.channel === 'sms' ? smsCost(b.body, a.reachable.length) : 0 });
+    segments: b.channel === 'sms' ? smsParts(b.body, senderLabel(req.user)) : null, costKobo: b.channel === 'sms' ? smsCost(b.body, a.reachable.length, senderLabel(req.user)) : 0 });
 });
 r.get('/', ...U, async (req, res) => {
   const { data, error } = await db.from('user_campaigns').select('*').eq('sender_id', req.user.id).order('created_at', { ascending: false }).limit(100);
@@ -67,23 +67,36 @@ r.post('/:id/send', ...U, async (req, res) => {
   const since = new Date(Date.now() - 864e5).toISOString();
   const { count } = await db.from('user_campaigns').select('id', { count: 'exact', head: true }).eq('sender_id', req.user.id).in('status', ['scheduled', 'sending', 'sent']).gte('updated_at', since);
   if ((count ?? 0) >= DAILY_CAMPAIGNS) throw badRequest(`Up to ${DAILY_CAMPAIGNS} campaigns a day`, 'DAILY_LIMIT');
+  // Claim the draft so a double tap can't queue everyone twice; released back to draft if anything below fails.
+  const { data: claimed } = await db.from('user_campaigns').update({ status: 'scheduled', scheduled_at: null, updated_at: new Date().toISOString() }).eq('id', c.id).eq('status', 'draft').select('id').maybeSingle();
+  if (!claimed) throw conflict('Already sending', 'BAD_STATE');
+  // (scheduled_at is cleared while claimed so the runner can't pick it up half-prepared.)
+  let charged = 0;
+  const release = async () => {
+    if (charged) await db.rpc('wallet_credit', { p_user: req.user.id, p_amount: charged, p_kind: 'sms_refund', p_desc: 'SMS campaign not sent', p_ref: `campaign-unwind:${c.id}:${Date.now()}` });
+    await db.from('campaign_recipients').delete().eq('campaign_id', c.id);
+    await db.from('user_campaigns').update({ status: 'draft', scheduled_at: c.scheduled_at }).eq('id', c.id).eq('status', 'scheduled').eq('recipient_count', 0);
+  };
+  try {
   const a = await audienceFor(req.user, c.channel, c.audience);
   if (!a.reachable.length) throw badRequest('Nobody in this group can receive it (no contact details, or they opted out)', 'EMPTY');
   if (a.reachable.length > MAX_RECIPIENTS) throw badRequest(`Up to ${MAX_RECIPIENTS} people per campaign. Narrow the group.`, 'TOO_MANY');
-  const cost = c.channel === 'sms' ? smsCost(c.body, a.reachable.length) : 0;
+  const cost = c.channel === 'sms' ? smsCost(c.body, a.reachable.length, senderLabel(req.user)) : 0;
   if (cost > 0) {
-    const { error } = await db.rpc('wallet_debit', { p_user: req.user.id, p_amount: cost, p_kind: 'sms_campaign', p_desc: `SMS campaign to ${a.reachable.length}`, p_ref: `campaign:${c.id}` });
+    const { error } = await db.rpc('wallet_debit', { p_user: req.user.id, p_amount: cost, p_kind: 'sms_campaign', p_desc: `SMS campaign to ${a.reachable.length}`, p_ref: `campaign:${c.id}:${Date.now()}` });
     if (error) {
       if (/INSUFFICIENT_FUNDS/.test(error.message)) throw new HttpError(402, `This costs ₦${(cost / 100).toLocaleString('en-NG')}. Add money to your wallet first.`, 'INSUFFICIENT_FUNDS');
       if (error.code === '23505') throw conflict('Already charged', 'DUPLICATE');
       throw error;
     }
+    charged = cost;
   }
-  await db.from('campaign_recipients').insert(a.reachable.map((x) => ({ campaign_id: c.id, user_id: x.userId, name: x.name, email: c.channel === 'email' ? x.email : null, phone: c.channel === 'sms' ? x.phone : null })));
+  unwrap(await db.from('campaign_recipients').insert(a.reachable.map((x) => ({ campaign_id: c.id, user_id: x.userId, name: x.name, email: c.channel === 'email' ? x.email : null, phone: c.channel === 'sms' ? x.phone : null }))).select('id'));
   const scheduled = c.scheduled_at && Date.parse(c.scheduled_at) > Date.now();
-  await db.from('user_campaigns').update({ status: scheduled ? 'scheduled' : 'sending', recipient_count: a.reachable.length, skipped_count: a.optedOut + a.noContact, price_per_sms_kobo: c.channel === 'sms' ? SMS_PRICE_KOBO() : null,
-    charged_kobo: cost, updated_at: new Date().toISOString() }).eq('id', c.id);
+  unwrap(await db.from('user_campaigns').update({ status: scheduled ? 'scheduled' : 'sending', scheduled_at: c.scheduled_at, recipient_count: a.reachable.length, skipped_count: a.optedOut + a.noContact, price_per_sms_kobo: c.channel === 'sms' ? SMS_PRICE_KOBO() : null,
+    charged_kobo: cost, updated_at: new Date().toISOString() }).eq('id', c.id).select('id'));
   res.json({ status: scheduled ? 'scheduled' : 'sending', recipients: a.reachable.length, chargedKobo: cost, skipped: a.optedOut + a.noContact });
+  } catch (e) { await release(); throw e; }
 });
 r.post('/:id/cancel', ...U, async (req, res) => {
   const { data: c } = await db.from('user_campaigns').select('*').eq('id', uuid.parse(req.params.id)).eq('sender_id', req.user.id).maybeSingle();
@@ -96,14 +109,14 @@ r.post('/:id/cancel', ...U, async (req, res) => {
 
 // ───────── Opt-out (public, from the link in every message) ─────────
 r.get('/optout/info', async (req, res) => {
-  const t = readOptout(String(req.query.t ?? ''));
+  const t = await resolveOptout(String(req.query.t ?? '').slice(0, 600));
   if (!t) throw badRequest('This link is not valid');
   const { data: s } = await db.from('profiles').select('first_name, last_name, agency_name').eq('id', t.senderId).maybeSingle();
   res.json({ sender: s?.agency_name || [s?.first_name, s?.last_name].filter(Boolean).join(' ') || 'this sender', channel: t.channel });
 });
 r.post('/optout', async (req, res) => {
   const { t, everyone } = z.object({ t: z.string().max(600), everyone: z.boolean().default(false) }).parse(req.body);
-  const x = readOptout(t);
+  const x = await resolveOptout(t);
   if (!x) throw badRequest('This link is not valid');
   await db.from('comm_optouts').insert({ sender_id: everyone ? null : x.senderId, channel: x.channel, contact: x.contact }).then(() => null, () => null);
   res.json({ ok: true, message: everyone ? 'You won’t get messages from anyone on RentCreeb on this channel.' : 'You won’t get messages from this sender again.' });

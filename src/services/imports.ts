@@ -97,9 +97,27 @@ const cellText = (v: any): string => {
   if (typeof v === 'object') { if ('result' in v) return cellText(v.result); if ('text' in v) return String(v.text); if (Array.isArray(v.richText)) return v.richText.map((t: any) => t.text).join(''); if ('hyperlink' in v) return String(v.text ?? v.hyperlink); return ''; }
   return String(v);
 };
+/** Rejects zip bombs: reads the .xlsx central directory and caps the total unpacked size and file count. */
+export function assertSafeZip(buf: Buffer, maxBytes = 40 * 1024 * 1024) {
+  const bad = () => badRequest('That Excel file is too large or damaged. Save it as CSV and try again.', 'BAD_FILE');
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw bad();
+  const entries = buf.readUInt16LE(eocd + 10); let p = buf.readUInt32LE(eocd + 16);
+  if (entries > 2000 || p >= buf.length) throw bad();
+  let total = 0;
+  for (let n = 0; n < entries; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw bad();
+    const size = buf.readUInt32LE(p + 24);
+    if (size === 0xffffffff) throw bad(); // zip64 is never needed for a 5 MB spreadsheet
+    total += size; if (total > maxBytes) throw bad();
+    p += 46 + buf.readUInt16LE(p + 28) + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+  }
+}
 export async function parseFile(buf: Buffer, name: string): Promise<string[][]> {
   const lower = name.toLowerCase();
   if (lower.endsWith('.xlsx') || (buf[0] === 0x50 && buf[1] === 0x4b)) {
+    assertSafeZip(buf);
     const wb = new ExcelJS.Workbook();
     try { await wb.xlsx.load(buf as any); } catch { throw badRequest('Could not read that Excel file. Save it as .xlsx or CSV and try again.', 'BAD_FILE'); }
     const ws = wb.worksheets.find((w) => w.rowCount > 0 && !/^(instructions|help)$/i.test(w.name)) ?? wb.worksheets[0];
@@ -123,7 +141,8 @@ export function mapHeaders(kind: Kind, header: string[]) {
 }
 
 // ───────── Validation ─────────
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Strict on purpose: emails end up in database filters, so no commas, brackets, quotes or spaces.
+const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$/;
 function parseDate(v: string): string | null {
   const s = v.trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);

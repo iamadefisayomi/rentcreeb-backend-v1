@@ -2,17 +2,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
-import { segments, smsCost, optoutToken, readOptout } from '../src/services/campaigns.ts';
+import { segments, smsCost, smsParts, campaignHtml, senderLabel, optoutToken, readOptout, resolveOptout, shortOptoutToken } from '../src/services/campaigns.ts';
 import { balanced, exportRows, profitAndLoss, trialBalance, toCsv, sealToken, openToken, type Entry } from '../src/services/accounting.ts';
-import { parseCsv, parseFile, mapHeaders, templateXlsx, templateCsv } from '../src/services/imports.ts';
+import { parseCsv, parseFile, mapHeaders, templateXlsx, templateCsv, assertSafeZip } from '../src/services/imports.ts';
 
-test('SMS is priced per 160-character segment per person', () => {
+test('SMS is priced on what is actually sent: suffix, names and character set', () => {
   process.env.SMS_PRICE_KOBO = '500';
   assert.equal(segments('a'.repeat(160)), 1);
   assert.equal(segments('a'.repeat(161)), 2, 'long messages split into 153-character parts');
-  assert.equal(segments('a'.repeat(307)), 3);
-  assert.equal(smsCost('hello', 120), 60_000, '₦5 × 120 people = ₦600');
-  assert.equal(smsCost('a'.repeat(200), 10), 10_000, 'two parts each');
+  assert.equal(segments('₦'.repeat(70)), 1, '₦ forces unicode: 70 per part');
+  assert.equal(segments('₦'.repeat(71)), 2);
+  assert.equal(segments('It’s due'), 1);
+  const short = 'Water off Saturday 9am to 1pm.';
+  assert.equal(smsParts(short, 'Lawal PM'), 1, 'a short notice plus the stop link fits one part');
+  assert.equal(smsCost(short, 120, 'Lawal PM'), 60_000, '₦5 × 120 people');
+  assert.ok(smsParts('a'.repeat(150), 'Lawal PM') >= 2, 'the stop link is priced in');
+  assert.ok(smsParts('Hi {name}, '.padEnd(120, 'x'), 'Lawal PM') >= smsParts('Hi , '.padEnd(120, 'x'), 'Lawal PM'), '{name} is priced at the longest name');
+  assert.ok(smsParts('Rent ₦500,000 due', 'Lawal PM') >= 2, 'naira sign makes the whole message unicode');
+});
+test('campaign emails never pass sender HTML through', () => {
+  const h = campaignHtml('<script>alert(1)</script>\n<a href="https://evil">Log in</a>\n\nSee https://rentcreeb.com/p/1');
+  assert.ok(!h.includes('<script>') && !h.includes('<a href="https://evil"'), h);
+  assert.match(h, /&lt;script&gt;/);
+  assert.match(h, /<a href="https:\/\/rentcreeb.com\/p\/1">/, 'plain https links still work');
+  assert.ok(!campaignHtml('javascript:alert(1) http://x.com').includes('<a '), 'only https links are linked');
+  assert.equal(senderLabel({ agency_name: '<b>Acme</b>"\nHomes and Properties International Ltd' }).includes('<'), false);
+  assert.ok(senderLabel({ agency_name: 'x'.repeat(80) }).length <= 30);
+});
+test('short SMS stop links are signed', async () => {
+  const t = shortOptoutToken('11111111-2222-4333-8444-555555555555');
+  assert.equal(t.length, 32);
+  const forged = t.slice(0, 22) + (t[22] === 'A' ? 'B' : 'A') + t.slice(23);
+  assert.equal(await resolveOptout(forged), null, 'a changed signature is refused before any lookup');
+  const other = shortOptoutToken('99999999-2222-4333-8444-555555555555');
+  assert.equal(await resolveOptout(other.slice(0, 22) + t.slice(22)), null, 'a signature from another recipient is refused');
 });
 test('opt-out links are signed and cannot be forged', () => {
   const t = optoutToken('11111111-1111-1111-1111-111111111111', 'sms', '+2348031234567');
@@ -56,7 +79,9 @@ test('provider tokens are encrypted at rest', () => {
   const s = sealToken('refresh-123');
   assert.ok(!s.includes('refresh-123'));
   assert.equal(openToken(s), 'refresh-123');
-  assert.throws(() => openToken(s.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))), 'tampering is detected');
+  const [iv, tag, enc] = s.split('.'); const flip = (x: string) => (x[0] === 'A' ? 'B' : 'A') + x.slice(1);
+  assert.throws(() => openToken([iv, tag, flip(enc)].join('.')), 'tampered ciphertext is detected');
+  assert.throws(() => openToken([iv, flip(tag), enc].join('.')), 'tampered tag is detected');
 });
 
 test('CSV parsing: quotes, commas, newlines, semicolons, BOM', () => {
@@ -81,4 +106,13 @@ test('templates round-trip through the parser', async () => {
   const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('S'); ws.addRow(['Date', 'Amount']); ws.addRow([new Date(Date.UTC(2026, 10, 15)), 45000]);
   const rows2 = await parseFile(Buffer.from(await wb.xlsx.writeBuffer()), 'x.xlsx');
   assert.deepEqual(rows2[1], ['2026-11-15', '45000'], 'Excel dates become ISO dates');
+});
+test('zip bombs are refused before unpacking', async () => {
+  // A tiny "xlsx" claiming 2 GB unpacked.
+  const cd = Buffer.alloc(46); cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt32LE(2_000_000_000, 24);
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 10); eocd.writeUInt32LE(0, 16);
+  assert.throws(() => assertSafeZip(Buffer.concat([cd, eocd])), /too large or damaged/);
+  const real = Buffer.from(await templateXlsx('units'));
+  assert.doesNotThrow(() => assertSafeZip(real), 'real templates pass');
+  await assert.rejects(parseFile(Buffer.from('PK\x03\x04garbage'), 'x.xlsx'), /too large or damaged|Could not read/);
 });
