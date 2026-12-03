@@ -240,7 +240,7 @@ export async function runTool(name: string, input: any, ctx: TurnCtx): Promise<u
       return (data ?? []).map((t: any) => ({ subject: clip(t.subject, 80), kind: t.kind, status: t.status, opened: day(t.created_at), waitingFor: t.awaiting === 'staff' ? 'support team' : t.awaiting === 'user' ? 'you' : null }));
     }
     case 'search_properties': {
-      let q = db.from('properties').select('id, title, area, city, price_kobo, price_period, bedrooms, bathrooms, property_type, is_verified').eq('status', 'approved').order('created_at', { ascending: false }).limit(6);
+      let q = db.from('properties').select('id, title, area, city, price_kobo, price_period, bedrooms, bathrooms, property_type, is_verified').eq('status', 'approved').eq('listing_visibility', 'public').order('created_at', { ascending: false }).limit(6);
       const area = String(input?.area ?? '').replace(/[%_,()*\\"]/g, ' ').trim();
       if (area) q = q.or(`area.ilike.%${area}%,city.ilike.%${area}%,address.ilike.%${area}%`);
       if (Number(input?.max_price_naira) > 0) q = q.lte('price_kobo', Math.round(Number(input.max_price_naira) * 100));

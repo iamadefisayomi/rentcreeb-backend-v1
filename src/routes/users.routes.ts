@@ -10,7 +10,7 @@ import { NOTIFICATION_DEFAULTS, resolvePrefs, type NotificationPrefKey } from '.
 import { heldRoles } from '../services/teams';
 
 const r = Router();
-const PUBLIC_COLS = 'id, role, first_name, last_name, avatar_url, bio, rating_avg, rating_count, nin_verified, created_at, agency_name, license_number, location, professional';
+const PUBLIC_COLS = 'id, role, roles, first_name, last_name, avatar_url, bio, rating_avg, rating_count, nin_verified, created_at, agency_name, license_number, location, professional';
 const LISTERS = ['agent', 'estate_manager', 'landlord'] as const;
 /** Only the public parts of website "professional details" (never an address or anything else stored there). */
 const publicProfile = (p: any) => {

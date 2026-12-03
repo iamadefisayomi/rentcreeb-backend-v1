@@ -58,7 +58,7 @@ r.get('/', async (req, res) => {
     amenities: z.string().max(300).optional(), sort: z.enum(['newest', 'price_asc', 'price_desc', 'rating']).default('newest'),
     page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(50).default(20),
   }).parse(req.query);
-  let query = db.from('properties').select(`${LISTING_COLS}, shortlet_settings!inner(*)`).eq('status', 'approved').eq('listed_in', 'short-let').limit(300);
+  let query = db.from('properties').select(`${LISTING_COLS}, shortlet_settings!inner(*)`).eq('status', 'approved').eq('listing_visibility', 'public').eq('listed_in', 'short-let').limit(300);
   const term = q.q?.replace(/[,()*:%."\\]/g, ' ').trim().slice(0, 80);
   if (term) query = query.or(`title.ilike.%${term}%,area.ilike.%${term}%,city.ilike.%${term}%,address.ilike.%${term}%,landmark.ilike.%${term}%`);
   if (q.state) query = query.ilike('state', q.state.replace(/[%_]/g, ''));

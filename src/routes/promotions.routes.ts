@@ -26,7 +26,7 @@ r.get('/products', async (req, res) => {
 r.get('/spotlight', async (_req, res) => {
   const [lids, pids] = await Promise.all([sponsoredIds('listing', { homepage: true }), sponsoredIds('project', { homepage: true })]);
   const [{ data: listings }, { data: projects }] = await Promise.all([
-    lids.length ? db.from('properties').select(CARD).in('id', lids.slice(0, 12)).eq('status', 'approved') : Promise.resolve({ data: [] as any[] }),
+    lids.length ? db.from('properties').select(CARD).in('id', lids.slice(0, 12)).eq('status', 'approved').eq('listing_visibility', 'public') : Promise.resolve({ data: [] as any[] }),
     pids.length ? db.from('dev_projects').select('id, name, city, area, images, status, units:dev_unit_types(price_kobo)').in('id', pids.slice(0, 6)).eq('published', true) : Promise.resolve({ data: [] as any[] }),
   ]);
   const order = (ids: string[]) => (a: any, b: any) => ids.indexOf(a.id) - ids.indexOf(b.id);

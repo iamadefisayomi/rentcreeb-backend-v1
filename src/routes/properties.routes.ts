@@ -14,7 +14,9 @@ import { liveFor, sponsoredIds } from '../services/promotions';
 import { ownerListingReport, queueIfPending, queueListingReview } from '../services/listingReview';
 import { assertCapacity } from '../services/plans';
 import { alertPriceDrop } from '../services/listingInsights';
-import { teamAccess } from '../services/teams';
+import { heldRoles, teamAccess } from '../services/teams';
+import { propertyAccess } from '../services/propertyOS';
+import { timingSafeEqual } from 'node:crypto';
 import { hasAgentColumns } from '../services/agentOS';
 
 const r = Router();
@@ -212,7 +214,7 @@ r.get('/', async (req, res) => {
       qb = qb.gte('lat', q.minLat).lte('lat', q.maxLat).gte('lng', q.minLng).lte('lng', q.maxLng);
     return qb;
   };
-  let query = filter(db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved'));
+  let query = filter(db.from('properties').select(cols, { count: 'exact' }).eq('status', 'approved').eq('listing_visibility', 'public'));
   void agentCols;
   query = q.sort === 'price_asc' ? query.order('price_kobo') : q.sort === 'price_desc' ? query.order('price_kobo', { ascending: false })
     : query.order('created_at', { ascending: q.sort === 'oldest' });
@@ -230,7 +232,7 @@ r.get('/', async (req, res) => {
   if (page === 1 && q.sort === 'newest' && !q.owner) {
     const ids = await sponsoredIds('listing', { area: q.area ?? term ?? null });
     if (ids.length) {
-      const { data: sp } = await filter(db.from('properties').select(cols).eq('status', 'approved')).in('id', ids.slice(0, 60)).limit(60);
+      const { data: sp } = await filter(db.from('properties').select(cols).eq('status', 'approved').eq('listing_visibility', 'public')).in('id', ids.slice(0, 60)).limit(60);
       sponsored = ((sp ?? []) as any[]).sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)).slice(0, 3);
       const taken = new Set(sponsored.map((x) => x.id));
       rows = rows.filter((x) => !taken.has(x.id));
@@ -390,7 +392,7 @@ r.get('/map', async (req, res) => {
   if (!b) throw badRequest('Send the map area (minLat, maxLat, minLng, maxLng) or a drawn area (poly)', 'NO_AREA');
   if (b.maxLat - b.minLat > 6 || b.maxLng - b.minLng > 6) throw badRequest('Zoom in a little to search this area', 'AREA_TOO_BIG');
   let q: any = db.from('properties').select('id, title, area, price_kobo, price_period, bedrooms, bathrooms, property_type, is_verified, lat, lng, property_media(url, media_type, position)')
-    .eq('status', 'approved').not('lat', 'is', null).not('lng', 'is', null);
+    .eq('status', 'approved').eq('listing_visibility', 'public').not('lat', 'is', null).not('lng', 'is', null);
   const { data, error } = await applyFilters(q, f).order('created_at', { ascending: false }).limit(400);
   if (error) throw badRequest(error.message);
   const pins = (data ?? []).filter((p: any) => !b.poly || inPolygon(p.lat, p.lng, b.poly)).map((p: any) => {
@@ -417,20 +419,32 @@ r.get('/:id', optionalAuth, async (req, res) => {
   const isOwner = !!p && req.user?.id === p.owner_id;
   // Owners can open their own pending/paused/unlisted listings; everyone else only sees live ones.
   if (!p || (!isOwner && !['approved', 'rented'].includes(p.status))) throw notFound('Property not found');
+  // Listing visibility (Property OS): private-link / invite-only listings open only with their link token, agent-only
+  // ones for agents, hidden ones for nobody else. The owner, their team and authorised managers always see them.
+  const vis = (p as any).listing_visibility ?? 'public';
+  if (!isOwner && vis !== 'public') {
+    const k = typeof req.query.k === 'string' ? req.query.k : '';
+    const tokenOk = ['private_link', 'invite_only'].includes(vis) && !!p.private_token && k.length === String(p.private_token).length
+      && timingSafeEqual(Buffer.from(k), Buffer.from(String(p.private_token)));
+    const agentOk = vis === 'agent_only' && !!req.user && heldRoles(req.user).includes('agent');
+    const staff = !!req.user && (p.listing_agent_id === req.user.id || !!(await propertyAccess(req.user.id, p.id).catch(() => null)) || await teamAccess(req.user.id, p.owner_id, 'listings').catch(() => false));
+    if (!tokenOk && !agentOk && !staff) throw notFound('Property not found');
+  }
   if (!isOwner) void db.from('property_views').insert({ property_id: p.id, viewer_id: req.user?.id ?? null }).then(() => undefined, () => undefined);
 
   const [owner, listings, stats, similar, rt] = await Promise.all([
     db.from('profiles').select('id, first_name, last_name, avatar_url, role, rating_avg, rating_count, nin_verified, created_at').eq('id', p.owner_id).single(),
     db.from('properties').select('id', { count: 'exact', head: true }).eq('owner_id', p.owner_id).eq('status', 'approved'),
     db.from('reviews').select('rating').eq('property_id', p.id).eq('hidden', false),
-    db.from('properties').select(CARD).eq('status', 'approved').neq('id', p.id)
+    db.from('properties').select(CARD).eq('status', 'approved').eq('listing_visibility', 'public').neq('id', p.id)
       .or(`area.eq."${String(p.area ?? '').replace(/"/g, '')}",property_type.eq."${String(p.property_type).replace(/"/g, '')}"`).limit(8),
     responseTime(p.owner_id).catch(() => null),
   ]);
   const ratings = (stats.data ?? []).map((x) => x.rating);
   res.json({
     // Effective inspection fee (listing override or the platform default) so the booking summary can show it up front.
-    property: { ...p, inspection_fee_kobo: Number(p.inspection_fee_kobo ?? env.INSPECTION_FEE_KOBO), property_media: (p.property_media ?? []).sort((a: any, b: any) => a.position - b.position) },
+    // The private-link token and the AI review notes are for the owner only.
+    property: { ...p, ...(isOwner ? {} : { private_token: undefined, ai_review: undefined }), inspection_fee_kobo: Number(p.inspection_fee_kobo ?? env.INSPECTION_FEE_KOBO), property_media: (p.property_media ?? []).sort((a: any, b: any) => a.position - b.position) },
     agent: { ...owner.data, listingsCount: listings.count ?? 0, responseTime: rt },
     reviewsSummary: { count: ratings.length, average: ratings.length ? +(ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : 0 },
     similar: similar.data,

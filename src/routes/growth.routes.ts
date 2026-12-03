@@ -1,3 +1,4 @@
+import { env } from '../config/env';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../lib/supabase';
@@ -20,7 +21,7 @@ referralsRouter.get('/mine', async (req, res) => {
   ]);
   const list = rows ?? [];
   res.json({
-    code, shareText: `Join me on RentCreeb, the verified property app. Use my code ${code} when you sign up: https://rentcreeb.com`,
+    code, shareText: `Join me on RentCreeb, the verified property app. Sign up with my link (code ${code}): ${env.WEB_BASE_URL}/signup?ref=${code}`,
     joined: list.length, rewarded: list.filter((r: any) => r.status === 'rewarded').length, creditsEarned: list.reduce((s: number, r: any) => s + Number(r.reward_credits ?? 0), 0),
     referrals: list.map((r: any) => ({ name: r.referee?.first_name ?? 'Someone', status: r.status, joinedAt: r.created_at, qualifiedAt: r.qualified_at })),
     canClaim: !mine && Date.now() - Date.parse(req.user.created_at as any) < 14 * 864e5,

@@ -46,6 +46,7 @@ import campaignsRoutes from './routes/campaigns.routes';
 import accountingRoutes from './routes/accounting.routes';
 import importsRoutes from './routes/imports.routes';
 import copilotRoutes from './routes/copilot.routes';
+import bizDocsRoutes from './routes/bizDocs.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
 import webRoutes from './routes/web.routes';
@@ -167,6 +168,7 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/campaigns', campaignsRoutes); // Business tools (055): email/SMS campaigns to people with a relationship, opt-outs, SMS from wallet
   v1.use('/accounting', accountingRoutes); // journal, P&L, exports, QuickBooks/Xero sync (off until keys)
   v1.use('/imports', importsRoutes); // bulk CSV/xlsx import with preview and undo
+  v1.use('/docs', bizDocsRoutes); // quotes and invoices for business roles (057); client view by token
   v1.use('/copilot', copilotRoutes); // role work assistant: answers, drafts, confirm-to-run actions
   v1.use('/devos', devOSRoutes); // Developer OS (054): inventory, reservations, sales, instalments, construction, handover
   v1.use('/artisan', artisanBizRoutes); // business tools + public search (migration 051), before /artisan/:id

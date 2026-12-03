@@ -26,9 +26,11 @@ const per = (p: string) => (p === 'month' ? '/month' : p === 'year' ? '/year' : 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const cover = (m: any[] | null | undefined) => [...(m ?? [])].filter((x) => x.media_type !== 'video').sort((a, b) => a.position - b.position)[0]?.url ?? null;
 
-/** Public base for share links: this API's own address (Render sets it), so links work before the website has a page. */
+/** This API's own address (Render sets it): serves the QR image and the old /p/:id share pages. */
 const base = (req: Request) => env.API_PUBLIC_URL ?? `${req.protocol}://${req.get('host')}`;
-export const shareUrl = (req: Request, id: string) => `${base(req)}/p/${id}`;
+/** Share links point at the listing on rentcreeb.com (proper preview card, works for app and web visitors). */
+export const shareUrl = (_req: Request, id: string) => `${env.WEB_BASE_URL}/property/${id}`;
+const qrUrl = (req: Request, id: string) => `${base(req)}/p/${id}/qr.png`;
 
 async function load(id: string) {
   const { data } = await db.from('properties').select(SELECT).eq('id', uuid.parse(id)).maybeSingle();
@@ -47,7 +49,7 @@ listingTools.get('/:id/price-insight', optionalAuth, async (req, res) => {
 listingTools.get('/:id/insights', authenticate, async (req, res) => {
   const p = await load(String(req.params.id));
   if (p.owner_id !== req.user.id) throw forbidden();
-  res.json({ insights: await listingInsights(p), share: { url: shareUrl(req, p.id), qr: `${shareUrl(req, p.id)}/qr.png` } });
+  res.json({ insights: await listingInsights(p), share: { url: shareUrl(req, p.id), qr: qrUrl(req, p.id) } });
 });
 
 listingTools.get('/:id/share', optionalAuth, async (req, res) => {

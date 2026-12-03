@@ -31,7 +31,7 @@ r.post('/', async (req, res) => {
   if ((count ?? 0) >= MAX) throw badRequest(`You can save up to ${MAX} searches. Delete one first.`, 'LIMIT');
   const search = unwrap(await db.from('saved_searches').insert({ user_id: req.user.id, name: b.name || describe(filters), filters, alerts: b.alerts }).select().single());
   // Homes that already match don't trigger an alert: only listings that appear from now on do.
-  const { data: now } = await applyFilters(db.from('properties').select('id').eq('status', 'approved'), filters).limit(500);
+  const { data: now } = await applyFilters(db.from('properties').select('id').eq('status', 'approved').eq('listing_visibility', 'public'), filters).limit(500);
   if (now?.length) await db.from('saved_search_hits').upsert(now.map((p: any) => ({ search_id: search.id, property_id: p.id })), { onConflict: 'search_id,property_id', ignoreDuplicates: true });
   res.status(201).json({ search: { ...search, summary: describe(filters) }, currentMatches: now?.length ?? 0 });
 });

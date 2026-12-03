@@ -146,7 +146,7 @@ r.get('/dashboard', ...U, async (req, res) => {
   let recommended: any[] = [];
   if (state === 'prospective') {
     const tp = await myTenantProfile(req.user.id).catch(() => null);
-    const { data } = await db.from('properties').select(PUB_PROP).eq('status', 'approved').eq('listed_in', 'for-rent').order('created_at', { ascending: false }).limit(60).then((x) => x, () => ({ data: [] as any[] }));
+    const { data } = await db.from('properties').select(PUB_PROP).eq('status', 'approved').eq('listing_visibility', 'public').eq('listed_in', 'for-rent').order('created_at', { ascending: false }).limit(60).then((x) => x, () => ({ data: [] as any[] }));
     recommended = (data ?? []).map((p: any) => ({ p, s: recommendScore(p, tp?.preferences) })).filter((x: any) => x.s >= 0).sort((a: any, b: any) => b.s - a.s).slice(0, 6)
       .map(({ p, s }: any) => ({ id: p.id, title: p.title, area: p.area, priceKobo: Number(p.price_kobo), period: p.price_period, bedrooms: p.bedrooms, cover: cover(p), score: s, moveInKobo: moveInCost(p).totalKobo }));
   }
@@ -183,7 +183,7 @@ r.get('/compare', async (req, res) => {
 r.get('/recommendations', ...U, async (req, res) => {
   const tp = await myTenantProfile(req.user.id).catch(() => null);
   const f = filtersSchema.parse({});
-  let q = db.from('properties').select(PUB_PROP).eq('status', 'approved').neq('listed_in', 'for-sale');
+  let q = db.from('properties').select(PUB_PROP).eq('status', 'approved').eq('listing_visibility', 'public').neq('listed_in', 'for-sale');
   q = applyFilters(q, f);
   const { data } = await q.order('created_at', { ascending: false }).limit(150);
   const list = (data ?? []).map((p: any) => ({ p, s: recommendScore(p, tp?.preferences) })).filter((x: any) => x.s >= 0).sort((a: any, b: any) => b.s - a.s).slice(0, 20);
@@ -501,7 +501,7 @@ r.post('/ai/search', ...U, async (req, res) => {
     else await giveBackAiQuota(req.user.id, 'ai_search');
   }
   const filters = filtersSchema.parse({ area: f.area, beds: f.beds, maxPrice: f.maxPrice ? Math.round(f.maxPrice * 1.1) : undefined, period: f.period, furnishing: f.furnishing });
-  let q = db.from('properties').select(PUB_PROP).eq('status', 'approved').neq('listed_in', 'for-sale');
+  let q = db.from('properties').select(PUB_PROP).eq('status', 'approved').eq('listing_visibility', 'public').neq('listed_in', 'for-sale');
   q = applyFilters(q, filters);
   const { data } = await q.order('created_at', { ascending: false }).limit(12);
   res.json({

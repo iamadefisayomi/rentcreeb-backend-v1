@@ -116,3 +116,14 @@ test('zip bombs are refused before unpacking', async () => {
   assert.doesNotThrow(() => assertSafeZip(real), 'real templates pass');
   await assert.rejects(parseFile(Buffer.from('PK\x03\x04garbage'), 'x.xlsx'), /too large or damaged|Could not read/);
 });
+test('quote/invoice totals: discount before VAT, rounding, caps', async () => {
+  const { totals, publicView } = await import('../src/services/bizDocs.ts');
+  const t = totals([{ description: 'Service charge', qty: 12, unitKobo: 2_500_000 }, { description: 'Diesel', qty: 1.5, unitKobo: 333 }], 1_000_000, 7.5);
+  assert.equal(t.subtotal_kobo, 30_000_000 + 500);
+  assert.equal(t.discount_kobo, 1_000_000);
+  assert.equal(t.vat_kobo, Math.round((30_000_500 - 1_000_000) * 0.075));
+  assert.equal(t.total_kobo, 30_000_500 - 1_000_000 + t.vat_kobo);
+  assert.equal(totals([{ description: 'x', qty: 1, unitKobo: 100 }], 500, 0).discount_kobo, 100, 'discount never exceeds the subtotal');
+  const v = publicView({ kind: 'quote', status: 'sent', valid_until: '2000-01-01', lines: [], total_kobo: 0, paid_kobo: 0, subtotal_kobo: 0, discount_kobo: 0, vat_pct: 0, vat_kobo: 0, client_name: 'A' }, null);
+  assert.equal(v.canRespond, false, 'expired quotes cannot be accepted'); assert.equal(v.expired, true);
+});
