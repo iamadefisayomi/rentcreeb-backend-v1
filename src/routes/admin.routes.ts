@@ -10,6 +10,7 @@ import { mountAgentOS } from './admin/agentOS';
 import { mountTenantOS } from './admin/tenantOS';
 import { mountPropertyOS } from './admin/propertyOS';
 import { mountBusinessTools } from './admin/businessTools';
+import { mountWebAnalytics } from './admin/webAnalytics';
 import { mountMailing } from './admin/mailing';
 import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
@@ -45,6 +46,7 @@ mountAgentOS(r); // Agent OS (migration 052)
 mountTenantOS(r); // Tenant OS (migration 053)
 mountPropertyOS(r); // Property OS + Developer OS (migration 054)
 mountBusinessTools(r); // campaigns, imports, assistant, accounting usage (migration 055)
+mountWebAnalytics(r); // website analytics (migration 056)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);

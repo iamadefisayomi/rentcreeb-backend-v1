@@ -17,6 +17,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return res.status(err.status).json({ error: { code: err.code ?? 'ERROR', message: err.message, details: err.details } });
   if ((err as any)?.code === 'LIMIT_FILE_SIZE')
     return res.status(413).json({ error: { code: 'FILE_TOO_LARGE', message: 'That photo is too large. Choose a smaller one.' } });
+  // Request-body problems from express.json (bad JSON, a bare string, too large) are the caller's fault, not a 500.
+  const bodyErr = (err as any)?.type as string | undefined;
+  if (bodyErr === 'entity.parse.failed') return res.status(400).json({ error: { code: 'BAD_JSON', message: 'The request body is not valid JSON' } });
+  if (bodyErr === 'entity.too.large') return res.status(413).json({ error: { code: 'TOO_LARGE', message: 'The request is too large' } });
+  if (bodyErr && /^(encoding|charset)\.unsupported$|^request\.(aborted|size\.invalid)$|^stream\.encoding\.set$/.test(bodyErr))
+    return res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'The request body could not be read' } });
   if ((err as any)?.name === 'MulterError')
     return res.status(400).json({ error: { code: 'BAD_UPLOAD', message: (err as any).code === 'LIMIT_FILE_COUNT' ? 'You can upload up to 10 files at once' : 'Upload could not be read' } });
   logger.error({ err, path: req.path }, 'unhandled error');

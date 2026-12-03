@@ -215,10 +215,10 @@
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
     ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
-    ['Platform', [['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
+    ['Platform', [['web-analytics', 'Website analytics'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -229,6 +229,7 @@
     'agent-queue': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11l2 2 4-4',
     'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
     'property-queue': 'M3 21h18M5 21V8l7-5 7 5v13M9 13h6M9 17h6',
+    'web-analytics': 'M3 3v18h18M7 15l4-4 3 3 6-6',
     'business-tools': 'M4 4h16v12H5.17L4 17.17V4zM8 8h8M8 12h5',
     'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
@@ -2316,6 +2317,247 @@
   };
 
   /** Landlord / manager / developer ecosystem: KPIs and reservation disputes (money). Full admins. */
+  // ───────── Website analytics (migration 056) ─────────
+  var WA_SITE = 'https://www.rentcreeb.com';
+  var WA_TABS = [['overview', 'Overview'], ['realtime', 'Real-time'], ['pages', 'Pages'], ['sources', 'Sources'], ['audience', 'Audience'], ['events', 'Events'], ['funnel', 'Funnel'], ['vitals', 'Performance'], ['errors', 'Errors']];
+  var WA_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days'], ['12m', '12 months']];
+  var WA_FILTER_LABEL = { path: 'Page', device: 'Device', browser: 'Browser', os: 'OS', country: 'Country', region: 'Region', city: 'City', channel: 'Channel', source: 'Source', campaign: 'Campaign', role: 'Role', lang: 'Language' };
+  var WA_EVENT_NAMES = { sign_up: 'Signed up', login: 'Signed in', social_auth_start: 'Started Google / social sign-in', waitlist_join: 'Joined the waitlist', contact_submit: 'Sent the contact form', enquiry_sent: 'Messaged about a property',
+    checkout_started: 'Started a payment', inspection_booked: 'Inspection booked (paid)', listing_submitted: 'Submitted a listing', listing_draft_saved: 'Saved a listing draft', call_click: 'Tapped a phone number', whatsapp_click: 'Tapped WhatsApp',
+    email_click: 'Tapped an email address', outbound_click: 'Left to another site', not_found: 'Hit a broken link' };
+  var WA_CSV = {};
+  function waRange(q) {
+    var now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var day = function (s) { var p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); };
+    var r = q.range || '30d', from, to = now;
+    if (r === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(q.from || '') && /^\d{4}-\d{2}-\d{2}$/.test(q.to || '')) { from = day(q.from); to = new Date(day(q.to).getTime() + 864e5); if (to > now) to = now; }
+    else if (r === 'today') from = d0;
+    else if (r === 'yesterday') { from = new Date(d0.getTime() - 864e5); to = d0; }
+    else if (r === '7d') from = new Date(now.getTime() - 7 * 864e5);
+    else if (r === '90d') from = new Date(now.getTime() - 90 * 864e5);
+    else if (r === '12m') from = new Date(now.getTime() - 365 * 864e5);
+    else { r = '30d'; from = new Date(now.getTime() - 30 * 864e5); }
+    return { key: r, from: from, to: to };
+  }
+  function waFilters(q) { try { var f = JSON.parse(q.f || '{}'); return f && typeof f === 'object' ? f : {}; } catch (e) { return {}; } }
+  function waHash(q, patch) { var n = {}; Object.keys(q).forEach(function (k) { n[k] = q[k]; }); Object.keys(patch).forEach(function (k) { n[k] = patch[k]; }); return '/web-analytics' + qs(n); }
+  function waNum(v) { return Number(v || 0).toLocaleString('en-NG'); }
+  function waDur(sec) { sec = Math.round(Number(sec || 0)); if (sec < 60) return sec + 's'; var m = Math.floor(sec / 60); return m < 60 ? m + 'm ' + (sec % 60) + 's' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
+  function waPct(v) { return v == null ? '—' : Number(v).toLocaleString('en-NG', { maximumFractionDigits: 1 }) + '%'; }
+  function waDelta(cur, prev, inverse) {
+    cur = Number(cur || 0); prev = Number(prev || 0);
+    if (!prev) return cur ? '<span class="wa-delta up">new</span>' : '';
+    var ch = ((cur - prev) / prev) * 100; if (Math.abs(ch) < 0.5) return '<span class="wa-delta">±0%</span>';
+    var good = inverse ? ch < 0 : ch > 0;
+    return '<span class="wa-delta ' + (good ? 'up' : 'down') + '">' + (ch > 0 ? '▲ ' : '▼ ') + Math.abs(ch).toFixed(Math.abs(ch) > 99 ? 0 : 1) + '%</span>';
+  }
+  /** Bars for any series of {label, value}; hover shows the value. */
+  function waBars(series, title, fmt) {
+    if (!series || !series.length) return '';
+    var f = fmt || waNum; var max = Math.max.apply(null, series.map(function (d) { return d.value; }).concat([1]));
+    var w = 600, h = 110, gap = series.length > 60 ? 1 : 3, bw = (w - gap * (series.length - 1)) / series.length;
+    var total = series.reduce(function (t, d) { return t + d.value; }, 0);
+    var bars = series.map(function (d, i) {
+      var bh = Math.max(d.value ? 2 : 0, Math.round((d.value / max) * (h - 4)));
+      return '<rect class="bar" x="' + (i * (bw + gap)).toFixed(1) + '" y="' + (h - bh) + '" width="' + Math.max(bw, 0.5).toFixed(1) + '" height="' + bh + '" rx="1.5"><title>' + esc(d.label + ': ' + f(d.value)) + '</title></rect>';
+    }).join('');
+    return '<div class="chart-box"><div class="chart-sum"><b>' + esc(f(total)) + '</b><span>' + esc(title) + ' · peak ' + esc(f(max === 1 && !total ? 0 : max)) + '</span></div>' +
+      '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="' + esc(title) + '">' + bars + '</svg>' +
+      '<div class="chart-axis"><span>' + esc(series[0].label) + '</span><span>' + esc(series[series.length - 1].label) + '</span></div></div>';
+  }
+  function waLabel(t) {
+    if (/T\d\d$/.test(t)) { var p = t.split('T'); return new Date(p[0] + 'T12:00:00').toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }) + ' ' + p[1] + ':00'; }
+    return new Date(t + 'T12:00:00').toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
+  }
+  /** A table that can be exported (CSV) and whose first column filters the whole page. */
+  function waTable(id, title, cols, rows, cells, filterKey, empty) {
+    WA_CSV[id] = { cols: cols, rows: (rows || []).map(function (r) { return cells(r).map(function (c) { return c.csv != null ? c.csv : String(c.text == null ? '' : c.text); }); }) };
+    var body = table(cols, rows || [], function (r) {
+      return '<tr>' + cells(r).map(function (c, i) {
+        var inner = c.html != null ? c.html : esc(c.text == null ? '' : c.text);
+        if (i === 0 && filterKey && c.filter != null) inner = '<a href="#" class="wa-f" data-k="' + esc(filterKey) + '" data-v="' + esc(c.filter) + '" title="Filter the whole page by this">' + inner + '</a>';
+        return '<td' + (i > 0 ? ' class="num"' : '') + '>' + inner + '</td>';
+      }).join('') + '</tr>';
+    }, empty || 'No data for this period.');
+    return section(title, body, rows && rows.length ? '<button class="btn sm ghost" data-csv="' + esc(id) + '">CSV</button>' : '');
+  }
+  function waBreak(id, title, list, key) {
+    var tot = (list || []).reduce(function (t, x) { return t + Number(x.visitors || 0); }, 0) || 1;
+    return waTable(id, title, [title, 'Visitors', 'Share', 'Page views'], list, function (x) {
+      var share = 100 * Number(x.visitors || 0) / tot;
+      return [{ text: x.key, filter: x.key }, { text: waNum(x.visitors), csv: x.visitors }, { html: '<span class="wa-share"><i style="width:' + share.toFixed(1) + '%"></i></span> ' + share.toFixed(1) + '%', csv: share.toFixed(1) }, { text: waNum(x.pageviews), csv: x.pageviews }];
+    }, key);
+  }
+  function waCsvDownload(id) {
+    var t = WA_CSV[id]; if (!t) return;
+    var cell = function (v) { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var csv = '﻿' + [t.cols].concat(t.rows).map(function (r) { return r.map(cell).join(','); }).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'rentcreeb-' + id + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function waGet(kind, rg, f, extra) {
+    var p = { from: rg.from.toISOString(), to: rg.to.toISOString(), filters: JSON.stringify(f) }; Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+    return api('/admin/web-analytics/' + kind + qs(p));
+  }
+  function waHeat(list) {
+    var max = Math.max.apply(null, (list || []).map(function (x) { return x[2]; }).concat([1]));
+    var cell = {}; (list || []).forEach(function (x) { cell[x[0] + '-' + x[1]] = x[2]; });
+    var days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hours = []; for (var h = 0; h < 24; h++) hours.push(h);
+    return '<div class="wa-heat"><span></span>' + hours.map(function (hh) { return '<span class="h">' + (hh % 3 === 0 ? hh : '') + '</span>'; }).join('') +
+      days.map(function (dn, i) { return '<span class="d">' + dn + '</span>' + hours.map(function (hh) { var n = cell[(i + 1) + '-' + hh] || 0; return '<i style="opacity:' + (n ? (0.15 + 0.85 * n / max).toFixed(2) : 0.06) + '" title="' + dn + ' ' + hh + ':00 · ' + n + ' page views"></i>'; }).join(''); }).join('') + '</div>';
+  }
+
+  PAGES['web-analytics'] = function (r) {
+    var q = r.q, tab = q.tab || 'overview', rg = waRange(q), f = waFilters(q);
+    WA_CSV = {};
+    shell('web-analytics', 'Website analytics', 'First-party analytics for rentcreeb.com: no third-party trackers and no IP addresses stored. Visitors whose browser asks not to be tracked are not counted.');
+    var chips = Object.keys(f).map(function (k) {
+      var nf = {}; Object.keys(f).forEach(function (x) { if (x !== k) nf[x] = f[x]; });
+      return '<a class="wa-chip on" href="#' + waHash(q, { f: JSON.stringify(nf) }) + '" title="Remove this filter">' + esc((WA_FILTER_LABEL[k] || k) + ': ' + f[k]) + ' ✕</a>';
+    }).join('');
+    var head = tabs(WA_TABS, tab, function (t) { return waHash(q, { tab: t }); }) +
+      (tab === 'realtime' ? '' : '<div class="row wa-bar">' + WA_RANGES.map(function (x) { return '<a class="wa-chip' + (rg.key === x[0] ? ' on' : '') + '" href="#' + waHash(q, { range: x[0], from: '', to: '' }) + '">' + esc(x[1]) + '</a>'; }).join('') +
+        '<form class="row wa-custom" id="waCustom"><input type="date" name="from" value="' + esc(q.from || '') + '"/><span class="faint">to</span><input type="date" name="to" value="' + esc(q.to || '') + '"/><button class="btn sm">Apply</button></form></div>') +
+      (chips ? '<div class="row wa-bar"><span class="faint">Filtered by</span>' + chips + '<a class="faint" href="#' + waHash(q, { f: '' }) + '">Clear all</a></div>' : '');
+    var after = function () {
+      bind('[data-csv]', function (id) { waCsvDownload(id); });
+      $$('.wa-f').forEach(function (a) {
+        a.onclick = function (e) { e.preventDefault(); var nf = {}; Object.keys(f).forEach(function (x) { nf[x] = f[x]; }); nf[a.getAttribute('data-k')] = a.getAttribute('data-v'); location.hash = '#' + waHash(q, { f: JSON.stringify(nf) }); };
+      });
+      var cf = $('#waCustom'); if (cf) cf.onsubmit = function (e) { e.preventDefault(); if (cf.from.value && cf.to.value) location.hash = '#' + waHash(q, { range: 'custom', from: cf.from.value, to: cf.to.value }); };
+    };
+    var notReady = function (j) { if (j && j.data && j.data.notReady) { view(head + section('Not switched on yet', '<p class="faint">Run migration 056_web_analytics.sql, then deploy the backend and the website. Data appears as soon as people visit.</p>')); return true; } return false; };
+    var done = function (html) { view(head + html); after(); };
+
+    if (tab === 'overview') return Promise.all([waGet('overview', rg, f), waGet('pages', rg, f), waGet('sources', rg, f), waGet('audience', rg, f)]).then(function (res) {
+      if (notReady(res[0])) return;
+      var o = res[0].data || {}, p = res[0].previous || {}, pages = (res[1].data || {}).pages || [], src = res[2].data || {}, au = res[3].data || {};
+      var tiles = [
+        [waNum(o.visitors), 'Visitors', waDelta(o.visitors, p.visitors)], [waNum(o.sessions), 'Sessions', waDelta(o.sessions, p.sessions)], [waNum(o.pageviews), 'Page views', waDelta(o.pageviews, p.pageviews)],
+        [waNum(o.pagesPerSession), 'Pages / session', waDelta(o.pagesPerSession, p.pagesPerSession)], [waDur(o.avgSessionSec), 'Avg session', waDelta(o.avgSessionSec, p.avgSessionSec)],
+        [waPct(o.bounceRate), 'Bounce rate', waDelta(o.bounceRate, p.bounceRate, true)], [waNum(o.newVisitors), 'New visitors', waDelta(o.newVisitors, p.newVisitors)],
+        [waNum(o.signedInVisitors), 'Signed-in visitors', waDelta(o.signedInVisitors, p.signedInVisitors)], [waDur(o.avgTimeOnPageSec), 'Avg time on page', waDelta(o.avgTimeOnPageSec, p.avgTimeOnPageSec)],
+        [waNum(o.events), 'Events', waDelta(o.events, p.events)]];
+      var pv = (o.series || []).map(function (s) { return { label: waLabel(s.t), value: s.pageviews }; });
+      var vi = (o.series || []).map(function (s) { return { label: waLabel(s.t), value: s.visitors }; });
+      done('<div class="grid cols-4">' + tiles.map(function (t) { return '<div class="card stat kpi"><span class="l">' + esc(t[1]) + '</span><span class="n">' + t[0] + '</span><div>' + t[2] + ' <span class="faint">vs previous period</span></div></div>'; }).join('') + '</div>' +
+        '<div class="grid cols-2">' + section('Page views', waBars(pv, 'page views')) + section('Visitors', waBars(vi, 'visitors')) + '</div>' +
+        '<div class="grid cols-2">' +
+          waTable('top-pages', 'Top pages', ['Page', 'Views', 'Visitors'], pages.slice(0, 10), function (x) { return [{ text: x.path, filter: x.path }, { text: waNum(x.views), csv: x.views }, { text: waNum(x.visitors), csv: x.visitors }]; }, 'path') +
+          waTable('channels', 'Channels', ['Channel', 'Sessions', 'Conversion'], src.channels, function (x) { return [{ text: x.key, filter: x.key }, { text: waNum(x.sessions), csv: x.sessions }, { text: waPct(x.conversionRate), csv: x.conversionRate }]; }, 'channel') +
+          waBreak('devices', 'Devices', au.devices, 'device') + waBreak('countries', 'Countries', (au.countries || []).slice(0, 10), 'country') +
+        '</div>');
+    }).catch(fail);
+
+    if (tab === 'realtime') {
+      var load = function () {
+        return waGet('realtime', rg, f).then(function (j) {
+          if (notReady(j)) return;
+          var d = j.data || {};
+          done('<div class="grid cols-4"><div class="card stat kpi"><span class="l">Active now (last 5 minutes)</span><span class="n">' + waNum(d.activeVisitors) + '</span><div class="faint">' + waNum(d.activeSignedIn) + ' signed in · refreshes every 15 seconds</div></div></div>' +
+            section('Page views per minute (last 30 minutes)', waBars((d.perMinute || []).map(function (m) { return { label: m.t, value: m.pageviews }; }), 'page views')) +
+            '<div class="grid cols-2">' + waTable('rt-pages', 'Pages being viewed', ['Page', 'Visitors'], d.pagesNow, function (x) { return [{ text: x.path }, { text: waNum(x.visitors), csv: x.visitors }]; }, null, 'Nobody on the site right now.') +
+              waTable('rt-countries', 'Where from', ['Country', 'Visitors'], d.countries, function (x) { return [{ text: x.key }, { text: waNum(x.visitors), csv: x.visitors }]; }, null, 'Nobody on the site right now.') + '</div>' +
+            waTable('rt-recent', 'Latest activity', ['When', 'What', 'Page', 'From', 'Device'], d.recent, function (x) {
+              return [{ text: ago(x.ts), csv: x.ts }, { html: x.type === 'pageview' ? 'Page view' : x.type === 'error' ? badge('Error', 'danger') + ' ' + esc(x.name || '') : badge(WA_EVENT_NAMES[x.name] || x.name || x.type, 'ok'), csv: x.type + ' ' + (x.name || '') },
+                { text: x.path }, { text: [x.city, x.country].filter(Boolean).join(', ') + (x.channel ? ' · ' + x.channel : '') + (x.signedIn ? ' · signed in' : '') }, { text: x.device || '' }];
+            }, null, 'No activity in the last 30 minutes.'));
+        }).catch(fail);
+      };
+      pageTimer = setInterval(function () { if (document.visibilityState === 'visible') load(); }, 15000);
+      return load();
+    }
+
+    if (tab === 'pages') return waGet('pages', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {};
+      done(waTable('pages', 'Pages', ['Page', 'Views', 'Visitors', 'Entries', 'Exits', 'Exit rate', 'Bounce (entries)', 'Avg time', 'Scroll'], d.pages, function (x) {
+          return [{ html: esc(x.path) + ' <a href="' + esc(WA_SITE + x.path) + '" target="_blank" rel="noopener" class="faint" title="Open on the website">↗</a>' + (x.title ? '<div class="faint">' + esc(x.title) + '</div>' : ''), csv: x.path, filter: x.path },
+            { text: waNum(x.views), csv: x.views }, { text: waNum(x.visitors), csv: x.visitors }, { text: waNum(x.entries), csv: x.entries }, { text: waNum(x.exits), csv: x.exits },
+            { text: waPct(x.exitRate), csv: x.exitRate }, { text: waPct(x.bounceRate), csv: x.bounceRate }, { text: waDur(x.avgTimeSec), csv: x.avgTimeSec }, { text: x.avgScroll ? x.avgScroll + '%' : '—', csv: x.avgScroll }];
+        }, 'path') +
+        waTable('not-found', 'Broken links (404)', ['Address', 'Hits'], d.notFound, function (x) { return [{ text: x.path }, { text: waNum(x.hits), csv: x.hits }]; }, null, 'No broken links hit in this period.'));
+    }).catch(fail);
+
+    if (tab === 'sources') return waGet('sources', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {};
+      done(waTable('channels', 'Channels', ['Channel', 'Sessions', 'Visitors', 'Bounce', 'Sign-ups', 'Bookings / payments', 'Conversion'], d.channels, function (x) {
+          return [{ text: x.key, filter: x.key }, { text: waNum(x.sessions), csv: x.sessions }, { text: waNum(x.visitors), csv: x.visitors }, { text: waPct(x.bounceRate), csv: x.bounceRate }, { text: waNum(x.signUps), csv: x.signUps }, { text: waNum(x.conversions), csv: x.conversions }, { text: waPct(x.conversionRate), csv: x.conversionRate }];
+        }, 'channel') +
+        '<div class="grid cols-2">' + waTable('referrers', 'Referring sites', ['Site', 'Sessions', 'Sign-ups'], d.referrers, function (x) { return [{ text: x.key, filter: x.key }, { text: waNum(x.sessions), csv: x.sessions }, { text: waNum(x.signUps), csv: x.signUps }]; }, 'source') +
+        waTable('campaigns', 'Campaigns (UTM)', ['Campaign', 'Source / medium', 'Sessions', 'Sign-ups', 'Conversions'], d.campaigns, function (x) {
+          return [{ text: x.campaign || '(none)', filter: x.campaign || null }, { text: [x.source, x.medium].filter(Boolean).join(' / ') }, { text: waNum(x.sessions), csv: x.sessions }, { text: waNum(x.signUps), csv: x.signUps }, { text: waNum(x.conversions), csv: x.conversions }];
+        }, 'campaign', 'No tagged campaigns. Add ?utm_source=…&utm_campaign=… to the links you share.') + '</div>' +
+        section('Tagging links', '<p class="faint">Add <code>utm_source</code>, <code>utm_medium</code> and <code>utm_campaign</code> to links in ads, emails, WhatsApp broadcasts and flyers, for example <code>' + esc(WA_SITE) + '/for-rent?utm_source=whatsapp&amp;utm_medium=social&amp;utm_campaign=dec-promo</code>, to see them here.</p>'));
+    }).catch(fail);
+
+    if (tab === 'audience') return waGet('audience', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {}; var nv = d.newVsReturning || {};
+      done('<div class="grid cols-4"><div class="card stat kpi"><span class="l">New visitors</span><span class="n">' + waNum(nv.new) + '</span></div><div class="card stat kpi"><span class="l">Returning visitors</span><span class="n">' + waNum(nv.returning) + '</span></div></div>' +
+        section('When people visit (Lagos time)', waHeat(d.heatmap)) +
+        '<div class="grid cols-2">' + waBreak('devices', 'Devices', d.devices, 'device') + waBreak('browsers', 'Browsers', d.browsers, 'browser') + waBreak('os', 'Operating systems', d.os, 'os') +
+        waTable('screens', 'Screen sizes', ['Screen', 'Visitors'], d.screens, function (x) { return [{ text: x.key }, { text: waNum(x.visitors), csv: x.visitors }]; }) +
+        waBreak('countries', 'Countries', d.countries, 'country') + waBreak('regions', 'Regions / states', d.regions, 'region') + waBreak('cities', 'Cities', d.cities, 'city') + waBreak('languages', 'Languages', d.languages, 'lang') +
+        waTable('roles', 'Who (signed-in role)', ['Role', 'Visitors', 'Page views'], d.roles, function (x) { return [{ text: x.key === 'guest' ? 'Not signed in' : String(x.key).replace(/_/g, ' '), filter: x.key }, { text: waNum(x.visitors), csv: x.visitors }, { text: waNum(x.pageviews), csv: x.pageviews }]; }, 'role') +
+        waTable('top-users', 'Most active signed-in people', ['Person', 'Role', 'Page views', 'Last seen'], d.topUsers, function (x) {
+          return [{ html: userLink({ id: x.userId, first_name: x.name || x.email || 'User' }), csv: x.name || x.email }, { text: String(x.role || '').replace(/_/g, ' ') }, { text: waNum(x.pageviews), csv: x.pageviews }, { text: ago(x.lastSeen), csv: x.lastSeen }];
+        }) + '</div>');
+    }).catch(fail);
+
+    if (tab === 'events') return waGet('events', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {};
+      done(waTable('events', 'Events', ['Event', 'Count', 'Visitors', 'Sessions'], d.events, function (x) { return [{ html: esc(WA_EVENT_NAMES[x.name] || x.name) + ' <span class="faint">' + esc(x.name) + '</span>', csv: x.name }, { text: waNum(x.count), csv: x.count }, { text: waNum(x.visitors), csv: x.visitors }, { text: waNum(x.sessions), csv: x.sessions }]; }) +
+        '<div class="grid cols-2">' + waTable('searches', 'What people search for', ['Search', 'Page', 'Searches', 'Visitors'], d.searches, function (x) { return [{ text: x.term }, { text: '/' + x.page }, { text: waNum(x.count), csv: x.count }, { text: waNum(x.visitors), csv: x.visitors }]; }, null, 'No searches in this period.') +
+        waTable('listings', 'Most viewed listings and projects', ['Page', 'Views', 'Visitors'], d.listings, function (x) { return [{ html: esc(x.path) + ' <a href="' + esc(WA_SITE + x.path) + '" target="_blank" rel="noopener" class="faint">↗</a>', csv: x.path, filter: x.path }, { text: waNum(x.views), csv: x.views }, { text: waNum(x.visitors), csv: x.visitors }]; }, 'path') +
+        waTable('labels', 'Event details', ['Event', 'Detail', 'Count'], d.labels, function (x) { return [{ text: WA_EVENT_NAMES[x.name] || x.name }, { text: x.label }, { text: waNum(x.count), csv: x.count }]; }) +
+        waTable('scroll', 'How far people scroll', ['Depth', 'Page views'], d.scroll, function (x) { return [{ text: x.key }, { text: waNum(x.pages), csv: x.pages }]; }) + '</div>');
+    }).catch(fail);
+
+    if (tab === 'funnel') {
+      var steps = null; try { steps = q.steps ? JSON.parse(q.steps) : null; } catch (e) { steps = null; }
+      var ff = {}; Object.keys(f).forEach(function (k) { ff[k] = f[k]; }); if (steps) ff.steps = steps;
+      return waGet('funnel', rg, ff).then(function (j) {
+        if (notReady(j)) return; var st = (j.data || {}).steps || []; var first = st.length ? st[0].sessions || 0 : 0;
+        var bars = st.map(function (s, i) {
+          var pctAll = first ? 100 * s.sessions / first : 0; var prev = i ? st[i - 1].sessions : 0; var stepPct = i && prev ? 100 * s.sessions / prev : null;
+          return '<div class="wa-step"><div class="row between"><b>' + (i + 1) + '. ' + esc(s.label) + '</b><span>' + waNum(s.sessions) + ' sessions · ' + pctAll.toFixed(1) + '% of all' + (stepPct != null ? ' · ' + stepPct.toFixed(1) + '% from the step before' : '') + '</span></div><span class="wa-share big"><i style="width:' + pctAll.toFixed(1) + '%"></i></span></div>';
+        }).join('');
+        var text = (steps || []).map(function (s) { return [s.label || '', s.type, s.value].join(' | '); }).join('\n');
+        done(section(steps ? 'Your funnel' : 'Visit → listing → sign-up → booking', bars || '<div class="empty">No sessions in this period.</div>') +
+          section('Build your own funnel', '<p class="faint">One step per line: <code>label | path | /page*</code> or <code>label | event | event_name</code>. End a path with * for “starts with”; separate alternatives with |. Steps only count in order within a visit.</p>' +
+            '<form id="waFunnel" class="stack"><textarea name="steps" rows="5" placeholder="Rent search | path | /for-rent*&#10;Viewed a listing | path | /property/*&#10;Messaged | event | enquiry_sent&#10;Paid | event | inspection_booked">' + esc(text) + '</textarea><div class="row"><button class="btn sm">Show funnel</button>' + (steps ? '<a class="btn sm ghost" href="#' + waHash(q, { steps: '' }) + '">Back to default</a>' : '') + '</div></form>'));
+        var fm = $('#waFunnel'); if (fm) fm.onsubmit = function (e) {
+          e.preventDefault();
+          var list = fm.steps.value.split('\n').map(function (l) { var p = l.split('|').map(function (x) { return x.trim(); }); if (p.length < 3) return null; return { label: p[0] || p.slice(2).join('|'), type: p[1] === 'event' ? 'event' : 'path', value: p.slice(2).join('|') }; }).filter(Boolean);
+          if (list.length < 2) return toast('Add at least two steps', 'err');
+          location.hash = '#' + waHash(q, { steps: JSON.stringify(list.slice(0, 8)) });
+        };
+      }).catch(fail);
+    }
+
+    if (tab === 'vitals') return waGet('vitals', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {};
+      var INFO = { LCP: ['Largest Contentful Paint', 'ms', 'How fast the main content shows'], INP: ['Interaction to Next Paint', 'ms', 'How fast the page responds to taps'], CLS: ['Cumulative Layout Shift', '', 'How much the page jumps around'],
+        FCP: ['First Contentful Paint', 'ms', 'When anything first shows'], TTFB: ['Time to First Byte', 'ms', 'How fast the server answers'] };
+      var cards = (d.metrics || []).map(function (m) {
+        var i = INFO[m.name] || [m.name, '', '']; var tot = m.samples || 1; var tone = m.p75 <= m.goodThreshold ? 'ok' : m.p75 <= m.poorThreshold ? 'warn' : 'danger';
+        return '<div class="card stat kpi"><span class="l">' + esc(i[0]) + '</span><span class="n">' + esc(m.name === 'CLS' ? Number(m.p75).toFixed(3) : waNum(Math.round(m.p75)) + ' ' + i[1]) + ' ' + badge(tone === 'ok' ? 'Good' : tone === 'warn' ? 'Needs work' : 'Poor', tone) + '</span>' +
+          '<div class="wa-vital"><i class="g" style="width:' + (100 * m.good / tot).toFixed(1) + '%"></i><i class="n" style="width:' + (100 * m.needsImprovement / tot).toFixed(1) + '%"></i><i class="p" style="width:' + (100 * m.poor / tot).toFixed(1) + '%"></i></div>' +
+          '<span class="faint">' + esc(i[2]) + ' · 75th percentile of ' + waNum(m.samples) + ' visits</span></div>';
+      }).join('');
+      done('<div class="grid cols-4">' + (cards || '<div class="empty">No measurements yet.</div>') + '</div>' +
+        waTable('vitals-pages', 'By page (75th percentile)', ['Page', 'Samples', 'LCP (ms)', 'INP (ms)', 'CLS', 'TTFB (ms)'], d.byPage, function (x) { return [{ text: x.path, filter: x.path }, { text: waNum(x.samples), csv: x.samples }, { text: x.LCP == null ? '—' : waNum(x.LCP), csv: x.LCP }, { text: x.INP == null ? '—' : waNum(x.INP), csv: x.INP }, { text: x.CLS == null ? '—' : x.CLS, csv: x.CLS }, { text: x.TTFB == null ? '—' : waNum(x.TTFB), csv: x.TTFB }]; }, 'path') +
+        waTable('vitals-devices', 'By device (75th percentile)', ['Device', 'Samples', 'LCP (ms)', 'INP (ms)', 'CLS'], d.byDevice, function (x) { return [{ text: x.device, filter: x.device }, { text: waNum(x.samples), csv: x.samples }, { text: x.LCP == null ? '—' : waNum(x.LCP), csv: x.LCP }, { text: x.INP == null ? '—' : waNum(x.INP), csv: x.INP }, { text: x.CLS == null ? '—' : x.CLS, csv: x.CLS }]; }, 'device') +
+        section('What good looks like', '<p class="faint">Google’s targets for 75% of visits: LCP under 2.5 s, INP under 200 ms, CLS under 0.1. These are measured on real visitors’ phones and computers.</p>'));
+    }).catch(fail);
+
+    if (tab === 'errors') return waGet('errors', rg, f).then(function (j) {
+      if (notReady(j)) return; var d = j.data || {};
+      done(waTable('errors', 'JavaScript errors (' + waNum(d.total) + ')', ['Error', 'Count', 'Sessions', 'Pages', 'Browsers', 'Last seen'], d.errors, function (x) {
+        return [{ html: '<code>' + esc(x.message) + '</code>' + (x.source ? '<div class="faint">' + esc(x.source) + '</div>' : ''), csv: x.message }, { text: waNum(x.count), csv: x.count }, { text: waNum(x.sessions), csv: x.sessions },
+          { text: (x.paths || []).join(', ') }, { text: (x.browsers || []).join(', ') }, { text: ago(x.lastSeen), csv: x.lastSeen }];
+      }, null, 'No errors recorded in this period.'));
+    }).catch(fail);
+    return done('<div class="empty">Unknown report.</div>');
+  };
   PAGES['business-tools'] = function (r) {
     var tab = r.q.tab || 'campaigns';
     shell('business-tools', 'Business tools', 'Campaigns people send to their own tenants, leads, buyers and customers; bulk imports; the work assistant; accounting exports. SMS is paid from the sender’s wallet.');

@@ -61,6 +61,8 @@ const MANAGER_ALLOW: Rule[] = [
   // Business tools (migration 055): campaign and usage oversight (stopping a campaign refunds money, so full-admin)
   ['GET', /^\/user-campaigns$/],
   ['GET', /^\/business-tools\/usage$/],
+  // Website analytics (migration 056): read-only reports
+  ['GET', /^\/web-analytics\/[a-z]+$/],
   ['GET POST', /^\/notes$/],
   // trust reviews (migration 048): business verification, listing authority, inspections
   ['GET', /^\/trust\/queue$/],

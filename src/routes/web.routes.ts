@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { env } from '../config/env';
+import { env, isProd } from '../config/env';
 import { anonClient, db, unwrap } from '../lib/supabase';
 import { badRequest, conflict, HttpError } from '../lib/errors';
 import { passwordSchema } from '../lib/common';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
+import { fromWebsite } from '../middleware/webRateKey';
+import { ingest } from '../services/webAnalytics';
 import { sendEmail } from '../lib/email';
 import { logger } from '../lib/logger';
 import { markWaitlistContacted, sendWaitlistWelcome } from '../services/mailing';
@@ -317,6 +319,28 @@ r.patch('/admin/waitlist/:id', authenticate, requireRole('admin'), async (req, r
 r.delete('/admin/waitlist/:id', authenticate, requireRole('admin'), async (req, res) => {
   const { data: c } = await db.from('mailing_contacts').select('tags').eq('id', req.params.id).maybeSingle();
   if (c) await db.from('mailing_contacts').update({ tags: (c.tags ?? []).filter((t: string) => t !== 'waitlist') }).eq('id', req.params.id);
+  res.status(204).end();
+});
+
+
+/**
+ * Website analytics (migration 056). Called only by the website's own /api/a route, which adds the visitor's user
+ * agent and Vercel's geo headers (trusted only together with the website key). Signed-in visitors are linked to their
+ * account so admins can see signed-in vs guest traffic. Always answers 204: analytics must never break a page.
+ */
+r.post('/analytics', optionalAuth, async (req, res) => {
+  const web = fromWebsite(req);
+  if (!web && isProd) return res.status(204).end();
+  // Signed-in people who switched Analytics off (Cookie Preferences) are never recorded.
+  if ((req.user as any)?.privacy_prefs?.analytics === false) return res.status(204).end();
+  const h = (k: string) => { const v = req.get(k); try { return v ? decodeURIComponent(v).slice(0, 80) : null; } catch { return v?.slice(0, 80) ?? null; } };
+  try {
+    await ingest(req.body, {
+      ua: (web ? req.get('x-rentcreeb-ua') : null) ?? req.get('user-agent') ?? '',
+      country: web ? h('x-rentcreeb-geo-country') : null, region: web ? h('x-rentcreeb-geo-region') : null, city: web ? h('x-rentcreeb-geo-city') : null,
+      userId: req.user?.id ?? null, role: req.user?.role ?? null,
+    });
+  } catch (e) { logger.debug({ err: String((e as Error).message).slice(0, 200) }, 'analytics batch rejected'); }
   res.status(204).end();
 });
 
