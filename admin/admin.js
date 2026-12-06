@@ -209,16 +209,16 @@
   // ───────── shell ─────────
   var NAV = [
     ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
-    ['Review queues', [['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'], ['property-queue', 'Property reviews'],
+    ['Review queues', [['issues', 'All issues'], ['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'], ['property-queue', 'Property reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['maintenance', 'Maintenance tickets'], ['activity', 'App activity'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['web-analytics', 'Website analytics'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave', 'co-tenancy'];
+  var MANAGER_SECTIONS = ['overview', 'issues', 'maintenance', 'activity', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave', 'co-tenancy'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -234,6 +234,9 @@
     'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
     'tenant-ops': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
+    issues: 'M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
+    activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
+    maintenance: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z',
     'co-tenancy': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22v-6M15 22v-6M12 3v19',
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
@@ -2582,6 +2585,95 @@
     }).catch(fail);
   };
   /** Co-Tenancy (migration 058): consent reviews, listing moderation, application patterns, money, disputes, replacements. */
+  // ═════════ All issues ═════════
+  /** Everything users have raised in the app that still needs someone: support, complaints, disputes, reports, escalations. */
+  PAGES.issues = function (r) {
+    var src = r.q.source || ''; var urgent = r.q.urgent === 'true';
+    shell('issues', 'All issues', 'Every open issue raised in the app, in one place: support requests, complaints, maintenance tickets that are escalated or late, disputes and reports. Open one to handle it on its own page.');
+    return api('/admin/issues' + qs({ source: src || undefined, urgent: urgent ? 'true' : undefined })).then(function (j) {
+      var counts = j.counts || {}; var all = Object.keys(counts).reduce(function (s, k) { return s + counts[k]; }, 0);
+      var chips = [['', 'All', src ? all : j.total]].concat((j.sources || []).filter(function (s) { return counts[s.key] || s.key === src; }).map(function (s) { return [s.key, s.label, counts[s.key] || 0]; }));
+      var head = '<div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:12px">' + chips.map(function (c) {
+        return '<a class="btn sm' + (c[0] === src ? ' ok' : '') + '" href="#/issues' + qs({ source: c[0] || undefined, urgent: urgent ? 'true' : undefined }) + '">' + esc(c[1]) + ' <b>' + esc(String(c[2])) + '</b></a>';
+      }).join('') + '<a class="btn sm' + (urgent ? ' danger' : '') + '" href="#/issues' + qs({ source: src || undefined, urgent: urgent ? undefined : 'true' }) + '">' + (urgent ? 'Showing urgent only' : 'Urgent only') + '</a></div>';
+      var list = j.issues || [];
+      var who = function (p) { return p && p.id ? '<a href="#/users/' + esc(p.id) + '">' + esc(p.name || 'User') + '</a>' : '—'; };
+      view(head + (j.skipped && j.skipped.length ? '<div class="alert warn" style="margin-bottom:12px">Not checked (table missing, run its migration): ' + esc(j.skipped.join(', ')) + '</div>' : '') +
+        section(list.length + ' open', table(['Raised', 'Type', 'Issue', 'By', 'Against', 'Status', ''], list, function (x, i) {
+          var det = Object.keys(x.detail || {}).filter(function (k) { return x.detail[k] != null && x.detail[k] !== ''; }).map(function (k) { var v = x.detail[k]; return '<b>' + esc(k) + ':</b> ' + esc(/Kobo$/.test(k) ? naira(v) : Array.isArray(v) ? v.join(', ') : String(v)); }).join('<br>');
+          return '<tr><td class="num">' + ago(x.createdAt) + '</td><td>' + esc(x.label) + (x.urgent ? ' ' + badge('Urgent', 'bad') : '') + '</td><td>' + (x.ref ? '<span class="faint">' + esc(x.ref) + '</span> ' : '') + esc(x.title || '') +
+            (det ? '<details><summary class="faint">Details</summary><div class="faint">' + det + '</div></details>' : '') + '</td><td>' + who(x.raisedBy) + '</td><td>' + who(x.against) +
+            '</td><td>' + statusBadge(x.status) + '</td><td><a class="btn sm" href="' + esc(x.link) + '">Open</a></td></tr>';
+        }, 'Nothing open. Everything raised in the app has been handled.')));
+    }).catch(fail);
+  };
+
+  // ═════════ App activity ═════════
+  /** Read-only lists of app activity without a page of their own: shortlet bookings, bill payments, leases, screening, roommates, invoices. */
+  PAGES.activity = function (r) {
+    var kind = r.q.kind || 'shortlets'; var page = Number(r.q.page || 1);
+    shell('activity', 'App activity', 'What people are doing in the app in areas without their own admin page. Read-only; open a person to act on their account.');
+    return api('/admin/activity' + qs({ kind: kind, status: r.q.status, page: page })).then(function (j) {
+      var head = tabs((j.kinds || []).map(function (k) { return [k.key, k.label]; }), kind, function (t) { return '/activity?kind=' + t; });
+      var cell = function (c, v) {
+        if (v == null || v === '') return '<span class="faint">—</span>';
+        if (c.type === 'user') return '<a href="#/users/' + esc(v.id) + '">' + esc(v.name || 'User') + '</a>';
+        if (c.type === 'money') return naira(v);
+        if (c.type === 'date') return '<span class="num">' + ago(v) + '</span>';
+        if (c.type === 'status') return '<a href="#/activity' + qs({ kind: kind, status: v }) + '">' + statusBadge(v) + '</a>';
+        return esc(String(v));
+      };
+      view(head + (j.unavailable ? '<div class="card empty">' + esc(j.unavailable) + '</div>' :
+        (r.q.status ? '<p>Showing status <b>' + esc(r.q.status.replace(/_/g, ' ')) + '</b> · <a href="#/activity?kind=' + esc(kind) + '">Show all</a></p>' : '') +
+        section(j.total + ' record' + (j.total === 1 ? '' : 's'), table((j.cols || []).map(function (c) { return c.label; }), j.rows || [], function (x) {
+          return '<tr>' + (j.cols || []).map(function (c) { return '<td>' + cell(c, x[c.key]) + '</td>'; }).join('') + '</tr>';
+        }, 'Nothing yet.')) +
+        '<div class="row" style="justify-content:center;gap:8px">' + (page > 1 ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page - 1 }) + '">Previous</a>' : '') + (page * (j.per || 50) < j.total ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page + 1 }) + '">Next</a>' : '') + '</div>'));
+    }).catch(fail);
+  };
+
+  // ═════════ Maintenance tickets ═════════
+  /** Tenants' repair requests (MR-… ticket numbers): watch response times, step in when a landlord doesn't act. */
+  var MR_PRIO = { low: ['Low', ''], medium: ['Medium', ''], high: ['High', 'warn'], emergency: ['Emergency', 'bad'] };
+  PAGES.maintenance = function (r) {
+    if (r.path[1]) return maintenanceTicket(r.path[1]);
+    var st = r.q.status || 'open'; var page = Number(r.q.page || 1);
+    shell('maintenance', 'Maintenance tickets', 'Repair requests tenants raise in the app. Landlords handle them; step in when one is escalated, an emergency, or past its response time.');
+    var filt = '<form class="row" id="mfilter" style="margin-bottom:12px"><input class="input" name="q" placeholder="Ticket number, category or description" value="' + esc(r.q.q || '') + '"><button class="btn">Search</button></form>';
+    return api('/admin/maintenance' + qs({ status: st, q: r.q.q, page: page })).then(function (j) {
+      var c = j.counts || {};
+      view(tabs([['open', 'Open (' + (c.open || 0) + ')'], ['overdue', 'Past response time (' + (c.overdue || 0) + ')'], ['escalated', 'Escalated (' + (c.escalated || 0) + ')'], ['emergency', 'High / emergency'], ['completed', 'Completed'], ['cancelled', 'Cancelled / rejected'], ['all', 'All']], st, function (t) { return '/maintenance' + qs({ status: t, q: r.q.q }); }) + filt +
+        section(j.total + ' ticket' + (j.total === 1 ? '' : 's'), table(['Ticket', 'Property', 'Tenant', 'Landlord', 'Priority', 'Status', 'Response due', 'Raised'], j.tickets || [], function (m) {
+          var late = m.sla_due_at && ['open', 'job_posted', 'in_progress'].indexOf(m.status) >= 0 && new Date(m.sla_due_at) < new Date();
+          var p = MR_PRIO[m.priority] || [m.priority, ''];
+          return '<tr><td><a href="#/maintenance/' + esc(m.id) + '">' + esc(m.ticket_no || 'Ticket') + '</a><div class="faint">' + esc(m.category) + ': ' + esc(String(m.description || '').slice(0, 70)) + '</div>' + (m.escalated_at ? badge('Escalated', 'warn') : '') + '</td><td>' + esc(((m.property || {}).title) || '—') +
+            '</td><td>' + userLink(m.tenant) + '</td><td>' + userLink(m.landlord) + '</td><td>' + badge(p[0], p[1]) + '</td><td>' + statusBadge(m.status) + '</td><td class="num">' + (m.sla_due_at ? (late ? badge('Late ' + ago(m.sla_due_at), 'bad') : esc(new Date(m.sla_due_at).toLocaleString('en-NG'))) : '—') + '</td><td class="num">' + ago(m.created_at) + '</td></tr>';
+        }, 'No tickets here.')) +
+        '<div class="row" style="justify-content:center;gap:8px">' + (page > 1 ? '<a class="btn sm" href="#/maintenance' + qs({ status: st, q: r.q.q, page: page - 1 }) + '">Previous</a>' : '') + (page * (j.per || 50) < j.total ? '<a class="btn sm" href="#/maintenance' + qs({ status: st, q: r.q.q, page: page + 1 }) + '">Next</a>' : '') + '</div>');
+      var f = $('#mfilter'); if (f) f.addEventListener('submit', function (e) { e.preventDefault(); location.hash = '#/maintenance' + qs({ status: st, q: f.q.value.trim() || undefined }); });
+    }).catch(fail);
+  };
+  function maintenanceTicket(id) {
+    shell('maintenance', 'Maintenance ticket', '');
+    return api('/admin/maintenance/' + id).then(function (j) {
+      var m = j.ticket || {}; var p = MR_PRIO[m.priority] || [m.priority, ''];
+      view('<p><a href="#/maintenance">← All tickets</a></p><div class="card stack"><div class="row between"><div><h3>' + esc(m.ticket_no || 'Ticket') + ' · ' + esc(m.category) + '</h3><div class="faint">' + esc(((m.property || {}).title) || '') + (m.property && m.property.address ? ' · ' + esc(m.property.address) : '') + '</div></div><div class="row">' + badge(p[0], p[1]) + statusBadge(m.status) + (m.escalated_at ? badge('Escalated', 'warn') : '') + '</div></div>' +
+        '<div class="quote">' + esc(m.description) + '</div>' +
+        kv([['Tenant', userLink(m.tenant) + (m.tenant && m.tenant.phone ? ' · ' + esc(m.tenant.phone) : '')], ['Landlord', userLink(m.landlord) + (m.landlord && m.landlord.phone ? ' · ' + esc(m.landlord.phone) : '')], ['Urgency', esc(m.urgency)], ['Raised', esc(new Date(m.created_at).toLocaleString('en-NG'))],
+          ['Response due', m.sla_due_at ? esc(new Date(m.sla_due_at).toLocaleString('en-NG')) : '—'], ['Escalated', m.escalated_at ? esc(new Date(m.escalated_at).toLocaleString('en-NG')) : '—'], ['Who pays', esc((m.funding || '—') + (m.funding_status ? ' (' + m.funding_status + ')' : ''))],
+          m.preferred_times ? ['Preferred times', esc(m.preferred_times)] : null, m.rejection_reason ? ['Rejection reason', esc(m.rejection_reason)] : null, m.cancel_reason ? ['Cancel reason', esc(m.cancel_reason)] : null]) +
+        ((j.media || []).length ? '<div class="row" style="flex-wrap:wrap;gap:8px">' + j.media.map(function (u) { return '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" alt="" style="width:110px;height:110px;object-fit:cover;border-radius:8px"></a>'; }).join('') + '</div>' : '') +
+        '<div class="row" style="flex-wrap:wrap;gap:6px"><button class="btn sm" id="mr-nudge">Remind landlord</button><button class="btn sm" id="mr-tenant">Update tenant</button><button class="btn sm" id="mr-prio">Change priority</button><button class="btn sm" id="mr-note">Internal note</button></div></div>' +
+        section('Repair jobs', table(['Job', 'Artisan', 'Status', 'Created'], j.jobs || [], function (x) { return '<tr><td>' + esc(x.title) + '</td><td>' + esc(x.artisan ? name(x.artisan) : '—') + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + ago(x.created_at) + '</td></tr>'; }, 'No job posted yet.')) +
+        section('Timeline', table(['When', 'Who', 'What', 'Note'], j.events || [], function (e) { return '<tr><td class="num">' + esc(new Date(e.created_at).toLocaleString('en-NG')) + '</td><td>' + esc(e.actor ? name(e.actor) + (e.actor.role ? ' (' + e.actor.role + ')' : '') : 'System') + '</td><td>' + esc(String(e.kind).replace(/_/g, ' ')) + '</td><td class="faint">' + esc(e.note || '') + '</td></tr>'; }, 'No events.')));
+      var doAct = function (body, msg) { act(post('/admin/maintenance/' + id + '/action', body), msg); };
+      on('mr-nudge', function () { form({ title: 'Remind the landlord', body: 'Sent to the landlord’s notifications and recorded on the ticket.', fields: [{ name: 'note', label: 'Message (optional)', type: 'textarea' }], confirm: 'Send' }).then(function (v) { if (v) doAct({ action: 'nudge_landlord', note: v.note || undefined }, 'Landlord reminded'); }); });
+      on('mr-tenant', function () { form({ title: 'Update the tenant', fields: [{ name: 'note', label: 'Message', type: 'textarea', required: true }], confirm: 'Send' }).then(function (v) { if (v) doAct({ action: 'notify_tenant', note: v.note }, 'Tenant updated'); }); });
+      on('mr-note', function () { form({ title: 'Internal note', body: 'Shown on the ticket timeline.', fields: [{ name: 'note', label: 'Note', type: 'textarea', required: true }], confirm: 'Save' }).then(function (v) { if (v) doAct({ action: 'note', note: v.note }, 'Note saved'); }); });
+      on('mr-prio', function () { form({ title: 'Change priority', fields: [{ name: 'priority', label: 'Priority', type: 'select', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['emergency', 'Emergency']], value: m.priority }, { name: 'note', label: 'Why (optional)', type: 'textarea' }], confirm: 'Save' }).then(function (v) { if (v) doAct({ action: 'priority', priority: v.priority, note: v.note || undefined }, 'Priority changed'); }); });
+    }).catch(fail);
+  }
+
   PAGES['co-tenancy'] = function (r) {
     var full = !isManager();
     var tab = r.q.tab || 'queue';

@@ -125,7 +125,7 @@ r.get('/:id', async (req, res) => {
   const stages = ['open', 'job_posted', 'assigned', 'diagnosing', 'awaiting_approval', 'approved', 'in_progress', 'awaiting_confirmation', 'completed'];
   const current = job ? job.status : data.status === 'rejected' ? 'rejected' : data.status;
   const [{ data: events }, { data: report }] = await Promise.all([
-    db.from('maintenance_events').select('kind, note, created_at, actor:profiles!maintenance_events_actor_id_fkey(first_name, last_name, role)').eq('request_id', data.id).order('created_at'),
+    db.from('maintenance_events').select('kind, note, created_at, actor:profiles!maintenance_events_actor_id_fkey(first_name, last_name, role)').eq('request_id', data.id).neq('kind', 'admin_note').order('created_at'),
     job ? db.from('job_reports').select('*').eq('job_id', job.id).order('created_at', { ascending: false }).limit(1).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   res.json({ request: ticketView(data), job: job ?? null, report, events: events ?? [], timeline: { stages, current }, viewer: viewerFlags(req.user.id, data, job ?? null) });
