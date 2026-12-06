@@ -61,6 +61,8 @@ import { listingTools, sharePages } from './routes/listingTools.routes';
 import { rentRules, verifyPages } from './routes/rentRules.routes';
 import screeningRoutes from './routes/screening.routes';
 import roommatesRoutes from './routes/roommates.routes';
+import cotenancyRoutes from './routes/cotenancy.routes';
+import cotenancyHomeRoutes from './routes/cotenancyHome.routes';
 import billsRoutes from './routes/bills.routes';
 import utilitiesRoutes from './routes/utilities.routes';
 import locationsRoutes from './routes/locations.routes';
@@ -144,6 +146,8 @@ export function createApp() {
   v1.use('/saved-searches', savedSearchesRoutes);
   v1.use('/screening', screeningRoutes);
   v1.use('/roommates', roommatesRoutes);
+  v1.use('/cotenancy', cotenancyRoutes); // Co-Tenancy (058): discovery, listings, applications, viewings, approvals
+  v1.use('/cotenancy', cotenancyHomeRoutes); // households: agreements, obligations, expenses, exits, replacements, renewal
   v1.use('/bills', billsRoutes);
 v1.use('/developments', developmentsRouter); // property development projects (developers & investors)
 v1.use('/developer', developerRouter);

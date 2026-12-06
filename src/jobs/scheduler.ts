@@ -18,6 +18,7 @@ import { runAgentDaily, runAgentHourly } from '../services/agentCron';
 import { runTenantDaily } from '../services/tenantCron';
 import { runPropertyDaily, runPropertyHourly } from '../services/propertyCron';
 import { runCampaigns } from '../services/campaigns';
+import { runCoTenancyDaily } from '../services/coTenancyCron';
 
 /**
  * Housekeeping. If you run multiple API instances, run this on ONE instance
@@ -67,6 +68,7 @@ cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
   cron.schedule('* * * * *', () => { void runCampaigns(); }); // user email/SMS campaigns, 100 recipients a minute each (055)
   cron.schedule('15 * * * *', () => { void runPropertyHourly(); }); // reservation expiry (054)
   cron.schedule('30 7 * * *', () => { void runPropertyDaily(); }); // authorisations, auto tasks, instalments, statements (054)
+  cron.schedule('45 7 * * *', () => { void runCoTenancyDaily(); }); // co-tenancy reminders, next periods, expiry, departures (058)
 
   // Hourly: expire subscriptions (listings get hidden by the search query) and flag overdue rent.
   cron.schedule('0 * * * *', async () => {

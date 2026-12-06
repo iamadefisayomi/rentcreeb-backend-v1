@@ -136,6 +136,9 @@ const schema = z.object({
   JOB_PLATFORM_FEE_PCT: z.coerce.number().min(0).max(30).default(8),
   /** RentCreeb's fee on agent commissions it collects and splits (migration 052). 0 = agents keep the full agreed commission. */
   AGENT_COMMISSION_FEE_PCT: z.coerce.number().min(0).max(30).default(0),
+  /** Co-tenancy (migration 058): RentCreeb's one-time placement fee in naira, charged to the incoming person only on a
+   *  successful placement and shown before they apply. 0 = off (launch default). Never applied to browsing or applying. */
+  COTENANCY_PLACEMENT_FEE: z.coerce.number().min(0).max(1_000_000).default(0),
   /** Shortlet: guest service fee and RentCreeb's commission (from the host), both % of the stay (not cleaning). */
   // Guest service fee: off at launch (master plan: only when transparent and tested). Commission comes from the host's
   // plan (services/plans); this value is only the fallback if the plans table can't be read.

@@ -213,12 +213,12 @@
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
-    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
+    ['Operations', [['tenancies', 'Tenancies'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['web-analytics', 'Website analytics'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
-  var MANAGER_SECTIONS = ['overview', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave'];
+  var MANAGER_SECTIONS = ['overview', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave', 'co-tenancy'];
   function isAdminRole(role) { return role === 'admin' || role === 'admin_manager'; }
   function isManager() { return !!me && me.role === 'admin_manager'; }
   function canSee(section) { return !isManager() || MANAGER_SECTIONS.indexOf(section) >= 0; }
@@ -234,6 +234,7 @@
     'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
     'tenant-ops': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10',
+    'co-tenancy': 'M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22v-6M15 22v-6M12 3v19',
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
@@ -2580,6 +2581,110 @@
       bind('[data-cstop]', function (id) { reason('Stop campaign', 'Why? (sent to the sender; unsent SMS is credited back to their wallet)').then(function (m) { if (m) act(post('/admin/user-campaigns/' + id + '/stop', { reason: m.reason }), 'Stopped'); }); });
     }).catch(fail);
   };
+  /** Co-Tenancy (migration 058): consent reviews, listing moderation, application patterns, money, disputes, replacements. */
+  PAGES['co-tenancy'] = function (r) {
+    var full = !isManager();
+    var tab = r.q.tab || 'queue';
+    shell('co-tenancy', 'Co-Tenancy', 'Shared accommodation. A tenant can’t publish a room without proof the arrangement is permitted. Applicants’ documents, incomes and answers are never shown to staff.');
+    var items = [['queue', 'Consent reviews'], ['listings', 'Listings'], ['applications', 'Applications'], ['disputes', 'Disputes & reports'], ['replacements', 'Replacements']];
+    if (full) items = [['kpis', 'KPIs']].concat(items).concat([['payments', 'Payments'], ['agreements', 'Agreements']]);
+    var head = tabs(items, tab, function (t) { return '/co-tenancy?tab=' + t; });
+    var mdl = function (m) { return { existing_tenant: 'Existing tenant', joint_acquisition: 'Joint search', landlord_managed: 'Landlord-managed' }[m] || m; };
+    var listingRows = function (list, queue) {
+      return table(['Listing', 'Type', 'Lister', 'Landlord', 'Permission', 'Status', ''], list, function (l) {
+        return '<tr><td><a href="#/co-tenancy?tab=listing&id=' + esc(l.id) + '">' + esc(l.title) + '</a><div class="faint">' + esc([l.neighbourhood, l.lga, l.state].filter(Boolean).join(', ')) + (l.is_replacement ? ' · replacement' : '') + '</div>' +
+          (l.openReports ? badge(l.openReports + ' report(s)', 'bad') : '') + (l.sublettingReports ? badge('Subletting flag', 'bad') : '') + '</td><td>' + esc(mdl(l.model)) + '</td><td>' + userLink(l.creator) + ((l.creator || {}).nin_verified ? ' ' + badge('NIN', 'ok') : '') +
+          '</td><td>' + (l.landlord ? userLink(l.landlord) : '<span class="faint">not on RentCreeb</span>') + '</td><td>' + esc((l.permission_basis || '—').replace(/_/g, ' ')) + '<div>' + statusBadge(l.permission_status) + '</div></td><td>' + statusBadge(l.status) + '</td><td class="row">' +
+          (queue && full && l.hasConsentDoc ? '<button class="btn sm" data-ctdoc="' + esc(l.id) + '">Consent (audited)</button>' : '') +
+          (queue && full && l.status === 'pending_verification' ? '<button class="btn sm ok" data-ctok="' + esc(l.id) + '">Approve</button><button class="btn sm ghost-danger" data-ctno="' + esc(l.id) + '">Decline</button>' : '') +
+          (l.status === 'suspended' ? '<button class="btn sm" data-ctre="' + esc(l.id) + '">Reinstate</button>' : l.status !== 'cancelled' ? '<button class="btn sm ghost-danger" data-ctsus="' + esc(l.id) + '">Suspend</button>' : '') + '</td></tr>';
+      }, 'Nothing here.');
+    };
+    var bindListing = function () {
+      bind('[data-ctdoc]', function (id) { api('/admin/cotenancy/listings/' + id + '/consent').then(function (x) { window.open(x.url, '_blank', 'noopener'); }).catch(fail); });
+      bind('[data-ctok]', function (id) {
+        form({ title: 'Approve consent', body: 'The landlord’s written consent permits this arrangement. The listing goes live.', fields: [{ name: 'limit', label: 'Occupancy limit stated in the consent (optional)', type: 'number' }, { name: 'note', label: 'Note (optional)', type: 'textarea' }], confirm: 'Approve' })
+          .then(function (v) { if (v) act(post('/admin/cotenancy/listings/' + id + '/permission', { approve: true, note: v.note || undefined, occupancyLimit: v.limit ? Number(v.limit) : undefined }), 'Approved'); });
+      });
+      bind('[data-ctno]', function (id) { reason('Decline consent', 'What’s wrong with the evidence? (sent to the lister)').then(function (m) { if (m) act(post('/admin/cotenancy/listings/' + id + '/permission', { approve: false, note: m.reason }), 'Declined'); }); });
+      bind('[data-ctsus]', function (id) { reason('Suspend listing', 'Reason (sent to the lister; open applications close, people already living there are not affected)', { danger: true }).then(function (m) { if (m) act(post('/admin/cotenancy/listings/' + id + '/status', { action: 'suspend', reason: m.reason }), 'Suspended'); }); });
+      bind('[data-ctre]', function (id) { reason('Reinstate listing', 'Reason').then(function (m) { if (m) act(post('/admin/cotenancy/listings/' + id + '/status', { action: 'reinstate', reason: m.reason }), 'Reinstated'); }); });
+      bind('[data-ctrm]', function (id) { reason('Remove listing', 'Reason (sent to the lister)', { danger: true }).then(function (m) { if (m) act(post('/admin/cotenancy/listings/' + id + '/status', { action: 'remove', reason: m.reason }), 'Removed'); }); });
+    };
+    if (tab === 'queue') return api('/admin/cotenancy/listings?status=queue').then(function (j) {
+      view(head + section('Waiting for permission', '<p class="faint">“Pending landlord approval” waits for a landlord on RentCreeb. “Pending verification” is an uploaded consent RentCreeb must review. Reviewing a consent is not legal certification.</p>' + listingRows(j.listings || [], true)));
+      bindListing();
+    }).catch(fail);
+    if (tab === 'listings') return api('/admin/cotenancy/listings?status=' + (r.q.status || 'live') + (r.q.flagged ? '&flagged=true' : '')).then(function (j) {
+      view(head + tabs([['live', 'Live'], ['suspended', 'Suspended'], ['draft', 'Drafts'], ['expired', 'Expired'], ['cancelled', 'Removed / closed'], ['all', 'All']], r.q.status || 'live', function (t) { return '/co-tenancy?tab=listings&status=' + t; }) +
+        '<p><a href="#/co-tenancy?tab=listings&status=' + esc(r.q.status || 'live') + (r.q.flagged ? '' : '&flagged=true') + '">' + (r.q.flagged ? 'Show all' : 'Only listings with open reports') + '</a></p>' + section('Listings', listingRows(j.listings || [], false)));
+      bindListing();
+    }).catch(fail);
+    if (tab === 'listing') return api('/admin/cotenancy/listings/' + r.q.id).then(function (j) {
+      var l = j.listing || {};
+      var rooms = (l.co_tenancy_rooms || []).map(function (x) { return esc(x.name) + ': ' + naira(x.rent_kobo) + ' (' + esc(x.status) + ')'; }).join('<br>');
+      view(head + '<div class="card stack"><div class="row between"><div><h3>' + esc(l.title) + '</h3><div class="faint">' + esc(mdl(l.model)) + ' · ' + esc((l.structure || '').replace(/_/g, ' ')) + ' · ' + userLink(l.creator) + '</div></div><div class="row">' + statusBadge(l.status) +
+        (l.status !== 'cancelled' ? (l.status === 'suspended' ? '<button class="btn sm" data-ctre="' + esc(l.id) + '">Reinstate</button>' : '<button class="btn sm ghost-danger" data-ctsus="' + esc(l.id) + '">Suspend</button>') + '<button class="btn sm ghost-danger" data-ctrm="' + esc(l.id) + '">Remove</button>' : '') + '</div></div>' +
+        kv([['Area', esc([l.neighbourhood, l.lga, l.state].filter(Boolean).join(', '))], ['Total rent', l.total_rent_kobo ? naira(l.total_rent_kobo) + ' / ' + esc(l.frequency) : '—'], ['Rooms', rooms || '—'], ['Permission', esc((l.permission_basis || '—').replace(/_/g, ' ')) + ' · ' + statusBadge(l.permission_status)], ['Occupancy limit', esc(l.occupancy_limit || '—')], ['Landlord', l.landlord ? userLink(l.landlord) : 'not on RentCreeb'], ['Views', esc(l.views)]]) + '</div>' +
+        section('Applications', table(['Applicant', 'Status', 'Submitted'], j.applications || [], function (a) { return '<tr><td>' + userLink(a.applicant) + ((a.applicant || {}).nin_verified ? ' ' + badge('NIN', 'ok') : '') + '</td><td>' + statusBadge(a.status) + '</td><td class="num">' + ago(a.created_at) + '</td></tr>'; }, 'None.')) +
+        section('Reports and disputes', table(['Ref', 'Kind', 'Status', 'What happened'], j.disputes || [], function (d) { return '<tr><td>' + esc(d.ref) + '</td><td>' + esc(d.kind.replace(/_/g, ' ')) + '</td><td>' + statusBadge(d.status) + '</td><td class="faint">' + esc(d.description) + '</td></tr>'; }, 'None.')) +
+        section('Activity (audit trail)', table(['When', 'Who', 'What'], j.activity || [], function (x) { return '<tr><td class="num">' + ago(x.created_at) + '</td><td>' + esc(x.actor ? name(x.actor) : 'System') + '</td><td>' + esc(x.action) + '</td></tr>'; }, 'Nothing yet.')));
+      bindListing();
+    }).catch(fail);
+    if (tab === 'applications') return api('/admin/cotenancy/applications' + (r.q.status ? '?status=' + r.q.status : '')).then(function (j) {
+      var sus = (j.suspicious || []);
+      view(head + (sus.length ? section('Unusual activity', '<p class="faint">Many open applications or a burst within a day can mean a bot or a scam. Look at the account before acting.</p>' + table(['User', 'Open applications', 'In the last day'], sus, function (s) { return '<tr><td><a href="#/users/' + esc(s.userId) + '">' + esc(s.userId.slice(0, 8)) + '…</a></td><td class="num">' + esc(s.open) + '</td><td class="num">' + esc(s.lastDay) + '</td></tr>'; })) : '') +
+        section('Applications', '<p class="faint">' + esc(j.note || '') + '</p>' + table(['Listing', 'Applicant', 'Submitted', 'Status'], j.applications || [], function (a) {
+          return '<tr><td>' + (a.listing ? '<a href="#/co-tenancy?tab=listing&id=' + esc(a.listing.id) + '">' + esc(a.listing.title) + '</a>' : '') + (a.is_replacement ? ' ' + badge('Replacement') : '') + '</td><td>' + userLink(a.applicant) + ((a.applicant || {}).nin_verified ? ' ' + badge('NIN', 'ok') : badge('No NIN', 'warn')) + '</td><td class="num">' + ago(a.created_at) + '</td><td>' + statusBadge(a.status) + '</td></tr>';
+        }, 'No applications yet.')));
+    }).catch(fail);
+    if (tab === 'disputes') return api('/admin/cotenancy/disputes?status=' + (r.q.status || 'active')).then(function (j) {
+      var list = j.disputes || [];
+      view(head + tabs([['active', 'Open'], ['resolved', 'Resolved'], ['dismissed', 'Dismissed'], ['all', 'All']], r.q.status || 'active', function (t) { return '/co-tenancy?tab=disputes&status=' + t; }) +
+        (list.length ? list.map(function (d) {
+          return '<div class="card stack"><div class="row between"><div><h3>' + esc(d.ref) + ' · ' + esc(d.kind.replace(/_/g, ' ')) + '</h3><div class="faint">By ' + userLink(d.raiser) + (d.against ? ' · about ' + userLink(d.against) : '') + (d.listing ? ' · ' + esc(d.listing.title) : '') + (d.group ? ' · household ' + esc(d.group.name) : '') + ' · ' + ago(d.created_at) + '</div></div>' + statusBadge(d.status) + '</div>' +
+            kv([['What happened', esc(d.description)], ['Amount', d.amount_kobo ? naira(d.amount_kobo) : '—'], ['Evidence', esc(d.evidenceCount) + ' file(s)'], ['Outcome', esc(d.resolution || '—')]]) +
+            (full ? '<div class="row">' + (d.evidenceCount ? '<button class="btn" data-ctev="' + esc(d.id) + '">Open evidence (audited)</button>' : '') + (d.status === 'open' ? '<button class="btn" data-ctinv="' + esc(d.id) + '">Investigating</button>' : '') + (['open', 'investigating'].indexOf(d.status) >= 0 ? '<button class="btn ok" data-ctres="' + esc(d.id) + '">Resolve</button><button class="btn ghost-danger" data-ctdis="' + esc(d.id) + '">Dismiss</button>' : '') + (d.listing ? '<a class="btn" href="#/co-tenancy?tab=listing&id=' + esc(d.listing.id) + '">Open listing</a>' : '') + '</div>' : '') + '</div>';
+        }).join('') : section('Disputes & reports', '<p class="faint">Nothing open.</p>')));
+      bind('[data-ctev]', function (id) { api('/admin/cotenancy/disputes/' + id + '/evidence').then(function (x) { (x.urls || []).forEach(function (u) { window.open(u, '_blank', 'noopener'); }); }).catch(fail); });
+      bind('[data-ctinv]', function (id) { act(post('/admin/cotenancy/disputes/' + id, { status: 'investigating' }), 'Marked investigating'); });
+      bind('[data-ctres]', function (id) { reason('Resolve', 'Outcome (sent to both people)').then(function (m) { if (m) act(post('/admin/cotenancy/disputes/' + id, { status: 'resolved', resolution: m.reason }), 'Resolved'); }); });
+      bind('[data-ctdis]', function (id) { reason('Dismiss', 'Why (sent to both people)').then(function (m) { if (m) act(post('/admin/cotenancy/disputes/' + id, { status: 'dismissed', resolution: m.reason }), 'Dismissed'); }); });
+    }).catch(fail);
+    if (tab === 'replacements') return api('/admin/cotenancy/replacements').then(function (j) {
+      view(head + section('Replacements', '<p class="faint">A person leaving can’t hand over their place: the landlord (or the household) approves and everyone re-signs before the replacement’s obligations start.</p>' + table(['Household', 'Leaving', 'Departure', 'Replacement listing', 'Incoming', 'Status'], j.replacements || [], function (x) {
+        var e = x.exit || {};
+        return '<tr><td>' + esc((e.group || {}).name || '') + '</td><td>' + userLink(e.user) + '</td><td class="num">' + esc(e.departure_date || '') + '</td><td>' + (x.listing ? '<a href="#/co-tenancy?tab=listing&id=' + esc(x.listing.id) + '">' + esc(x.listing.title) + '</a> ' + statusBadge(x.listing.status) : '—') + '</td><td>' + (x.incoming ? userLink(x.incoming) : '—') + '</td><td>' + statusBadge(x.status) + '</td></tr>';
+      }, 'No replacements.')));
+    }).catch(fail);
+    if (tab === 'payments' && full) return api('/admin/cotenancy/payments?view=' + (r.q.view || 'overdue')).then(function (j) {
+      var v = r.q.view || 'overdue';
+      var sub = tabs([['overdue', 'Overdue'], ['offline', 'Offline records'], ['recent', 'All recent']], v, function (t) { return '/co-tenancy?tab=payments&view=' + t; });
+      if (v === 'overdue') return view(head + sub + section('Overdue obligations', '<p class="faint">Each person’s obligation is separate: one person paying never covers another.</p>' + table(['Household', 'Owed by', 'To', 'For', 'Left', 'Due'], j.rows || [], function (o) {
+        return '<tr><td>' + esc((o.group || {}).name || '') + '</td><td>' + userLink(o.payer) + '</td><td>' + (o.payee ? userLink(o.payee) : 'RentCreeb') + '</td><td>' + esc(o.label) + '</td><td class="num">' + naira(Number(o.amount_kobo) - Number(o.paid_kobo)) + '</td><td class="num">' + esc(o.due_date) + '</td></tr>';
+      }, 'Nothing overdue.')));
+      view(head + sub + section('Payments', table(['Payer', 'For', 'Amount', 'How', 'Status', 'When'], j.rows || [], function (p) {
+        return '<tr><td>' + userLink(p.payer) + '</td><td>' + esc((p.co_tenancy_obligations || {}).label || '') + '</td><td class="num">' + naira(p.amount_kobo) + '</td><td>' + esc(p.source === 'rentcreeb' ? 'RentCreeb' : 'Offline · ' + (p.method || '')) + (p.reference ? '<div class="faint">' + esc(p.reference) + '</div>' : '') + '</td><td>' + statusBadge(p.status) + (p.reject_reason ? '<div class="faint">' + esc(p.reject_reason) + '</div>' : '') + '</td><td class="num">' + ago(p.created_at) + '</td></tr>';
+      }, 'No payments yet.')));
+    }).catch(fail);
+    if (tab === 'agreements' && full) return api('/admin/cotenancy/agreements').then(function (j) {
+      view(head + section('Agreements', '<p class="faint">Templates must be reviewed by a Nigerian property lawyer before launch. Each version keeps its fingerprint and signature times.</p>' + table(['Household', 'Agreement', 'Version', 'Signed', 'Status', 'Created'], j.agreements || [], function (a) {
+        return '<tr><td>' + esc((a.group || {}).name || '') + '</td><td>' + esc(a.title) + '<div class="faint">' + esc(String(a.content_hash || '').slice(0, 16)) + '…</div></td><td class="num">v' + esc(a.version) + '</td><td class="num">' + esc(a.signed) + ' / ' + esc(a.parties) + '</td><td>' + statusBadge(a.status) + '</td><td class="num">' + ago(a.created_at) + '</td></tr>';
+      }, 'No agreements yet.')));
+    }).catch(fail);
+    if (!full) { location.hash = '/co-tenancy?tab=queue'; return; }
+    return api('/admin/cotenancy/kpis').then(function (k) {
+      var n = function (v) { return v == null ? '–' : esc(Number(v).toLocaleString('en-NG')); };
+      var stat = function (val, l) { return '<div class="card stat"><span class="n">' + val + '</span><span class="l">' + esc(l) + '</span></div>'; };
+      var block = function (title, cells) { return '<h2 class="section-title">' + esc(title) + '</h2><div class="grid cols-4">' + cells.map(function (c) { return stat(c[0], c[1]); }).join('') + '</div>'; };
+      view(head + '<p class="faint">Last ' + esc(k.window) + '. A dash means the data isn’t available yet (migration 058 not run).</p>' +
+        block('Listings', [[n(k.listings.live), 'Live'], [n(k.listings.pending), 'Waiting for permission'], [n(k.listings.suspended), 'Suspended']]) +
+        block('Placements', [[n(k.applications.last30), 'Applications'], [n(k.applications.accepted30), 'Accepted'], [k.applications.placementRate == null ? '–' : esc(k.applications.placementRate) + '%', 'Acceptance rate']]) +
+        block('Households', [[n(k.households.active), 'Active'], [n(k.households.settingUp), 'Signing or paying'], [n(k.issues.replacements), 'Replacements in progress']]) +
+        block('Money and issues', [[naira(k.money.collected30Kobo), 'Collected'], [n(k.money.overdue), 'Overdue items'], [n(k.issues.disputes), 'Open disputes']]));
+    }).catch(fail);
+  };
+
   PAGES['property-ops'] = function (r) {
     var tab = r.q.tab || 'kpis';
     shell('property-ops', 'Property OS', 'Landlords, property managers and developers on one shared property model. Reservation fees are held by RentCreeb until a sale is confirmed.');

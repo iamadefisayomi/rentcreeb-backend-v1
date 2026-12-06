@@ -67,6 +67,12 @@ async function attachContext(out: { contextType: string; contextId: string }[]) 
     ctx.set(x.id, { id: x.id, kind: 'shortlet', status: x.status, title: x.properties?.title ?? `Stay ${x.code}`, area: x.properties?.area ?? null, propertyId: x.properties?.id ?? null, slug: x.properties?.slug ?? null, date: x.check_in, cover, code: x.code });
   }
   for (const x of (tks.data ?? []) as any[]) ctx.set(x.id, { id: x.id, kind: 'support', status: x.status, title: x.subject, area: x.category, propertyId: null, date: x.created_at, cover: null });
+  // Co-tenancy application chats (migration 058): the listing they're about.
+  const ctIds = out.filter((c) => c.contextType === 'cotenancy').map((c) => c.contextId);
+  if (ctIds.length) {
+    const { data: apps } = await db.from('co_tenancy_applications').select('id, status, co_tenancy_listings(id, title, neighbourhood, lga, photos)').in('id', ctIds).then((x) => x, () => ({ data: [] as any[] }));
+    for (const x of (apps ?? []) as any[]) ctx.set(x.id, { id: x.id, kind: 'cotenancy', status: x.status, title: x.co_tenancy_listings?.title ?? 'Co-tenancy', area: [x.co_tenancy_listings?.neighbourhood, x.co_tenancy_listings?.lga].filter(Boolean).join(', ') || null, propertyId: null, listingId: x.co_tenancy_listings?.id ?? null, date: null, cover: x.co_tenancy_listings?.photos?.[0] ?? null });
+  }
   for (const c of out as any[]) if (c.contextType !== 'property' && c.contextType !== 'project') c.context = ctx.get(c.contextId) ?? null;
 }
 

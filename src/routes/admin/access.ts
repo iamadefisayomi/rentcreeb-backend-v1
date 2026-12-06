@@ -61,6 +61,10 @@ const MANAGER_ALLOW: Rule[] = [
   // Business tools (migration 055): campaign and usage oversight (stopping a campaign refunds money, so full-admin)
   ['GET', /^\/user-campaigns$/],
   ['GET', /^\/business-tools\/usage$/],
+  // Co-Tenancy (migration 058): listing moderation and oversight (consent documents, evidence, permission and dispute outcomes stay full-admin)
+  ['GET', /^\/cotenancy\/(listings|applications|disputes|replacements)$/],
+  ['GET', new RegExp(`^/cotenancy/listings/${ID}$`)],
+  ['POST', new RegExp(`^/cotenancy/listings/${ID}/status$`)],
   // Website analytics (migration 056): read-only reports
   ['GET', /^\/web-analytics\/[a-z]+$/],
   ['GET POST', /^\/notes$/],

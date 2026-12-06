@@ -21,6 +21,7 @@ import { issueInvoice } from './artisanDocs';
 import { onCommissionPaid } from './agentCommission';
 import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
+import { onCoTenancyPaid } from './coTenancy';
 
 /**
  * Single entry point for confirming a Paystack payment (webhook AND client-side verify).
@@ -55,6 +56,7 @@ export async function confirmPayment(reference: string) {
     nin_verification: async () => {},
     shortlet: onShortletPaid,
     promotion: onPromotionPaid,
+    cotenancy: onCoTenancyPaid, // co-tenancy contribution (migration 058): credited to the named payee
   };
   try { await handlers[payment.purpose](payment); }
   catch (err) { logger.error({ err, reference }, 'post-payment handler failed'); }

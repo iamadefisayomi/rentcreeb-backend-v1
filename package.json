@@ -16,7 +16,8 @@
     "test:tenant": "tsx --test tests/tenant-os.test.ts",
     "test:property": "tsx --test tests/property-os.test.ts",
     "test:tools": "tsx --test tests/business-tools.test.ts",
-    "test:analytics": "tsx --test tests/web-analytics.test.ts"
+    "test:analytics": "tsx --test tests/web-analytics.test.ts",
+    "test:cotenancy": "tsx --test tests/co-tenancy.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
