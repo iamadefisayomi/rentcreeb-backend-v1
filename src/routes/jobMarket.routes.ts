@@ -133,7 +133,12 @@ r.get('/saved', async (req, res) => {
   const { data } = await db.from('saved_jobs').select('created_at, jobs(*, properties(area, lat, lng))').eq('artisan_id', req.user.id).order('created_at', { ascending: false });
   res.json({ jobs: (data ?? []).map((x: any) => x.jobs && withPlace(x.jobs)).filter((j: any) => j && j.status === 'open').map((j: any) => ({ ...j, address: undefined, saved: true })) });
 });
-r.post('/:id/save', async (req, res) => { await db.from('saved_jobs').upsert({ artisan_id: req.user.id, job_id: uuid.parse(req.params.id) }); res.json({ saved: true }); });
+r.post('/:id/save', async (req, res) => {
+  const { error } = await db.from('saved_jobs').upsert({ artisan_id: req.user.id, job_id: uuid.parse(req.params.id) });
+  if (error?.code === '23503') throw notFound('Job not found'); // the job doesn't exist (any more)
+  if (error) throw error;
+  res.json({ saved: true });
+});
 r.delete('/:id/save', async (req, res) => { await db.from('saved_jobs').delete().eq('artisan_id', req.user.id).eq('job_id', uuid.parse(req.params.id)); res.json({ saved: false }); });
 
 // ───────── Quotations: revise, send draft, withdraw, counter-offers, printable ─────────

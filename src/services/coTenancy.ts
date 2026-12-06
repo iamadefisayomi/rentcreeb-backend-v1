@@ -259,7 +259,14 @@ export function agreementClauses(f: AgreementFields) {
   c.push({ heading: 'Electronic signatures', body: 'Everyone signs electronically in RentCreeb. Each signature is recorded with the time and a fingerprint of this document’s contents and is as binding as a handwritten signature.' });
   return c;
 }
-export const agreementHash = (fields: unknown, clauses: unknown) => createHash('sha256').update(JSON.stringify({ fields, clauses })).digest('hex');
+/** Key-order-independent JSON: Postgres jsonb reorders object keys, so a plain JSON.stringify of the stored copy never matches. */
+const canonical = (v: unknown): string => {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? 'null' : canonical(x))).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
+};
+export const agreementHash = (fields: unknown, clauses: unknown) => createHash('sha256').update(canonical({ fields, clauses })).digest('hex');
 
 // ───────── Database helpers ─────────
 export const soft = <T>(p: PromiseLike<{ data: T | null; error: any }>, fb: T) => Promise.resolve(p).then((x) => (x.error ? fb : (x.data ?? fb)), () => fb);
