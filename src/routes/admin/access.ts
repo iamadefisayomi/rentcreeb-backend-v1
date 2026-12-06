@@ -98,7 +98,8 @@ const MANAGER_ALLOW: Rule[] = [
   ['POST', /^\/support\/heartbeat$/],
   // operations: read only
   ['GET', /^\/(bookings|tenancies|jobs)(\/[^/]+)?$/],
-  ['GET', /^\/rentsave$/],
+  ['GET', /^\/rentsave(\/(?!export$)[^/]+)?$/], // the bulk export stays full-admin only
+  ['POST', new RegExp(`^/rentsave/${ID}/message$`)],
   ['GET', /^\/waitlist$/],
 ];
 

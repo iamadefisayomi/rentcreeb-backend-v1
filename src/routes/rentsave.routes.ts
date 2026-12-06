@@ -10,6 +10,7 @@ import { createPayment } from '../services/payments';
 import { settleRent } from '../services/rent';
 import { notify } from '../services/notify';
 import { planFor, rentKeepaInsights } from '../services/rentkeepa';
+import { returnRentKeepaFunds } from '../services/rentkeepaFunds';
 
 /**
  * RentKeepa (internal prefix `rentsave` kept on purpose): rent goals, savings plans, readiness, deposits,
@@ -202,15 +203,7 @@ const ENDED = ['cancellation_pending', 'cancelled'];
 const naira = (k: number) => `₦${Math.round(k / 100).toLocaleString('en-NG')}`;
 
 /** Move a cancelled goal's savings to the wallet (one transaction, never twice). Records a failure for retry. */
-async function returnFunds(planId: string, userId: string) {
-  const ref = `rk-cancel:${planId}:${randomUUID()}`;
-  const { data, error } = await db.rpc('rentkeepa_cancel_return', { p_plan: planId, p_user: userId, p_ref: ref });
-  if (error) {
-    await db.from('rentsave_plans').update({ funds_return_status: 'failed', funds_return_error: error.message.slice(0, 300), updated_at: new Date().toISOString() }).eq('id', planId);
-    return { ok: false as const };
-  }
-  return { ok: true as const, amount: Number(data ?? 0) };
-}
+const returnFunds = returnRentKeepaFunds;
 
 /**
  * Cancel a rent goal at any time, with no penalty. Future contributions and reminders stop; the savings are never lost.

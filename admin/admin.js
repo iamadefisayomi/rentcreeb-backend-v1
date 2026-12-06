@@ -2935,21 +2935,94 @@
 
   // ═════════ RentKeepa ═════════
   PAGES.rentsave = function (r) {
+    if (r.path[1]) return rentKeepaDetail(r.path[1]);
     var tab = r.q.tab || 'all'; var page = Number(r.q.page || 1);
-    shell('rentsave', 'RentKeepa', 'Tenants saving towards rent. Read-only: balances change only through deposits, withdrawals and rent payments.');
-    api('/admin/rentsave' + qs({ status: tab === 'all' ? '' : tab, page: page, limit: PAGE })).then(function (j) {
+    var f = { status: ['all', 'returns'].indexOf(tab) >= 0 ? '' : tab, returns: tab === 'returns' ? '1' : '', q: r.q.q || '' };
+    var full = !isManager();
+    shell('rentsave', 'RentKeepa', 'Tenants saving towards rent. Staff can pause, message and help finish a cancellation, but balances only change through deposits, withdrawals and rent payments.',
+      full ? '<button class="btn sm" id="rk-export">Export CSV</button>' : '');
+    api('/admin/rentsave' + qs({ status: f.status, returns: f.returns, q: f.q, page: page, limit: PAGE })).then(function (j) {
       var m = j.summary; var stat = function (n, l) { return '<div class="card stat"><span class="n">' + n + '</span><span class="l">' + l + '</span></div>'; };
-      view('<div class="grid cols-4" style="margin-bottom:14px">' +
+      var search = '<form class="row" id="rk-search" style="margin-bottom:12px"><input class="input" name="q" placeholder="Tenant name, email, phone, goal name or ID" value="' + esc(f.q) + '"><button class="btn">Search</button>' + (f.q ? '<a class="btn ghost" href="#/rentsave?tab=' + esc(tab) + '">Clear</a>' : '') + '</form>';
+      view((m.stuckReturns ? '<div class="alert warn row between" style="margin-bottom:14px"><span><b>' + m.stuckReturns + '</b> cancelled goal' + (m.stuckReturns === 1 ? '' : 's') + ' with ' + naira(m.stuckReturnKobo) + ' still on the way back to the wallet.</span>' +
+          (full ? '<button class="btn sm" id="rk-retry-all">Retry all</button>' : '<a class="btn sm" href="#/rentsave?tab=returns">Show</a>') + '</div>' : '') +
+        '<div class="grid cols-4" style="margin-bottom:14px">' +
         stat(naira(m.savedKobo), 'Saved in total') + stat(m.active, 'Active plans') + stat(m.onTrackRate == null ? '–' : m.onTrackRate + '%', 'On track (plans with a rent date)') + stat(m.behind || 0, 'Behind plan') +
         stat(m.activeSavers30d || 0, 'Active savers, 30 days') + stat(m.completed || 0, 'Goals completed') + stat((m.deposits30d || 0) + ' / ' + (m.failedDeposits30d || 0) + ' / ' + (m.pendingDeposits30d || 0), 'Deposits ok / failed / pending, 30 days') + stat(naira(m.withdrawnKobo30d || 0), (m.withdrawals30d || 0) + ' withdrawals, 30 days') +
         '</div>' +
-        tabs([['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['completed', 'Completed']], tab, function (t) { return '/rentsave?tab=' + t; }) +
+        tabs([['all', 'All'], ['active', 'Active'], ['paused', 'Paused', m.paused || ''], ['completed', 'Completed'], ['cancellation_pending', 'Cancelling'], ['cancelled', 'Cancelled'], ['returns', 'Money returning', m.stuckReturns || '']], tab, function (t) { return '/rentsave?tab=' + t + (f.q ? '&q=' + encodeURIComponent(f.q) : ''); }) +
+        search +
         '<div class="card">' + table(['Tenant', 'Plan', 'Saved', 'Target', 'Contribution', 'Readiness', 'Status', 'Rent date'], j.plans, function (p) {
           var pct = p.target_kobo ? Math.min(100, Math.floor((Number(p.saved_kobo) + Number(p.external_saved_kobo || 0)) / p.target_kobo * 100)) : 0;
-          return '<tr><td>' + userLink(p.tenant) + '</td><td>' + esc(p.name) + '</td><td class="num"><b>' + naira(p.saved_kobo) + '</b> <span class="faint">' + pct + '%</span></td><td class="num">' + naira(p.target_kobo) + '</td><td class="num">' + naira(p.contribution_kobo) + ' ' + label(p.frequency) + '</td><td>' + esc(label(p.readiness || '')) + '</td><td>' + statusBadge(p.status) + '</td><td class="num">' + day(p.target_date) + '</td></tr>';
+          var ret = p.funds_return_status === 'failed' ? ' ' + badge('return failed', 'bad') : p.funds_return_status === 'pending' ? ' ' + badge('returning', 'warn') : '';
+          return '<tr class="click" data-go="#/rentsave/' + esc(p.id) + '"><td>' + name(p.tenant) + '</td><td>' + esc(p.name) + '</td><td class="num"><b>' + naira(p.saved_kobo) + '</b> <span class="faint">' + pct + '%</span></td><td class="num">' + naira(p.target_kobo) + '</td><td class="num">' + naira(p.contribution_kobo) + ' ' + label(p.frequency) + '</td><td>' + esc(label(p.readiness || '')) + '</td><td>' + statusBadge(p.status) + ret + '</td><td class="num">' + day(p.target_date) + '</td></tr>';
         }, 'Nothing here.') + '</div>' + pager(page, j.total, r.raw));
+      bindGo();
+      var sf = $('#rk-search'); if (sf) sf.onsubmit = function (e) { e.preventDefault(); location.hash = '#/rentsave?tab=' + tab + '&q=' + encodeURIComponent(sf.q.value.trim()); };
+      on('rk-export', function () { download('/admin/rentsave/export' + qs({ status: f.status, returns: f.returns, q: f.q }), 'rentcreeb-rentkeepa.csv').catch(function (e) { toast(e.message, true); }); });
+      on('rk-retry-all', function () {
+        form({ title: 'Retry all money returns', body: 'Tries again to move each cancelled goal\u2019s savings to its owner\u2019s RentCreeb wallet. Each move is all-or-nothing, so nothing is lost if one fails.', confirm: 'Retry all' }).then(function (v) {
+          if (v) act(post('/admin/rentsave/returns/retry-all'), null).then(function (x) { toast(x.ok + ' returned (' + naira(x.returnedKobo) + ')' + (x.failed ? ', ' + x.failed + ' failed again' : ''), !!x.failed); });
+        });
+      });
     }).catch(fail);
   };
+  function rentKeepaDetail(id) {
+    var back = '<a class="btn sm" href="#/rentsave">← RentKeepa</a>';
+    shell('rentsave', 'RentKeepa goal', '', back);
+    api('/admin/rentsave/' + encodeURIComponent(id)).then(function (j) {
+      var p = j.plan; var ins = j.insights || {}; var t = j.totals || {}; var full = !isManager();
+      var buttons = [];
+      if (full && p.status === 'active') buttons.push('<button class="btn sm" id="rk-pause">Pause</button>');
+      if (full && p.status === 'paused') buttons.push('<button class="btn sm ok" id="rk-resume">Resume</button>');
+      if (full && (p.status === 'cancellation_pending' || (p.status === 'cancelled' && p.funds_choice === 'wallet' && Number(p.saved_kobo) > 0))) buttons.push('<button class="btn sm primary" id="rk-retry">Retry money return</button>');
+      if (full) buttons.push('<button class="btn sm" id="rk-rem">' + (p.reminders_enabled ? 'Turn reminders off' : 'Turn reminders on') + '</button>');
+      buttons.push('<button class="btn sm" id="rk-msg">Message saver</button>');
+      shell('rentsave', 'RentKeepa: ' + p.name, p.tenant ? plainName(p.tenant) : '', back + ' ' + buttons.join(' '));
+      rememberPage('rentsave', 'RentKeepa: ' + p.name);
+      var pct = p.target_kobo ? Math.min(100, Math.floor((Number(p.saved_kobo) + Number(p.external_saved_kobo || 0)) / p.target_kobo * 100)) : 0;
+      var KIND = { withdrawal: 'Withdrawal to wallet', apply_to_rent: 'Paid towards rent', cancel_return: 'Returned on cancel', clear_return: 'Returned on clear' };
+      var entries = (j.entries || []).map(function (e) { return { at: e.created_at, what: KIND[e.kind] || label(e.kind), amount: -Number(e.amount_kobo), status: e.status, ref: e.reference, note: e.note }; });
+      var deps = (j.deposits || []).map(function (d) { return { at: d.paid_at || d.created_at, what: 'Deposit' + (d.channel ? ' (' + label(d.channel) + ')' : ''), amount: Number(d.amount_kobo), status: d.status, ref: d.reference, pay: d.id }; });
+      var ledger = deps.concat(entries).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+      view('<div class="stack">' +
+        (p.funds_return_status === 'failed' ? '<div class="alert bad">The money return failed' + (p.funds_return_error ? ': ' + esc(p.funds_return_error) : '') + '. The savings are still on this goal.</div>' : '') +
+        '<div class="grid cols-4">' +
+        ['<b>' + naira(p.saved_kobo) + '</b>', pct + '%', naira(t.depositedKobo || 0), naira((t.withdrawnKobo || 0) + (t.appliedToRentKobo || 0) + (t.returnedKobo || 0))].map(function (n, i) {
+          return '<div class="card stat"><span class="n">' + n + '</span><span class="l">' + ['Balance on the goal', 'Of target (incl. saved elsewhere)', 'Deposited in total', 'Moved out (wallet, rent, returns)'][i] + '</span></div>';
+        }).join('') + '</div>' +
+        '<div class="grid cols-2">' +
+        section('Goal', kv([['Status', statusBadge(p.status) + (p.reminders_enabled ? '' : ' ' + badge('reminders off', 'warn'))], ['Tenant', userLink(p.tenant)], ['Target', naira(p.target_kobo)],
+          ['Rent', p.rent_kobo ? naira(p.rent_kobo) + ' ' + label(p.rent_frequency || '') : ''], ['Extras', Number(p.extras_kobo) ? naira(p.extras_kobo) + (p.extras_note ? ' · ' + esc(p.extras_note) : '') : ''],
+          ['Saved elsewhere', Number(p.external_saved_kobo) ? naira(p.external_saved_kobo) : ''], ['Plan', naira(p.contribution_kobo) + ' ' + label(p.frequency) + (p.interval_days ? ' (every ' + p.interval_days + ' days)' : '')],
+          ['Rent date', day(p.target_date)], ['Started', when(p.created_at)], ['Cancelled', p.cancelled_at ? when(p.cancelled_at) + (p.cancel_reason ? ' · ' + esc(p.cancel_reason) : '') : ''],
+          ['Money on cancel', p.funds_choice ? label(p.funds_choice) + ' · ' + statusBadge(p.funds_return_status) : '']])) +
+        section('Readiness', kv([['Readiness', esc(label(ins.status || ''))], ['Remaining', ins.remainingKobo != null ? naira(ins.remainingKobo) : ''], ['Days left', ins.daysRemaining != null ? esc(ins.daysRemaining) : ''], ['Expected by now', ins.expectedByNowKobo != null ? naira(ins.expectedByNowKobo) : ''],
+          ['Recommended', ins.recommendedKobo != null ? naira(ins.recommendedKobo) + ' ' + label(ins.recommendedPer || '') : ''], ['Summary', esc(ins.message || '')], ['Consistency', ins.consistencyPercent != null ? esc(ins.consistencyPercent) + '%' : '']]) +
+          '<p class="faint" style="margin:8px 0 0">Readiness reflects saving progress only. It is not a credit score and RentCreeb does not lend.</p>') +
+        '</div>' +
+        section('Money history', table(['When', 'What', 'Amount', 'Status', 'Reference'], ledger, function (x) {
+          return '<tr' + (x.pay ? ' class="click" data-pay="' + esc(x.pay) + '"' : '') + '><td class="num">' + when(x.at) + '</td><td>' + esc(x.what) + (x.note ? '<div class="faint">' + esc(x.note) + '</div>' : '') + '</td><td class="num" style="color:' + (x.amount < 0 ? 'var(--danger)' : 'var(--success, inherit)') + '">' + (x.amount < 0 ? '−' : '+') + naira(Math.abs(x.amount)) + '</td><td>' + statusBadge(x.status) + '</td><td class="faint">' + esc(x.ref || '') + '</td></tr>';
+        }, 'No money has moved yet.')) +
+        section('Staff actions', table(['When', 'Action', 'By', 'Details'], j.actions, function (a) {
+          var d = a.details || {};
+          return '<tr><td class="num">' + when(a.created_at) + '</td><td>' + esc(label(String(a.action).replace('rentkeepa.', ''))) + '</td><td>' + name(a.admin) + '</td><td class="faint">' + esc(d.reason || d.title || (d.amountKobo ? naira(d.amountKobo) : '')) + '</td></tr>';
+        }, 'No staff actions on this goal.')) +
+        notesBlock('rentsave', p.id, j.notes) + '</div>');
+      bindNotes(); bind('[data-pay]', paymentDialog);
+      var path = '/admin/rentsave/' + encodeURIComponent(p.id);
+      on('rk-pause', function () { reason('Pause "' + p.name + '"', 'Why? (kept in the audit log)', { body: 'Contributions and reminders stop. The balance is not touched and the tenant is told their savings are safe.', confirm: 'Pause' }).then(function (v) { if (v) act(post(path + '/pause', { reason: v.reason }), 'Goal paused'); }); });
+      on('rk-resume', function () { reason('Resume "' + p.name + '"', 'Why? (kept in the audit log)', { confirm: 'Resume' }).then(function (v) { if (v) act(post(path + '/resume', { reason: v.reason }), 'Goal resumed'); }); });
+      on('rk-rem', function () { reason((p.reminders_enabled ? 'Turn off' : 'Turn on') + ' reminders', 'Why? (kept in the audit log)', { confirm: p.reminders_enabled ? 'Turn off' : 'Turn on' }).then(function (v) { if (v) act(post(path + '/reminders', { enabled: !p.reminders_enabled, reason: v.reason }), 'Reminders updated'); }); });
+      on('rk-retry', function () { form({ title: 'Retry money return', body: 'Moves ' + naira(p.saved_kobo) + ' from this cancelled goal to the tenant\u2019s RentCreeb wallet in one step. If it fails, the money stays on the goal.', confirm: 'Retry' }).then(function (v) { if (v) act(post(path + '/retry-return'), 'Money returned to the wallet'); }); });
+      on('rk-msg', function () {
+        form({ title: 'Message ' + (p.tenant ? plainName(p.tenant) : 'the saver'), body: 'Sent as an in-app notification about this goal. Keep it supportive: never offer loans or promise approval.', confirm: 'Send',
+          fields: [{ name: 'title', label: 'Title', required: true, value: 'About your rent goal' }, { name: 'body', label: 'Message', type: 'textarea', required: true, min: 3 }] }).then(function (v) {
+          if (v) act(post(path + '/message', { title: v.title, body: v.body }), 'Message sent');
+        });
+      });
+    }).catch(fail);
+  }
 
   // ═════════ Announcements ═════════
   PAGES.announcements = function (r) {

@@ -10,6 +10,7 @@ import { refundEscrow, releaseEscrow } from '../../services/escrow';
 import { rentKeepaInsights } from '../../services/rentkeepa';
 import { PERSON, audit, dailySeries, isUuid, like, notesFor, sendCsv, sumKobo } from './shared';
 import { clearPlanCache } from '../../services/plans';
+import { returnRentKeepaFunds } from '../../services/rentkeepaFunds';
 
 const PAY_COLS = `id, purpose, reference, amount_kobo, status, channel, paid_at, created_at, booking_id, subscription_id, job_id, tenancy_id, rentsave_plan_id, user:profiles!payments_user_id_fkey(${PERSON})`;
 const BOOKING_COLS = `id, status, scheduled_at, amount_kobo, fee_kobo, refund_kobo, cancelled_reason, confirmed_at, completed_at, created_at,
@@ -403,16 +404,47 @@ export function mountMoney(r: Router) {
     ]);
     res.json({ tenancy: t, rentPayments: rent.data ?? [], maintenance: maint.data ?? [], notes });
   });
+  // ───────── RentKeepa (internal prefix `rentsave`) ─────────
+  // Staff can look into, pause / resume, message and help finish a cancellation, but never change a balance:
+  // money only moves through deposits, withdrawals, rent payments and the tenant's own cancel / clear.
+  const rkSum = (rows: any[], field: string) => rows.reduce((t, x) => t + Number(x[field] || 0), 0);
+  const RK_COLS = `*, tenant:profiles!rentsave_plans_tenant_id_fkey(${PERSON})`;
+  const rkFilters = (query: unknown) => z.object({
+    status: z.string().optional(), q: z.string().optional(),
+    returns: z.enum(['1']).optional(), // money stuck on its way back to the wallet
+  }).parse(query);
+  /** Resolves to { q } (not the query itself: awaiting a Supabase query runs it). */
+  async function rkQuery(f: ReturnType<typeof rkFilters>, countIt = true) {
+    let q: any = db.from('rentsave_plans').select(RK_COLS, countIt ? { count: 'exact' } : undefined).order('created_at', { ascending: false });
+    if (f.status) q = q.eq('status', f.status);
+    if (f.returns) q = q.in('funds_return_status', ['pending', 'failed']);
+    const s = f.q?.trim();
+    if (s) {
+      if (isUuid(s)) q = q.or(`id.eq.${s},tenant_id.eq.${s}`);
+      else {
+        const { data: people } = await db.from('profiles').select('id')
+          .or(`first_name.ilike.${like(s)},last_name.ilike.${like(s)},email.ilike.${like(s)},phone.ilike.${like(s)}`).limit(200);
+        const ids = (people ?? []).map((p: any) => p.id);
+        q = ids.length ? q.or(`name.ilike.${like(s)},tenant_id.in.(${ids.join(',')})`) : q.ilike('name', like(s));
+      }
+    }
+    return { q };
+  }
+  async function rkPlan(id: string) {
+    const { data } = await db.from('rentsave_plans').select(RK_COLS).eq('id', uuid.parse(id)).maybeSingle();
+    if (!data) throw notFound('Plan not found');
+    return data;
+  }
+  const rkReason = (body: unknown) => z.object({ reason: z.string().trim().min(3).max(500) }).parse(body ?? {}).reason;
+
   r.get('/rentsave', async (req, res) => {
     const { from, to } = paginate(req.query);
-    const { status } = z.object({ status: z.string().optional() }).parse(req.query);
-    let q = db.from('rentsave_plans').select(`*, tenant:profiles!rentsave_plans_tenant_id_fkey(${PERSON})`, { count: 'exact' }).order('created_at', { ascending: false }).range(from, to);
-    if (status) q = q.eq('status', status);
-    // Aggregated, read-only metrics (RentKeepa definition §12/§16). Staff cannot change balances from here.
+    const f = rkFilters(req.query);
+    // Aggregated metrics (RentKeepa definition §12/§16).
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const [{ data, count: total, error }, all, deps, wds] = await Promise.all([
-      q,
-      db.from('rentsave_plans').select('saved_kobo, external_saved_kobo, target_kobo, status, frequency, interval_days, target_date, created_at, contribution_kobo').limit(20000),
+      (await rkQuery(f)).q.range(from, to),
+      db.from('rentsave_plans').select('saved_kobo, external_saved_kobo, target_kobo, status, frequency, interval_days, target_date, created_at, contribution_kobo, funds_return_status').limit(20000),
       db.from('payments').select('user_id, status').eq('purpose', 'rentsave').gte('created_at', since).limit(50000),
       db.from('rentsave_entries').select('amount_kobo').eq('kind', 'withdrawal').eq('status', 'success').gte('created_at', since).limit(50000),
     ]);
@@ -422,14 +454,16 @@ export function mountMoney(r: Router) {
     const withDeadline = statuses.filter((st) => st !== 'no_deadline');
     const onTrack = withDeadline.filter((st) => st === 'on_track' || st === 'ahead' || st === 'completed').length;
     const okDeps = (deps.data ?? []).filter((p: any) => p.status === 'success');
+    const stuck = plans.filter((p: any) => p.funds_return_status === 'pending' || p.funds_return_status === 'failed');
     res.json({
       plans: (data ?? []).map((p: any) => ({ ...p, readiness: rentKeepaInsights(p).status })),
       total: total ?? 0,
       summary: {
-        savedKobo: plans.reduce((t: number, p: any) => t + Number(p.saved_kobo), 0),
+        savedKobo: rkSum(plans, 'saved_kobo'),
         active: plans.filter((p: any) => p.status === 'active').length,
         completed: plans.filter((p: any) => p.status === 'completed').length,
         paused: plans.filter((p: any) => p.status === 'paused').length,
+        cancelled: plans.filter((p: any) => p.status === 'cancelled' || p.status === 'cancellation_pending').length,
         goals: plans.length,
         activeSavers30d: new Set(okDeps.map((p: any) => p.user_id)).size,
         onTrackRate: withDeadline.length ? Math.round((onTrack / withDeadline.length) * 100) : null,
@@ -438,9 +472,106 @@ export function mountMoney(r: Router) {
         failedDeposits30d: (deps.data ?? []).filter((p: any) => p.status === 'failed').length,
         pendingDeposits30d: (deps.data ?? []).filter((p: any) => p.status === 'pending').length,
         withdrawals30d: (wds.data ?? []).length,
-        withdrawnKobo30d: (wds.data ?? []).reduce((t: number, w: any) => t + Number(w.amount_kobo), 0),
+        withdrawnKobo30d: rkSum(wds.data ?? [], 'amount_kobo'),
+        stuckReturns: stuck.length,
+        stuckReturnKobo: rkSum(stuck, 'saved_kobo'),
       },
     });
+  });
+  r.get('/rentsave/export', async (req, res) => {
+    const f = rkFilters(req.query);
+    const { data, error } = await (await rkQuery(f, false)).q.limit(20000);
+    if (error) throw dbError(error);
+    await audit(req, 'export.rentkeepa', 'export', null, { filters: f, rows: data?.length ?? 0 });
+    const rows = (data ?? []).map((p: any) => ({ ...p, readiness: rentKeepaInsights(p).status }));
+    sendCsv(res, `rentcreeb-rentkeepa-${new Date().toISOString().slice(0, 10)}.csv`, rows, [
+      ['created_at', 'Created'], ['name', 'Goal'], ['status', 'Status'], ['readiness', 'Readiness'], ['saved_kobo', 'Saved (kobo)'], ['external_saved_kobo', 'Saved elsewhere (kobo)'],
+      ['target_kobo', 'Target (kobo)'], ['contribution_kobo', 'Contribution (kobo)'], ['frequency', 'Frequency'], ['target_date', 'Rent date'], ['reminders_enabled', 'Reminders'],
+      ['funds_return_status', 'Money return'], ['cancelled_at', 'Cancelled'], ['tenant.first_name', 'First name'], ['tenant.last_name', 'Last name'], ['tenant.email', 'Email'], ['tenant.phone', 'Phone'], ['id', 'Plan ID'],
+    ]);
+  });
+  r.get('/rentsave/:id', async (req, res) => {
+    const p = await rkPlan(req.params.id);
+    const [deps, entries, actions, notes] = await Promise.all([
+      db.from('payments').select('id, reference, amount_kobo, status, channel, paid_at, created_at').eq('rentsave_plan_id', p.id).order('created_at', { ascending: false }).limit(200),
+      db.from('rentsave_entries').select('*').eq('plan_id', p.id).order('created_at', { ascending: false }).limit(200),
+      db.from('admin_actions').select('id, action, details, created_at, admin:profiles!admin_actions_admin_id_fkey(first_name, last_name)').eq('target_type', 'rentsave').eq('target_id', p.id).order('created_at', { ascending: false }).limit(50),
+      notesFor('rentsave', p.id),
+    ]);
+    const okDates = (deps.data ?? []).filter((d: any) => d.status === 'success').map((d: any) => d.paid_at ?? d.created_at);
+    const ok = (deps.data ?? []).filter((d: any) => d.status === 'success');
+    const out = (entries.data ?? []).filter((e: any) => e.status === 'success');
+    res.json({
+      plan: p, insights: rentKeepaInsights(p, okDates), deposits: deps.data ?? [], entries: entries.data ?? [], actions: actions.data ?? [], notes,
+      totals: {
+        depositedKobo: rkSum(ok, 'amount_kobo'),
+        withdrawnKobo: rkSum(out.filter((e: any) => e.kind === 'withdrawal'), 'amount_kobo'),
+        appliedToRentKobo: rkSum(out.filter((e: any) => e.kind === 'apply_to_rent'), 'amount_kobo'),
+        returnedKobo: rkSum(out.filter((e: any) => e.kind === 'cancel_return' || e.kind === 'clear_return'), 'amount_kobo'),
+      },
+    });
+  });
+  /** Pause a goal (e.g. a dispute or a tenant asking support): contributions and reminders stop, the balance is untouched. */
+  r.post('/rentsave/:id/pause', async (req, res) => {
+    const reason = rkReason(req.body); const p = await rkPlan(req.params.id);
+    if (p.status !== 'active') throw badRequest('Only an active goal can be paused');
+    const { data } = await db.from('rentsave_plans').update({ status: 'paused', updated_at: new Date().toISOString() }).eq('id', p.id).eq('status', 'active').select('id').maybeSingle();
+    if (!data) throw conflict('This goal changed just now. Refresh and try again.');
+    await audit(req, 'rentkeepa.pause', 'rentsave', p.id, { reason });
+    await notify(p.tenant_id, 'rentsave', 'Rent goal paused', `RentCreeb support paused "${p.name}". Your savings are safe and unchanged. Resume it any time from the goal, or reply to support if you have questions.`, { planId: p.id });
+    res.json({ ok: true });
+  });
+  r.post('/rentsave/:id/resume', async (req, res) => {
+    const reason = rkReason(req.body); const p = await rkPlan(req.params.id);
+    if (p.status !== 'paused') throw badRequest('Only a paused goal can be resumed');
+    const { data } = await db.from('rentsave_plans').update({ status: 'active', updated_at: new Date().toISOString() }).eq('id', p.id).eq('status', 'paused').select('id').maybeSingle();
+    if (!data) throw conflict('This goal changed just now. Refresh and try again.');
+    await audit(req, 'rentkeepa.resume', 'rentsave', p.id, { reason });
+    await notify(p.tenant_id, 'rentsave', 'Rent goal resumed', `"${p.name}" is active again. Keep going, every deposit counts.`, { planId: p.id });
+    res.json({ ok: true });
+  });
+  /** Turn a goal's reminders on or off (e.g. the tenant asked support to stop them). */
+  r.post('/rentsave/:id/reminders', async (req, res) => {
+    const b = z.object({ enabled: z.boolean(), reason: z.string().trim().min(3).max(500) }).parse(req.body ?? {});
+    const p = await rkPlan(req.params.id);
+    await db.from('rentsave_plans').update({ reminders_enabled: b.enabled, updated_at: new Date().toISOString() }).eq('id', p.id);
+    await audit(req, b.enabled ? 'rentkeepa.reminders_on' : 'rentkeepa.reminders_off', 'rentsave', p.id, { reason: b.reason });
+    res.json({ ok: true });
+  });
+  /** Retry returning a cancelled goal's money to the tenant's wallet (same atomic path the tenant's "Try again" uses). */
+  async function rkRetry(p: any) {
+    if (p.status !== 'cancellation_pending' && !(p.status === 'cancelled' && p.funds_choice === 'wallet' && Number(p.saved_kobo) > 0)) return { skipped: true as const };
+    await db.from('rentsave_plans').update({ funds_return_status: 'pending', updated_at: new Date().toISOString() }).eq('id', p.id);
+    const r2 = await returnRentKeepaFunds(p.id, p.tenant_id);
+    if (r2.ok && r2.amount) await notify(p.tenant_id, 'rentsave', 'Savings returned', `${naira(r2.amount)} from "${p.name}" is back in your RentCreeb wallet.`, { planId: p.id });
+    return r2;
+  }
+  r.post('/rentsave/:id/retry-return', async (req, res) => {
+    const p = await rkPlan(req.params.id);
+    const r2 = await rkRetry(p);
+    if ('skipped' in r2) throw badRequest('There is nothing to return for this goal', 'NOTHING_TO_RETURN');
+    await audit(req, 'rentkeepa.retry_return', 'rentsave', p.id, { ok: r2.ok, amountKobo: r2.ok ? r2.amount : 0 });
+    if (!r2.ok) throw badRequest('The return failed again. The error is saved on the goal; the money is still safe on it.', 'RETURN_FAILED');
+    res.json({ ok: true, returnedKobo: r2.amount });
+  });
+  r.post('/rentsave/returns/retry-all', async (req, res) => {
+    const { data } = await db.from('rentsave_plans').select('*').in('funds_return_status', ['pending', 'failed']).limit(200);
+    let ok = 0; let failed = 0; let returnedKobo = 0;
+    for (const p of data ?? []) {
+      const r2 = await rkRetry(p);
+      if ('skipped' in r2) continue;
+      if (r2.ok) { ok++; returnedKobo += r2.amount; } else failed++;
+    }
+    await audit(req, 'rentkeepa.retry_all_returns', 'rentsave', null, { ok, failed, returnedKobo });
+    res.json({ ok, failed, returnedKobo });
+  });
+  /** A supportive message to the saver (in-app notification + push). Never a loan offer or a promise of approval. */
+  r.post('/rentsave/:id/message', async (req, res) => {
+    const b = z.object({ title: z.string().trim().min(3).max(80), body: z.string().trim().min(3).max(500) }).parse(req.body ?? {});
+    const p = await rkPlan(req.params.id);
+    await notify(p.tenant_id, 'rentsave', b.title, b.body, { planId: p.id });
+    await audit(req, 'rentkeepa.message', 'rentsave', p.id, { title: b.title });
+    res.status(201).json({ ok: true });
   });
   r.get('/jobs', async (req, res) => {
     const { from, to } = paginate(req.query);

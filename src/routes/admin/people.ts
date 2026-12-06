@@ -473,7 +473,7 @@ export function mountPeople(r: Router) {
     res.json({ notes: await notesFor(f.targetType, f.targetId) });
   });
   r.post('/notes', async (req, res) => {
-    const b = z.object({ targetType: z.enum(['user', 'property', 'booking', 'report', 'ticket', 'verification', 'payment', 'withdrawal', 'job', 'tenancy']), targetId: z.string().min(1).max(80), body: z.string().trim().min(1).max(4000) }).parse(req.body);
+    const b = z.object({ targetType: z.enum(['user', 'property', 'booking', 'report', 'ticket', 'verification', 'payment', 'withdrawal', 'job', 'tenancy', 'rentsave']), targetId: z.string().min(1).max(80), body: z.string().trim().min(1).max(4000) }).parse(req.body);
     const { data, error } = await db.from('admin_notes').insert({ target_type: b.targetType, target_id: b.targetId, admin_id: req.user.id, body: b.body }).select('id').single();
     if (error) throw badRequest('Apply migration 013_admin_tools.sql in Supabase to enable notes', 'MIGRATION_REQUIRED');
     await audit(req, 'note.add', b.targetType, b.targetId, { noteId: data.id });

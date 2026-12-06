@@ -209,10 +209,13 @@ r.post('/:id/messages', async (req, res) => {
   setTyping(c.id, req.user.id, false);
   const other = c.participant_a === req.user.id ? c.participant_b : c.participant_a;
   const preview = b.body?.trim() ? b.body.trim().slice(0, 100) : b.attachment ? attachmentLabel({ attachment_type: b.attachment.type, attachment_name: b.attachment.name }) : '📎 Attachment';
-  if (c.context_type === 'support') await onUserSupportMessage(c.context_id, b.body?.trim() || preview, req.user);
-  else if (other) await notify(other, 'message', fullName(req.user) || 'New message', preview, { conversationId: c.id });
+  // Answer as soon as the message is saved: the sender sees it sent straight away, and the other person gets it
+  // over Realtime. The push / support routing and scam screening run after the reply, never blocking a send.
   res.status(201).json({ message: msg });
-  // Scam screening runs after the reply so sending never waits on it (services/scamGuard.ts).
+  const after = c.context_type === 'support'
+    ? onUserSupportMessage(c.context_id, b.body?.trim() || preview, req.user)
+    : other ? notify(other, 'message', fullName(req.user) || 'New message', preview, { conversationId: c.id }) : null;
+  Promise.resolve(after).catch((err) => logger.warn({ err, conversationId: c.id }, 'after-send work failed'));
   if (c.context_type !== 'support') void screenMessage(c, msg);
 });
 
