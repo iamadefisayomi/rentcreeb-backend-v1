@@ -297,6 +297,10 @@ r.post('/obligations/:id/offline', ...U, async (req, res) => {
   if (b.evidencePath) privatePath(req.user.id).parse(b.evidencePath);
   await payableCheck(o);
   if (b.amountKobo > Number(o.amount_kobo) - Number(o.paid_kobo)) throw badRequest('That’s more than what’s left to pay');
+  // Payments still waiting for confirmation count too, so one transfer can't be recorded (and confirmed) twice.
+  const { data: waiting } = await db.from('co_tenancy_payments').select('amount_kobo').eq('obligation_id', o.id).eq('status', 'pending');
+  const pendingKobo = (waiting ?? []).reduce((s, x) => s + Number(x.amount_kobo), 0);
+  if (pendingKobo && b.amountKobo > Number(o.amount_kobo) - Number(o.paid_kobo) - pendingKobo) throw badRequest('You already recorded a payment for this that’s waiting to be confirmed', 'PENDING');
   const p = unwrap(await db.from('co_tenancy_payments').insert({ obligation_id: o.id, payer_id: req.user.id, amount_kobo: b.amountKobo, source: 'offline', method: b.method, reference: b.reference ?? null, note: b.note ?? null, evidence_path: b.evidencePath ?? null }).select().single());
   void tell(o.payee_id, 'Confirm a payment', `${nm(req.user)} says they paid ₦${(b.amountKobo / 100).toLocaleString('en-NG')} for ${o.label}. It counts once you confirm.`, { coGroupId: o.group_id }, 'cotenancy_payment');
   await logActivity({ groupId: o.group_id, actorId: req.user.id, action: 'payment.recorded_offline', detail: { obligationId: o.id, amountKobo: b.amountKobo } });
