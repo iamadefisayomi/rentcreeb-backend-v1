@@ -23,8 +23,8 @@ const PERM = z.array(z.enum(PERMISSIONS as [string, ...string[]])).min(1).max(PE
 const name = (p: any) => [p?.first_name, p?.last_name].filter(Boolean).join(' ') || p?.email || 'RentCreeb user';
 const PERSON = 'id, first_name, last_name, avatar_url, email, phone, role';
 
-/** The role whose plan sets the seats: the active role if it can own a team, else the first business role held. */
-const businessRole = (u: { role: string; roles?: string[] | null }) => (OWNER_ROLES.includes(u.role) ? u.role : (u.roles ?? []).find((r) => OWNER_ROLES.includes(r)) ?? null);
+/** The role whose plan sets the seats: the account's role, if it can own a team. */
+const businessRole = (u: { role: string; roles?: string[] | null }) => (OWNER_ROLES.includes(u.role) ? u.role : null);
 async function seatInfo(user: { id: string; role: string; roles?: string[] | null }, teamId: string | null) {
   const role = businessRole(user) ?? user.role;
   const ent = await entitlements({ id: user.id, role }, audienceFor(role));

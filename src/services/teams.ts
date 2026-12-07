@@ -16,5 +16,8 @@ export async function teamAccess(userId: string, ownerId: string, perm: Permissi
   } catch { return false; }
 }
 
-/** Every role the account holds (the active one first). */
-export const heldRoles = (p: { role: string; roles?: string[] | null }) => [...new Set([p.role, ...(p.roles ?? [])].filter(Boolean))];
+/**
+ * The account's roles. One account has one role: switching between roles on the same account was removed, and the
+ * old `profiles.roles` list (migration 049) is ignored so it never grants anything.
+ */
+export const heldRoles = (p: { role: string; roles?: string[] | null }) => [p.role].filter(Boolean);
