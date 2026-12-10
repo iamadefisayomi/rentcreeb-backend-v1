@@ -208,7 +208,7 @@
 
   // ───────── shell ─────────
   var NAV = [
-    ['Dashboard', [['overview', 'Overview'], ['system', 'System & settings']]],
+    ['Dashboard', [['overview', 'Overview'], ['controls', 'Control centre'], ['system', 'System & settings']]],
     ['Review queues', [['issues', 'All issues'], ['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'], ['property-queue', 'Property reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
@@ -241,6 +241,7 @@
     'artisan-queue': 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
+    controls: 'M12 2v10M18.36 6.64a9 9 0 1 1-12.73 0',
     system: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
     verifications: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',
     listings: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
@@ -588,7 +589,7 @@
   }
 
   // "g" then a letter jumps to a section; "?" lists the shortcuts.
-  var GO_KEYS = { o: 'overview', u: 'users', l: 'listings', v: 'verifications', r: 'reports', s: 'support', p: 'payments', b: 'bookings', w: 'withdrawals', f: 'finance', m: 'mailing', c: 'mail-campaigns', t: 'mail-templates', k: 'mail-contacts', a: 'audit', y: 'system', i: 'waitlist' };
+  var GO_KEYS = { o: 'overview', u: 'users', l: 'listings', v: 'verifications', r: 'reports', s: 'support', p: 'payments', b: 'bookings', w: 'withdrawals', f: 'finance', m: 'mailing', c: 'mail-campaigns', t: 'mail-templates', k: 'mail-contacts', a: 'audit', y: 'system', i: 'waitlist', z: 'controls' };
   function shortcutsHelp() {
     var row = function (k, d) { return '<tr><td>' + k + '</td><td>' + esc(d) + '</td></tr>'; };
     var goRows = Object.keys(GO_KEYS).filter(function (k) { return canSee(GO_KEYS[k]); }).map(function (k) { var n = ALL_NAV.filter(function (x) { return x[0] === GO_KEYS[k]; })[0]; return row('<kbd>g</kbd> <kbd>' + k + '</kbd>', n ? n[1] : GO_KEYS[k]); }).join('');
@@ -616,7 +617,7 @@
 
   /** Saved views: any filtered list (users, listings, payments, contacts…) can be saved with a name and reopened in one click. */
   function viewsBar(section) {
-    var p = parse(); if (p.path[1] || !section || ['overview', 'system', 'search', 'mailing'].indexOf(section) >= 0) return '';
+    var p = parse(); if (p.path[1] || !section || ['overview', 'system', 'controls', 'search', 'mailing'].indexOf(section) >= 0) return '';
     var all = store(VIEWS_KEY, {}); var mine = all[section] || [];
     var cur = '#' + p.raw.replace(/([?&])page=\d+&?/, '$1').replace(/[?&]$/, '');
     var hasQuery = cur.indexOf('?') >= 0;
@@ -3110,6 +3111,137 @@
       });
     }).catch(fail);
   };
+
+  // ═════════ Control centre ═════════
+  // Switch parts of the app and website on, paused or off; app update rules; website settings (src/routes/admin/controls.ts).
+  var STATE_LABEL = { on: 'On', paused: 'Paused', off: 'Off' };
+  var STATE_TONE = { on: 'ok', paused: 'warn', off: 'bad' };
+  var PAGE_LABEL = { '/home': 'Old homepage (/home)', '/about': 'About', '/agents': 'Agents', '/managers': 'Property managers', '/artisans': 'Artisans', '/services': 'Services', '/stays': 'Short stays',
+    '/co-tenancy': 'Co-Tenancy', '/rentkeepa': 'RentKeepa', '/developments': 'Developments', '/map': 'Map search', '/compare': 'Compare', '/tools': 'Calculators & tools', '/gallery': 'Gallery',
+    '/partners': 'Partners', '/careers': 'Careers', '/faq': 'FAQ', '/app-demo': 'App demo video', '/mobile-app': 'Mobile app page', '/waitlist': 'Waitlist page' };
+  PAGES.controls = function (p) {
+    var tab = p.q.tab || 'features';
+    shell('controls', 'Control centre', 'Switch any part of the app and website on or off, control app updates, and manage the website.');
+    api('/admin/controls').then(function (c) {
+      var notOn = c.features.filter(function (f) { return f.state !== 'on'; });
+      var head = tabs([['features', 'Features', notOn.length ? notOn.length + ' not on' : ''], ['app', 'App updates'], ['website', 'Website']], tab, function (t) { return '/controls?tab=' + t; });
+      if (tab === 'app') return controlsApp(c, head);
+      if (tab === 'website') return controlsWebsite(c, head);
+      controlsFeatures(c, head, notOn);
+    }).catch(fail);
+  };
+  function controlsFeatures(c, head, notOn) {
+    var groups = [];
+    c.features.forEach(function (f) { if (groups.indexOf(f.group) < 0) groups.push(f.group); });
+    var row = function (f) {
+      var states = f.killSwitch ? ['on', 'off'] : ['on', 'paused', 'off'];
+      return '<div class="ctl-row"><div class="ctl-txt"><div class="row"><b>' + esc(f.label) + '</b>' + badge(STATE_LABEL[f.state], STATE_TONE[f.state]) + '</div>' +
+        '<div class="faint">' + esc(f.about) + (f.sitePages.length ? ' Website page' + (f.sitePages.length > 1 ? 's' : '') + ' ' + f.sitePages.map(esc).join(', ') + ' hide while off.' : '') + '</div>' +
+        (f.state !== 'on' ? '<div class="ctl-msg">' + (f.message ? '“' + esc(f.message) + '”' : 'Standard message') + (f.changedAt ? ' <span class="faint">· since ' + when(f.changedAt) + '</span>' : '') + ' <a href="#" data-msg="' + esc(f.key) + '">Edit message</a></div>' : '') +
+        '</div><div class="seg" role="group" aria-label="' + esc(f.label) + '">' + states.map(function (s) {
+          return '<button class="' + (f.state === s ? 'on ' + s : '') + '" data-set="' + esc(f.key + ':' + s) + '"' + (f.state === s ? ' aria-pressed="true"' : '') + '>' + STATE_LABEL[s] + '</button>';
+        }).join('') + '</div></div>';
+    };
+    view(head + '<div class="stack">' +
+      (c.maintenance ? '<div class="alert bad"><b>Maintenance mode is on</b>: the whole app is blocked regardless of these switches. <a href="#/system">System & settings</a></div>' : '') +
+      (notOn.length ? '<div class="alert warn"><b>' + notOn.length + ' not fully on:</b> ' + notOn.map(function (f) { return esc(f.label) + ' (' + STATE_LABEL[f.state].toLowerCase() + ')'; }).join(', ') + '</div>'
+        : '<div class="alert ok">Everything is on.</div>') +
+      '<p class="muted" style="margin:0"><b>Paused</b>: people can still open what they already have, but can’t start anything new. <b>Off</b>: the area is closed in the app, on the website and in the API. Changes reach the app and website within about a minute, and every change is in the audit log.</p>' +
+      groups.map(function (g) { return section(g, '<div class="ctl-list">' + c.features.filter(function (f) { return f.group === g; }).map(row).join('') + '</div>'); }).join('') + '</div>');
+    var byKey = {}; c.features.forEach(function (f) { byKey[f.key] = f; });
+    var put = function (body, msg) { return act(api('/admin/controls/features', { method: 'PUT', body: body }), msg).catch(function () {}); };
+    bind('[data-set]', function (v) {
+      var k = v.split(':')[0], st = v.split(':')[1], f = byKey[k];
+      if (f.state === st) return;
+      if (st === 'on') return put({ key: k, state: 'on' }, f.label + ' is on');
+      form({ title: (st === 'off' ? 'Switch off ' : 'Pause ') + f.label + '?', danger: st === 'off',
+        body: st === 'off' ? 'People will not be able to use ' + f.label + ' in the app, on the website or through the API until you switch it back on.' : 'People can still see what they already have, but cannot start anything new.',
+        fields: [{ name: 'message', label: 'Message people see (optional)', type: 'textarea', value: f.message || '', placeholder: 'e.g. ' + f.label + ' is down for an upgrade and will be back by 6pm.' }],
+        confirm: st === 'off' ? 'Switch off' : 'Pause' })
+        .then(function (x) { if (x) put({ key: k, state: st, message: x.message || null }, f.label + ' ' + (st === 'off' ? 'switched off' : 'paused')); });
+    });
+    bind('[data-msg]', function (k) {
+      var f = byKey[k];
+      form({ title: 'Message for ' + f.label, fields: [{ name: 'message', label: 'Message people see', type: 'textarea', value: f.message || '', hint: 'Leave empty to use the standard message.' }], confirm: 'Save' })
+        .then(function (x) { if (x) put({ key: k, state: f.state, message: x.message || null }, 'Message saved'); });
+    });
+  }
+  function controlsApp(c, head) {
+    var a = c.app || {};
+    view(head + '<div class="grid cols-2">' +
+      section('Updates', '<p class="muted" style="margin:0">The app checks these every time it opens. Older versions than the <b>minimum</b> get a full-screen “Update required” and cannot be used until they update. Versions older than the <b>latest</b> get a gentle reminder they can dismiss.</p>' +
+        kv([['Minimum version', a.minVersion ? esc(a.minVersion) : '<span class="faint">none: every version may be used</span>'], ['Latest version', a.latestVersion ? esc(a.latestVersion) : '<span class="faint">not set</span>'], ['Message', a.updateMessage ? esc(a.updateMessage) : '<span class="faint">standard message</span>']]) +
+        '<div class="row" style="justify-content:flex-end">' + (a.minVersion ? '<button class="btn ghost-danger" id="ap-clearmin">Remove minimum</button>' : '') + '<button class="btn primary" id="ap-edit">Edit update rules</button></div>') +
+      section('Store links', '<p class="muted" style="margin:0">Used by the app’s update buttons and by every “App Store / Google Play” button on the website. While empty, the website buttons say “Coming soon” and open the waitlist.</p>' +
+        kv([['App Store', a.iosUrl ? '<a href="' + esc(a.iosUrl) + '" target="_blank" rel="noopener">' + esc(a.iosUrl) + '</a>' : '<span class="faint">not set</span>'], ['Google Play', a.androidUrl ? '<a href="' + esc(a.androidUrl) + '" target="_blank" rel="noopener">' + esc(a.androidUrl) + '</a>' : '<span class="faint">not set</span>']]) +
+        '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="ap-stores">Edit store links</button></div>') + '</div>');
+    var put = function (body, msg) { return act(api('/admin/controls/app', { method: 'PUT', body: body }), msg).catch(function () {}); };
+    on('ap-clearmin', function () { put({ minVersion: null }, 'Minimum version removed'); });
+    on('ap-edit', function () {
+      form({ title: 'App update rules', fields: [
+        { name: 'minVersion', label: 'Minimum version (blocks older apps)', value: a.minVersion || '', placeholder: '1.0.0', hint: 'Leave empty to allow every version. Be careful: people on older versions cannot use the app until they update.' },
+        { name: 'latestVersion', label: 'Latest version (reminds older apps)', value: a.latestVersion || '', placeholder: '1.2.0' },
+        { name: 'updateMessage', label: 'Message (optional)', type: 'textarea', value: a.updateMessage || '', placeholder: 'This version adds…' }], confirm: 'Save' })
+        .then(function (v) {
+          if (!v) return;
+          var body = { minVersion: v.minVersion || null, latestVersion: v.latestVersion || null, updateMessage: v.updateMessage || null };
+          if (body.minVersion && body.minVersion !== a.minVersion) {
+            return form({ title: 'Require version ' + body.minVersion + '?', body: 'Anyone on an older app is locked out until they update from the store. Make sure ' + body.minVersion + ' is live in both stores first.', confirm: 'Require it', danger: true })
+              .then(function (ok) { if (ok) put(body, 'Update rules saved'); });
+          }
+          put(body, 'Update rules saved');
+        });
+    });
+    on('ap-stores', function () {
+      form({ title: 'Store links', fields: [{ name: 'iosUrl', label: 'App Store link', value: a.iosUrl || '', placeholder: 'https://apps.apple.com/…' }, { name: 'androidUrl', label: 'Google Play link', value: a.androidUrl || '', placeholder: 'https://play.google.com/store/apps/details?id=…' }], confirm: 'Save' })
+        .then(function (v) { if (v) put({ iosUrl: v.iosUrl || '', androidUrl: v.androidUrl || '' }, 'Store links saved'); });
+    });
+  }
+  function controlsWebsite(c, head) {
+    var w = c.website || {}, an = w.announcement, ct = w.contact || {}, so = w.socials || {};
+    var tones = { info: 'info', warning: 'warn', success: 'ok' };
+    var autoHidden = c.hiddenNow.filter(function (pg) { return (w.hiddenPages || []).indexOf(pg) < 0; });
+    var SOC = [['instagram', 'Instagram'], ['x', 'X (Twitter)'], ['facebook', 'Facebook'], ['linkedin', 'LinkedIn'], ['tiktok', 'TikTok'], ['youtube', 'YouTube']];
+    view(head + '<div class="grid cols-2">' +
+      section('Announcement bar', '<p class="muted" style="margin:0">A strip across the top of every website page. (The app has its own banner in System & settings.)</p>' +
+        (an ? '<div class="alert ' + (tones[an.tone] || 'info') + '">' + esc(an.message) + (an.linkUrl ? ' <u>' + esc(an.linkLabel || 'Learn more') + '</u>' : '') + (an.until ? ' <span class="faint">until ' + when(an.until) + '</span>' : '') + '</div>' : '<div class="faint">Nothing showing.</div>') +
+        '<div class="row" style="justify-content:flex-end">' + (an ? '<button class="btn ghost-danger" id="ws-anclear">Remove</button>' : '') + '<button class="btn primary" id="ws-an">' + (an ? 'Edit' : 'Add announcement') + '</button></div>') +
+      section('Waitlist popup', '<p class="muted" style="margin:0">The “Join the waitlist” popup that opens for first-time visitors.</p><div class="row">' + (w.waitlistPopup !== false ? badge('Showing', 'ok') : badge('Off', 'grey')) + '</div>' +
+        '<div class="row" style="justify-content:flex-end"><button class="btn" id="ws-wl">' + (w.waitlistPopup !== false ? 'Turn off popup' : 'Turn on popup') + '</button></div>') +
+      section('Pages', '<p class="muted" style="margin:0">Hidden pages send visitors to the homepage and disappear from the menus.</p>' +
+        '<div>' + ((w.hiddenPages || []).length ? (w.hiddenPages || []).map(function (pg) { return badge(PAGE_LABEL[pg] || pg, 'bad'); }).join(' ') : '<span class="faint">No pages hidden by hand.</span>') + '</div>' +
+        (autoHidden.length ? '<div class="faint">Also hidden because their feature is off: ' + autoHidden.map(function (pg) { return esc(PAGE_LABEL[pg] || pg); }).join(', ') + '</div>' : '') +
+        '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="ws-pages">Choose pages</button></div>') +
+      section('Contact details', '<p class="muted" style="margin:0">Shown in the website footer and on the contact page.</p>' +
+        kv([['Email', ct.email ? esc(ct.email) : '<span class="faint">site default</span>'], ['Phone', ct.phone ? esc(ct.phone) : '<span class="faint">site default</span>'], ['Address', ct.address ? esc(ct.address) : '<span class="faint">site default</span>']]) +
+        '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="ws-contact">Edit</button></div>') +
+      section('Social links', kv(SOC.map(function (s) { return [s[1], so[s[0]] ? '<a href="' + esc(so[s[0]]) + '" target="_blank" rel="noopener">' + esc(so[s[0]]) + '</a>' : '<span class="faint">site default</span>']; })) +
+        '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="ws-social">Edit</button></div>') +
+      section('Store buttons', '<p class="muted" style="margin:0">The website’s App Store and Google Play buttons use the store links in <a href="#/controls?tab=app">App updates</a>.</p>') + '</div>');
+    var put = function (body, msg) { return act(api('/admin/controls/website', { method: 'PUT', body: body }), msg).catch(function () {}); };
+    on('ws-anclear', function () { put({ announcement: null }, 'Announcement removed'); });
+    on('ws-an', function () {
+      var b = an || {};
+      form({ title: 'Website announcement', fields: [{ name: 'message', label: 'Message', type: 'textarea', value: b.message, required: true, min: 3 },
+        { name: 'tone', label: 'Style', type: 'select', value: b.tone || 'info', options: [['info', 'Information'], ['warning', 'Warning'], ['success', 'Good news']] },
+        { name: 'linkUrl', label: 'Link (optional)', value: b.linkUrl || '', placeholder: '/rentkeepa or https://…' }, { name: 'linkLabel', label: 'Link text (optional)', value: b.linkLabel || '', placeholder: 'Learn more' },
+        { name: 'until', label: 'Hide automatically after (optional)', type: 'date', value: b.until ? String(b.until).slice(0, 10) : '' }], confirm: 'Show announcement' })
+        .then(function (v) { if (v) put({ announcement: { message: v.message, tone: v.tone, linkUrl: v.linkUrl || null, linkLabel: v.linkLabel || null, until: v.until ? new Date(v.until + 'T23:59:59').toISOString() : null } }, 'Announcement updated'); });
+    });
+    on('ws-wl', function () { put({ waitlistPopup: w.waitlistPopup === false }, w.waitlistPopup === false ? 'Popup on' : 'Popup off'); });
+    on('ws-pages', function () {
+      form({ title: 'Hide website pages', fields: [{ name: 'pages', label: 'Hidden pages', type: 'checks', value: w.hiddenPages || [], options: c.hideablePages.map(function (pg) { return [pg, PAGE_LABEL[pg] || pg]; }) }], confirm: 'Save' })
+        .then(function (v) { if (v) put({ hiddenPages: v.pages || [] }, 'Pages saved'); });
+    });
+    on('ws-contact', function () {
+      form({ title: 'Contact details', body: 'Leave a field empty to use the website’s built-in value.', fields: [{ name: 'email', label: 'Email', type: 'email', value: ct.email || '' }, { name: 'phone', label: 'Phone', value: ct.phone || '' }, { name: 'address', label: 'Address', type: 'textarea', value: ct.address || '' }], confirm: 'Save' })
+        .then(function (v) { if (v) put({ contact: { email: v.email || '', phone: v.phone || null, address: v.address || null } }, 'Contact details saved'); });
+    });
+    on('ws-social', function () {
+      form({ title: 'Social links', body: 'Full links, e.g. https://instagram.com/rentcreeb. Leave empty to use the website default.', fields: SOC.map(function (s) { return { name: s[0], label: s[1], value: so[s[0]] || '', placeholder: 'https://' }; }), confirm: 'Save' })
+        .then(function (v) { if (!v) return; var out = {}; SOC.forEach(function (s) { out[s[0]] = v[s[0]] || ''; }); put({ socials: out }, 'Social links saved'); });
+    });
+  }
 
   // ═════════ Audit log ═════════
   // ═════════ Files & images ═════════

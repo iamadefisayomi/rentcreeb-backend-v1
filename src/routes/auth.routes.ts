@@ -12,6 +12,20 @@ import { isWebUrl, verifyBetterAuthHash } from '../lib/webAuth';
 import { finishSignInChallenge, methodAvailable, maskEmail, maskPhone, destinationOf, resendSignInCode, sendTwoFactorCode, startSignInChallenge } from '../services/twoFactor';
 import { securityAlert } from '../services/notify';
 import { sendPasswordReset } from '../services/passwordReset';
+import { getSettings } from '../services/settings';
+import { featureState, offMessage } from '../services/controls';
+
+/**
+ * Sign-ups switched off in the admin Control centre: Supabase has already created the account during Google / Apple
+ * sign-in, so a brand-new, never-onboarded account (made in the last 2 minutes) is removed again and refused.
+ */
+async function refuseNewAccountIfSignupsOff(u: { id: string; created_at: string }, onboarded: boolean) {
+  if (onboarded || Date.now() - Date.parse(u.created_at) > 2 * 60 * 1000) return;
+  const s = await getSettings();
+  if (featureState(s.features, 'signups') === 'on') return;
+  await db.auth.admin.deleteUser(u.id).catch((err) => logger.warn({ err, userId: u.id }, 'could not remove refused social sign-up'));
+  throw new HttpError(403, offMessage('signups', 'off', s.features.signups?.message), 'FEATURE_OFF', { feature: 'signups', state: 'off' });
+}
 
 /**
  * Accounts imported from the old website keep their password: if Supabase rejects it and the account still has an
@@ -143,6 +157,7 @@ r.post('/login', async (req, res) => {
   if (error || !data.session) throw unauthorized('Invalid credentials');
   const profile = unwrap(await db.from('profiles').select('*').eq('id', data.user.id).single());
   // Two-factor on: no session yet, a code goes to the phone / email instead.
+  await refuseNewAccountIfSignupsOff(data.user, !!profile.onboarding_completed);
   if (profile.two_factor_method) return res.json(await startSignInChallenge(profile, data.session.access_token));
   signInAlert(profile.id, req);
   res.json({ profile, session: data.session });
@@ -293,6 +308,7 @@ r.post('/oauth/finish', async (req, res) => {
   // A brand-new account takes the role chosen on the sign-up page (never an admin role; existing accounts keep theirs).
   if (isNew && b.role && existing.role !== b.role && !['admin', 'admin_manager'].includes(existing.role)) patch.role = b.role;
   const profile = Object.keys(patch).length ? unwrap(await db.from('profiles').update(patch).eq('id', u.id).select('*').single()) : existing;
+  if (isNew && !repaired) await refuseNewAccountIfSignupsOff(u, !!existing.onboarding_completed);
   const isNewUser = isNew;
   // Google accounts created on the website: Google confirmed the email, which counts instead of a phone code there.
   if (isNewUser && b.source === "website" && !meta.signup_source) await db.auth.admin.updateUserById(u.id, { user_metadata: { ...meta, signup_source: "website" } });

@@ -18,6 +18,7 @@ import { mountAssistant } from './admin/assistant';
 import { mountWaitlist } from './admin/waitlist';
 import { mountScam } from './admin/scam';
 import { mountMedia } from './admin/media';
+import { mountControls } from './admin/controls';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 
 /**
@@ -31,6 +32,7 @@ import { ADMIN_ROLES, limitManagers } from './admin/access';
  *   mailing:  contacts, lists, templates, campaigns, automations (see services/mailing.ts)
  *   waitlist: website waitlist sign-ups (mailing contacts tagged "waitlist")
  *   scam:     scam alerts raised in chats (services/scamGuard.ts)
+ *   controls: Control centre — switch app/website features on, paused or off; app update rules; website settings
  *   media:    uploaded images and files with public links (Files & images)
  *   money:    finance, payments, bookings, escrow, withdrawals, subscriptions & plans, tenancies, RentKeepa, jobs
  */
@@ -56,5 +58,6 @@ mountAssistant(r);
 mountWaitlist(r);
 mountScam(r);
 mountMedia(r);
+mountControls(r); // Control centre: feature switches, app updates, website settings (full admins)
 
 export default r;

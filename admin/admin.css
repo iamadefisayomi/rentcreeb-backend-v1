@@ -562,3 +562,17 @@ a.feed-row:hover { background: var(--card-2); }
 .wa-heat .h { text-align: center; }
 a.wa-f { color: inherit; text-decoration: none; border-bottom: 1px dashed var(--border-strong); }
 a.wa-f:hover { color: var(--primary); border-color: var(--primary); }
+
+/* Control centre: feature switches */
+.ctl-list { display: flex; flex-direction: column; }
+.ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--border); }
+.ctl-row:first-child { border-top: 0; padding-top: 0; }
+.ctl-txt { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ctl-msg { font-size: 12.5px; color: var(--soft); }
+.seg { display: inline-flex; flex-shrink: 0; padding: 3px; gap: 2px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; }
+.seg button { border: 0; background: transparent; color: var(--soft); font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 7px; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button.on.on { background: var(--success-tint); color: var(--success); }
+.seg button.on.paused { background: var(--warn-tint); color: var(--warn); }
+.seg button.on.off { background: var(--danger-tint); color: var(--danger); }
+@media (max-width: 720px) { .ctl-row { flex-direction: column; align-items: stretch; } .seg { align-self: flex-start; } }

@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { db, unwrap } from '../lib/supabase';
 import { paystack } from '../lib/paystack';
 import { HttpError } from '../lib/errors';
+import { assertFeatureOn } from './controls';
 
 export type Purpose = 'commission' | 'inspection' | 'subscription' | 'rent' | 'rentsave' | 'job_escrow' | 'job_topup' | 'bill' | 'utility' | 'wallet_topup' | 'nin_verification' | 'shortlet' | 'promotion' | 'dev_reservation' | 'dev_installment' | 'cotenancy';
 type Refs = Partial<Record<'commission_agreement_id' | 'variation_id' | 'promotion_id' | 'booking_id' | 'subscription_id' | 'job_id' | 'quote_id' | 'tenancy_id' | 'rent_payment_id' | 'rentsave_plan_id' | 'bill_item_id' | 'utility_order_id' | 'shortlet_booking_id' | 'dev_reservation_id' | 'dev_installment_id' | 'cotenancy_obligation_id', string>>;
@@ -9,6 +10,7 @@ type Refs = Partial<Record<'commission_agreement_id' | 'variation_id' | 'promoti
 /** Creates a pending payment row and a Paystack transaction. Returns what the RN client needs. */
 /** `callbackUrl`: where Paystack sends the payer afterwards (the website passes its own page; the app uses the default). */
 export async function createPayment(user: Profile, purpose: Purpose, amountKobo: number, refs: Refs = {}, opts: { callbackUrl?: string } = {}) {
+  await assertFeatureOn('payments'); // admin kill switch (Control centre)
   if (!user.email) throw new HttpError(400, 'Account has no email', 'NO_EMAIL');
   const reference = `RC_${purpose.toUpperCase()}_${randomUUID().replace(/-/g, '').slice(0, 18)}`;
   const payment = unwrap(

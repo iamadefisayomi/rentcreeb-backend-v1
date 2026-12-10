@@ -32,6 +32,7 @@ import tenanciesRoutes from './routes/tenancies.routes';
 import rentsaveRoutes from './routes/rentsave.routes';
 import maintenanceRoutes from './routes/maintenance.routes';
 import { getSettings } from './services/settings';
+import { FEATURES, featureGate, featureState, hiddenSitePages } from './services/controls';
 import jobsRoutes from './routes/jobs.routes';
 import jobMarketRoutes from './routes/jobMarket.routes';
 import artisanRoutes from './routes/artisan.routes';
@@ -122,7 +123,16 @@ export function createApp() {
   v1.get('/config', async (_req, res) => {
     const s = await getSettings();
     res.set('Cache-Control', 'public, max-age=60');
-    res.json({ realtime: { url: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY }, vatPct: env.VAT_PCT, banner: s.banner, maintenance: s.maintenanceMode });
+    const features = Object.fromEntries(FEATURES.map((f) => [f.key, featureState(s.features, f.key)]));
+    const w = s.website;
+    res.json({
+      realtime: { url: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY }, vatPct: env.VAT_PCT, banner: s.banner, maintenance: s.maintenanceMode,
+      // Control centre (admin → Control centre): what the app and website should show.
+      features,
+      app: s.appRelease,
+      site: { announcement: w.announcement, waitlistPopup: w.waitlistPopup, hiddenPages: hiddenSitePages(s.features, w), contact: w.contact, socials: w.socials,
+        iosUrl: s.appRelease.iosUrl, androidUrl: s.appRelease.androidUrl },
+    });
   });
   v1.use('/auth', strict, authRoutes);
   v1.use('/users', usersRoutes);
@@ -190,7 +200,7 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
     const s = await getSettings().catch(() => null);
     if (!s?.maintenanceMode) return next();
     res.status(503).json({ error: { code: 'MAINTENANCE', message: s.maintenanceMessage } });
-  }, v1);
+  }, featureGate, v1); // feature switches from the admin Control centre (services/controls.ts)
 
   app.use(notFoundHandler);
   app.use(errorHandler);
