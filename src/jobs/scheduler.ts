@@ -8,6 +8,7 @@ import { processMailQueue } from '../services/mailing';
 import { runSavedSearchAlerts } from '../routes/savedSearches.routes';
 import { markOverdueBills } from '../routes/bills.routes';
 import { requeryProcessing } from '../services/utilities';
+import { requeryPendingPayments } from '../services/paymentProcessor';
 import { runRentReminders } from '../services/rentRules';
 import { runRentKeepaReminders } from '../services/rentkeepaNotify';
 import { runPlanExpiryReminders } from '../services/plans';
@@ -33,6 +34,9 @@ export function startScheduler() {
 
   // Every 2 min: airtime / electricity / TV purchases VTpass hasn't confirmed yet (deliver or refund to wallet).
 cron.schedule('*/2 * * * *', () => { void requeryProcessing(); });
+
+  // Every 5 min: Paystack payments still pending after 10 minutes (webhook lost, app closed before it checked).
+  cron.schedule('*/5 * * * *', () => { void requeryPendingPayments(); });
 
 // Every 10 min: saved-search alerts for newly approved listings.
   cron.schedule('*/10 * * * *', () => { void runSavedSearchAlerts(); });

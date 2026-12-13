@@ -5,10 +5,14 @@ import { HttpError } from './errors';
 const BASE = 'https://api.paystack.co';
 
 async function ps<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  // Bounded: a hung Paystack call must not hold the user's request (or a cron run) open indefinitely.
   const res = await fetch(BASE + path, {
     method: init.method ?? 'GET',
     headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json' },
     body: init.body ? JSON.stringify(init.body) : undefined,
+    signal: AbortSignal.timeout(20_000),
+  }).catch((err) => {
+    throw new HttpError(504, (err as Error)?.name === 'TimeoutError' ? 'Paystack did not respond in time. Please try again.' : 'Could not reach Paystack. Please try again.', 'PAYSTACK_UNAVAILABLE');
   });
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok || json.status === false) throw new HttpError(502, json.message ?? 'Paystack error', 'PAYSTACK_ERROR');

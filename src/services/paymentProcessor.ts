@@ -23,14 +23,75 @@ import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
 import { onCoTenancyPaid } from './coTenancy';
 
+type VerifiedTx = Awaited<ReturnType<typeof paystack.verify>>;
+
+/** A late success on a row we had marked failed: credit the payer's wallet once (idempotent by reference) and tell them. */
+async function creditLatePayment(existing: any, tx: VerifiedTx) {
+  if (tx.amount !== Number(existing.amount_kobo) || (tx.currency && tx.currency !== 'NGN')) {
+    logger.error({ reference: existing.reference, paid: tx.amount, expected: existing.amount_kobo }, 'LATE PAYMENT MISMATCH: not credited, needs staff review');
+    await raiseSettlementIssue(existing, new Error('Late payment amount or currency does not match'));
+    return { status: 'failed' as string, payment: existing };
+  }
+  const { data: credited, error } = await db.rpc('wallet_credit', { p_user: existing.user_id, p_amount: Number(existing.amount_kobo), p_kind: 'late_payment',
+    p_desc: 'Payment that arrived after its checkout had closed', p_ref: `late-pay:${existing.reference}` });
+  if (error) {
+    logger.error({ err: error.message, reference: existing.reference }, 'LATE PAYMENT: wallet credit failed');
+    await raiseSettlementIssue(existing, error);
+  } else if (credited) {
+    logger.warn({ reference: existing.reference, purpose: existing.purpose }, 'late payment credited to wallet');
+    await notify(existing.user_id, 'payment_success', 'Payment added to your wallet',
+      'A payment reached us after its checkout had closed, so we added it to your RentCreeb wallet. You can use it or withdraw it.', { reference: existing.reference });
+  }
+  return { status: 'credited_to_wallet' as string, payment: existing };
+}
+
+/** Puts a failed settlement in front of staff (admin → All issues, marked urgent). Never throws. */
+async function raiseSettlementIssue(payment: any, err: unknown) {
+  try {
+    const { data: open } = await db.from('support_tickets').select('id').eq('category', 'payment_settlement').contains('meta', { reference: payment.reference }).limit(1);
+    if (open?.length) return;
+    await db.from('support_tickets').insert({
+      user_id: payment.user_id, kind: 'bug', category: 'payment_settlement', severity: 'high', priority: 'high', awaiting: 'staff',
+      subject: 'Payment received: we are finishing it for you',
+      message: `Payment ${payment.reference} (${payment.purpose}, ₦${(Number(payment.amount_kobo) / 100).toLocaleString('en-NG')}) was received, but setting up what it pays for did not finish. Our team will complete it.`,
+      meta: { reference: payment.reference, paymentId: payment.id, purpose: payment.purpose, error: String((err as Error)?.message ?? err).slice(0, 500) },
+    });
+  } catch (e) { logger.error({ err: e, reference: payment.reference }, 'could not raise settlement issue'); }
+}
+
+/**
+ * Safety net for lost webhooks: asks Paystack about payments still pending after 10 minutes (up to 3 days old).
+ * Only a definite answer changes anything: success settles, failed/reversed fails. "abandoned" or "ongoing" is left
+ * alone, because a bank transfer can still arrive.
+ */
+export async function requeryPendingPayments() {
+  const now = Date.now();
+  const { data, error } = await db.from('payments').select('reference').eq('status', 'pending')
+    .lt('created_at', new Date(now - 10 * 60_000).toISOString()).gt('created_at', new Date(now - 3 * 864e5).toISOString())
+    .order('created_at', { ascending: true }).limit(25);
+  if (error) return logger.warn({ err: error.message }, 'pending-payment requery: list failed');
+  for (const { reference } of data ?? []) {
+    try {
+      const tx = await paystack.verify(reference);
+      if (['success', 'failed', 'reversed'].includes(tx.status)) {
+        const r = await confirmPayment(reference, tx);
+        if (tx.status === 'success') logger.warn({ reference, status: r.status }, 'pending payment settled by requery (webhook missed)');
+      }
+    } catch (err) { logger.warn({ err, reference }, 'pending-payment requery failed for one payment'); }
+  }
+}
+
 /**
  * Single entry point for confirming a Paystack payment (webhook AND client-side verify).
  * Idempotent: the pending->success transition happens exactly once.
  */
-export async function confirmPayment(reference: string) {
-  const tx = await paystack.verify(reference);
+export async function confirmPayment(reference: string, verified?: VerifiedTx) {
+  const tx = verified ?? await paystack.verify(reference);
   const { data: existing } = await db.from('payments').select('*').eq('reference', reference).maybeSingle();
   if (!existing) return { status: 'unknown' as const };
+  // Paid after we had given up on it (e.g. a bank transfer that landed after the checkout was closed and marked failed):
+  // the money arrived but the thing it was for may be gone or already paid another way, so don't settle it. Credit it.
+  if (existing.status === 'failed' && tx.status === 'success') return creditLatePayment(existing, tx);
   if (existing.status !== 'pending') return { status: existing.status as string, payment: existing };
 
   if (tx.status !== 'success') {
@@ -58,8 +119,15 @@ export async function confirmPayment(reference: string) {
     promotion: onPromotionPaid,
     cotenancy: onCoTenancyPaid, // co-tenancy contribution (migration 058): credited to the named payee
   };
-  try { await handlers[payment.purpose](payment); }
-  catch (err) { logger.error({ err, reference }, 'post-payment handler failed'); }
+  try {
+    const handler = handlers[payment.purpose];
+    if (!handler) throw new Error(`No settlement handler for purpose "${payment.purpose}"`);
+    await handler(payment);
+  } catch (err) {
+    // The money is in, but what it pays for wasn't set up. Handlers aren't safe to re-run blindly, so raise it with staff.
+    logger.error({ err, reference, purpose: payment.purpose }, 'SETTLEMENT FAILED: payment succeeded but its post-payment step did not');
+    await raiseSettlementIssue(payment, err);
+  }
   void onPaymentForReferral(payment.user_id, payment.purpose); // referral credits (migration 050)
   return { status: 'success', payment };
 }

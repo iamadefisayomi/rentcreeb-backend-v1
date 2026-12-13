@@ -5,12 +5,13 @@ import { logger } from './logger';
 
 /**
  * SMS goes through SmartSMS Nigeria's JSON API (https://www.smartsms.ng/pages/json-api) when
- * SMARTSMS_USERNAME + SMARTSMS_API_KEY are set. Africa's Talking is the fallback when only AT_API_KEY is set.
- * With neither, SMS is printed to the log in development.
+ * SMARTSMS_USERNAME + SMARTSMS_API_KEY are set. Africa's Talking (AT_API_KEY) is used when SmartSMS isn't configured,
+ * and as a fallback when a SmartSMS send fails (outage, blocked server, no credit), so one provider going down doesn't
+ * stop sign-in codes. With neither, SMS is printed to the log in development.
  */
 const SMARTSMS = 'https://www.smartsms.ng/api';
 const smartReady = () => !!(env.SMARTSMS_USERNAME && env.SMARTSMS_API_KEY);
-const at = !smartReady() && env.AT_API_KEY ? AfricasTalking({ apiKey: env.AT_API_KEY, username: env.AT_USERNAME }) : null;
+const at = env.AT_API_KEY ? AfricasTalking({ apiKey: env.AT_API_KEY, username: env.AT_USERNAME }) : null;
 
 /** SmartSMS wants full international format without "+": 2348012345678. */
 export function toIntl(phone: string) {
@@ -35,6 +36,15 @@ async function readJson(res: Response) {
 }
 
 export type SmsResult = { ok: boolean; provider: 'smartsms' | 'africastalking' | 'none'; status?: string; detail?: unknown };
+
+async function sendViaAt(to: string, message: string): Promise<SmsResult> {
+  const res = await at!.SMS.send({ to: [`+${toIntl(to)}`], message, ...(env.AT_SENDER_ID ? { from: env.AT_SENDER_ID } : {}) });
+  const rec = (res as any)?.SMSMessageData?.Recipients?.[0];
+  const ok = !rec || /^(Success|Sent|Queued)$/i.test(String(rec.status ?? 'Success'));
+  if (ok) logger.info({ to: toIntl(to).slice(-4), status: rec?.status, cost: rec?.cost }, 'sms sent (africastalking)');
+  else logger.error({ to: toIntl(to).slice(-4), status: rec?.status }, "Africa's Talking did not send the message");
+  return { ok, provider: 'africastalking', status: rec?.status, detail: rec ? { cost: rec.cost } : undefined };
+}
 
 async function sendViaSmartSms(to: string, message: string): Promise<SmsResult> {
   const msidn = toIntl(to);
@@ -65,12 +75,13 @@ async function sendViaSmartSms(to: string, message: string): Promise<SmsResult> 
 /** Never throws: SMS problems are logged (and returned) but don't break the request that triggered them. */
 export async function sendSms(to: string, message: string): Promise<SmsResult> {
   try {
-    if (smartReady()) return await sendViaSmartSms(to, message);
-    if (at) {
-      const res = await at.SMS.send({ to: [to], message, ...(env.AT_SENDER_ID ? { from: env.AT_SENDER_ID } : {}) });
-      logger.info({ res }, 'sms sent (africastalking)');
-      return { ok: true, provider: 'africastalking', detail: res };
+    if (smartReady()) {
+      const first = await sendViaSmartSms(to, message).catch((err): SmsResult => ({ ok: false, provider: 'smartsms', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) }));
+      if (first.ok || !at) return first;
+      logger.warn({ status: first.status }, "SmartSMS failed: sending through Africa's Talking instead");
+      return await sendViaAt(to, message);
     }
+    if (at) return await sendViaAt(to, message);
     if (isProd) logger.error('No SMS provider configured (set SMARTSMS_USERNAME and SMARTSMS_API_KEY); SMS not sent');
     else logger.info({ to, message }, '[DEV SMS]');
     return { ok: false, provider: 'none', status: 'NOT_CONFIGURED' };
@@ -83,7 +94,7 @@ export async function sendSms(to: string, message: string): Promise<SmsResult> {
 /** What's configured (no secrets): for the protected diagnostics route. */
 export function smsConfigSummary() {
   return {
-    provider: smartReady() ? 'smartsms' : at ? 'africastalking' : 'none',
+    provider: smartReady() ? 'smartsms' : at ? 'africastalking' : 'none', fallback: smartReady() && at ? 'africastalking' : null,
     smartsmsUsernameSet: !!env.SMARTSMS_USERNAME, smartsmsApiKeySet: !!env.SMARTSMS_API_KEY, senderId: env.SMARTSMS_SENDER_ID,
   };
 }
@@ -109,6 +120,8 @@ export async function smsHealth(): Promise<SmsHealth> {
 
 /** Startup self-check (free): shows a wrong key, a blocked server or low credit in the logs right away. */
 export async function checkSmsCredentials() {
+  // The sandbox account accepts messages but never delivers them to real phones.
+  if (at && isProd && env.AT_USERNAME === 'sandbox') logger.error("AT_USERNAME is 'sandbox': Africa's Talking will not deliver to real phones. Set your live username.");
   if (!smartReady()) return;
   const h = await smsHealth();
   if (h.state === 'blocked') logger.error('SmartSMS bot check blocked this server: ask SmartSMS support to allowlist API calls');

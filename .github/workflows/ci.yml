@@ -1,0 +1,43 @@
+# Backend CI: type check, unit tests, build and a dependency audit on every push and pull request.
+# The tests are offline (pure functions), so the values below are placeholders, never real keys.
+name: backend-ci
+on:
+  push:
+    branches: [main, rentcreeb-initial]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_ANON_KEY: ci-placeholder
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder
+      PASSWORD_RESET_REDIRECT_URL: https://www.rentcreeb.com/reset
+      OTP_PEPPER: ci-placeholder-pepper-0000
+      BYTID_API_KEY: ci-placeholder
+      PAYSTACK_SECRET_KEY: sk_test_ci_placeholder
+      BUNNY_STORAGE_ZONE: ci-placeholder
+      BUNNY_STORAGE_KEY: ci-placeholder
+      BUNNY_CDN_URL: https://cdn.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Build
+        run: npm run build
+      - name: Dependency audit (critical blocks the build)
+        run: npm audit --omit=dev --audit-level=critical
