@@ -2,3 +2,6 @@ node_modules
 dist
 .env
 .test-accounts.json
+
+# Supabase CLI local cache (project link, versions)
+supabase/.temp/
