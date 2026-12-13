@@ -1,3 +1,4 @@
+import { recordEvent } from '../lib/monitor';
 import { env } from '../config/env';
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
@@ -15,7 +16,7 @@ const r = Router();
 
 /** Paystack webhook. Mounted BEFORE auth; verified by HMAC signature over the raw body. */
 webhookRouter.post('/paystack', async (req, res) => {
-  if (!paystack.validWebhook(req.rawBody, req.headers['x-paystack-signature'] as string | undefined)) return res.status(401).end();
+  if (!paystack.validWebhook(req.rawBody, req.headers['x-paystack-signature'] as string | undefined)) { recordEvent('webhook_bad_signature'); return res.status(401).end(); }
   res.sendStatus(200); // ack fast, process after
   const { event, data } = req.body ?? {};
   try {

@@ -3,13 +3,30 @@ import { env } from '../config/env';
 import { HttpError } from './errors';
 import { logger } from './logger';
 
-const opts = { auth: { persistSession: false, autoRefreshToken: false } };
+/**
+ * Every database and auth call is bounded: if Supabase stalls, requests fail after DB_TIMEOUT_MS with a clean error
+ * instead of piling up until the server runs out of memory. A caller's own abort signal still applies.
+ */
+const DB_TIMEOUT_MS = Number(process.env.DB_TIMEOUT_MS) || 25_000;
+const boundedFetch: typeof fetch = (input, init = {}) => {
+  const timeout = AbortSignal.timeout(DB_TIMEOUT_MS);
+  return fetch(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+};
+const opts = { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: boundedFetch } };
 
 /** Service-role client: bypasses RLS. Server-side only. */
 export const db = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, opts);
 
 /** Fresh anon client per call (sign-in/refresh mutate client session state). */
 export const anonClient = () => createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, opts);
+
+/**
+ * Values for `.contains()` / `.overlaps()` on array columns. supabase-js writes them into a Postgres array literal
+ * ({a,b}) without quoting, so a value holding { } " \ or , breaks the literal (a 500) or adds elements.
+ * Strip those characters and drop empties. Not needed for .eq/.in, which PostgREST quotes.
+ */
+export const arrayValues = (values: string[]): string[] =>
+  values.map((v) => v.replace(/[{}"\\,]/g, '').trim()).filter(Boolean);
 
 /** Result of an insert/update/select that must return data (`.single()`, `.select()`): throws if it didn't. */
 type Res = { data: unknown; error: { message: string; code?: string } | null };

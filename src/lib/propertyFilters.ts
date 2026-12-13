@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { arrayValues } from './supabase';
 
 /**
  * Property search filters shared by search, map search and saved-search alerts, so an alert matches exactly what
@@ -61,7 +62,7 @@ export function applyFilters(query: any, f: Filters) {
   if (f.beds) query = query.gte('bedrooms', f.beds);
   if (f.baths) query = query.gte('bathrooms', f.baths);
   if (listOf(f.types).length) query = query.in('property_type', listOf(f.types));
-  if (listOf(f.amenities).length) query = query.contains('amenities', listOf(f.amenities));
+  if (arrayValues(listOf(f.amenities)).length) query = query.contains('amenities', arrayValues(listOf(f.amenities)));
   if (f.period) query = query.eq('price_period', f.period);
   if (yes(f.verified)) query = query.eq('is_verified', true);
   if (yes(f.parking)) query = query.eq('parking', true);

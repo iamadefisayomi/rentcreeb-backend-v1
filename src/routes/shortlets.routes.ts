@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db, dbError, unwrap } from '../lib/supabase';
+import { arrayValues, db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { kobo, paginate, uuid } from '../lib/common';
 import { authenticate, optionalAuth, requireRole, requireVerified } from '../middleware/auth';
@@ -67,7 +67,7 @@ r.get('/', async (req, res) => {
   if (q.maxPrice) query = query.lte('shortlet_settings.nightly_kobo', q.maxPrice);
   if (q.beds) query = query.gte('bedrooms', q.beds);
   if (q.instant === 'true') query = query.eq('shortlet_settings.booking_mode', 'instant');
-  const amen = q.amenities ? q.amenities.split(',').map((a) => a.trim()).filter(Boolean).slice(0, 10) : [];
+  const amen = q.amenities ? arrayValues(q.amenities.split(',')).slice(0, 10) : [];
   if (amen.length) query = query.contains('shortlet_settings.amenities', amen);
   const { data, error } = await query;
   if (error) throw dbError(error);

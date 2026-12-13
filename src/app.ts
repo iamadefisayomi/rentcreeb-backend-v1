@@ -1,3 +1,5 @@
+import { metricsMiddleware, requestId } from './lib/monitor';
+import { db } from './lib/supabase';
 import path from 'path';
 import express from 'express';
 import cors from 'cors';
@@ -74,11 +76,23 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGINS === '*' ? true : env.CORS_ORIGINS.split(',') }));
-  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' || !!req.url?.startsWith('/api/v1/cron/keep-alive') } }));
+  // Every request gets a correlation id (X-Request-Id, reused from the caller when sane): it is on each log line as reqId.
+  app.use(pinoHttp({ logger, genReqId: (req, res) => requestId(req as any, res as any),
+    autoLogging: { ignore: (req) => req.url === '/health' || !!req.url?.startsWith('/api/v1/cron/keep-alive') } }));
+  app.use(metricsMiddleware); // request counts, error rates and latency for admin → Monitoring and alerts (lib/monitor.ts)
   // Keep the raw body: Paystack webhook signatures are computed over it.
   app.use(express.json({ limit: '1mb', verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
 
-  app.get('/health', (_req, res) => res.json({ ok: true }));
+  app.get('/health', (_req, res) => res.json({ ok: true })); // liveness: Render's health check (never touches the database)
+  // Readiness for uptime monitors: is the database answering? 503 when it isn't, so an outside monitor can page.
+  app.get('/health/ready', async (_req, res) => {
+    const t = Date.now();
+    const result = await Promise.race([
+      Promise.resolve(db.from('app_settings').select('key', { head: true, count: 'exact' }).limit(1)).then(({ error }) => (error ? 'error' : 'ok')).catch(() => 'error'),
+      new Promise<string>((r) => setTimeout(() => r('timeout'), 3000)),
+    ]);
+    res.set('Cache-Control', 'no-store').status(result === 'ok' ? 200 : 503).json({ ok: result === 'ok', database: result, latencyMs: Date.now() - t });
+  });
 
   // Logo in the header of mailing emails (services/mailing.ts). Served before the admin's helmet so webmail on other
   // origins may load it (helmet's default Cross-Origin-Resource-Policy is same-origin).

@@ -1,3 +1,4 @@
+import { recordEvent } from '../lib/monitor';
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { HttpError } from '../lib/errors';
@@ -26,5 +27,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if ((err as any)?.name === 'MulterError')
     return res.status(400).json({ error: { code: 'BAD_UPLOAD', message: (err as any).code === 'LIMIT_FILE_COUNT' ? 'You can upload up to 10 files at once' : 'Upload could not be read' } });
   logger.error({ err, path: req.path }, 'unhandled error');
+  recordEvent('unhandled_error');
   res.status(500).json({ error: { code: 'INTERNAL', message: 'Something went wrong' } });
 }

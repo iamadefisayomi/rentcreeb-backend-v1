@@ -1,4 +1,5 @@
 
+import { startMonitoring } from './lib/monitor';
 import { createApp } from './app';
 import { env } from './config/env';
 import { logger } from './lib/logger';
@@ -21,6 +22,7 @@ const server = app.listen(PORT, HOST, () => {
     logger.error({ err }, 'Failed to start scheduler');
   }
 
+  startMonitoring(); // threshold alerts every minute (lib/monitor.ts)
   void checkSmsCredentials();
   warnIfNoTurn();
 

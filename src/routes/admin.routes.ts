@@ -19,6 +19,7 @@ import { mountWaitlist } from './admin/waitlist';
 import { mountScam } from './admin/scam';
 import { mountMedia } from './admin/media';
 import { mountControls } from './admin/controls';
+import { mountMonitoring } from './admin/monitoring';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 
 /**
@@ -59,5 +60,6 @@ mountWaitlist(r);
 mountScam(r);
 mountMedia(r);
 mountControls(r); // Control centre: feature switches, app updates, website settings (full admins)
+mountMonitoring(r); // Monitoring: request metrics, business events, jobs, alerts (full admins)
 
 export default r;

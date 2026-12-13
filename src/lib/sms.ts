@@ -1,3 +1,4 @@
+import { recordEvent } from './monitor';
 import { randomUUID } from 'crypto';
 import AfricasTalking from 'africastalking';
 import { env, isProd } from '../config/env';
@@ -77,16 +78,21 @@ export async function sendSms(to: string, message: string): Promise<SmsResult> {
   try {
     if (smartReady()) {
       const first = await sendViaSmartSms(to, message).catch((err): SmsResult => ({ ok: false, provider: 'smartsms', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) }));
-      if (first.ok || !at) return first;
+      if (first.ok) return first;
+      if (!at) { recordEvent('sms_failed'); return first; }
       logger.warn({ status: first.status }, "SmartSMS failed: sending through Africa's Talking instead");
-      return await sendViaAt(to, message);
+      recordEvent('sms_fallback_used');
+      const second = await sendViaAt(to, message);
+      if (!second.ok) recordEvent('sms_failed');
+      return second;
     }
-    if (at) return await sendViaAt(to, message);
+    if (at) { const r = await sendViaAt(to, message); if (!r.ok) recordEvent('sms_failed'); return r; }
     if (isProd) logger.error('No SMS provider configured (set SMARTSMS_USERNAME and SMARTSMS_API_KEY); SMS not sent');
     else logger.info({ to, message }, '[DEV SMS]');
     return { ok: false, provider: 'none', status: 'NOT_CONFIGURED' };
   } catch (err) {
     logger.error({ err }, 'sms failed');
+    recordEvent('sms_failed');
     return { ok: false, provider: smartReady() ? 'smartsms' : at ? 'africastalking' : 'none', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) };
   }
 }

@@ -2,7 +2,7 @@ import { parseVideoLink, videoPreview } from '../lib/videoLinks';
 import { applyFilters, boundsOf, filtersSchema, inPolygon } from '../lib/propertyFilters';
 import { Router } from 'express';
 import { z } from 'zod';
-import { db, dbError, unwrap } from '../lib/supabase';
+import { arrayValues, db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { kobo, paginate, uuid } from '../lib/common';
 import { authenticate, optionalAuth, requireRole, requireVerified } from '../middleware/auth';
@@ -198,7 +198,7 @@ r.get('/', async (req, res) => {
     if (q.beds) qb = qb.gte('bedrooms', q.beds);
     if (q.baths) qb = qb.gte('bathrooms', q.baths);
     if (list(q.types).length) qb = qb.in('property_type', list(q.types));
-    if (list(q.amenities).length) qb = qb.contains('amenities', list(q.amenities));
+    if (arrayValues(list(q.amenities)).length) qb = qb.contains('amenities', arrayValues(list(q.amenities)));
     if (q.period) qb = qb.eq('price_period', q.period);
     if (q.verified === 'true') qb = qb.eq('is_verified', true);
     if (q.parking === 'true') qb = qb.eq('parking', true);

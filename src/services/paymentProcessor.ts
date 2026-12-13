@@ -1,3 +1,4 @@
+import { recordEvent } from '../lib/monitor';
 import { onDevInstallmentPaid, onDevReservationPaid } from './devOS';
 import { db } from '../lib/supabase';
 import { paystack } from '../lib/paystack';
@@ -29,6 +30,7 @@ type VerifiedTx = Awaited<ReturnType<typeof paystack.verify>>;
 async function creditLatePayment(existing: any, tx: VerifiedTx) {
   if (tx.amount !== Number(existing.amount_kobo) || (tx.currency && tx.currency !== 'NGN')) {
     logger.error({ reference: existing.reference, paid: tx.amount, expected: existing.amount_kobo }, 'LATE PAYMENT MISMATCH: not credited, needs staff review');
+    recordEvent('payment_mismatch', { reference: existing.reference, late: true });
     await raiseSettlementIssue(existing, new Error('Late payment amount or currency does not match'));
     return { status: 'failed' as string, payment: existing };
   }
@@ -39,6 +41,7 @@ async function creditLatePayment(existing: any, tx: VerifiedTx) {
     await raiseSettlementIssue(existing, error);
   } else if (credited) {
     logger.warn({ reference: existing.reference, purpose: existing.purpose }, 'late payment credited to wallet');
+    recordEvent('payment_late_credited');
     await notify(existing.user_id, 'payment_success', 'Payment added to your wallet',
       'A payment reached us after its checkout had closed, so we added it to your RentCreeb wallet. You can use it or withdraw it.', { reference: existing.reference });
   }
@@ -75,7 +78,7 @@ export async function requeryPendingPayments() {
       const tx = await paystack.verify(reference);
       if (['success', 'failed', 'reversed'].includes(tx.status)) {
         const r = await confirmPayment(reference, tx);
-        if (tx.status === 'success') logger.warn({ reference, status: r.status }, 'pending payment settled by requery (webhook missed)');
+        if (tx.status === 'success') { logger.warn({ reference, status: r.status }, 'pending payment settled by requery (webhook missed)'); recordEvent('payment_requery_settled'); }
       }
     } catch (err) { logger.warn({ err, reference }, 'pending-payment requery failed for one payment'); }
   }
@@ -102,6 +105,7 @@ export async function confirmPayment(reference: string, verified?: VerifiedTx) {
   // Never trust the amount, currency or reference blindly: the payment row is the source of truth.
   if (tx.amount !== Number(existing.amount_kobo) || (tx.currency && tx.currency !== 'NGN') || (tx.reference && tx.reference !== reference)) {
     logger.error({ reference, paid: tx.amount, currency: tx.currency, txRef: tx.reference, expected: existing.amount_kobo }, 'PAYMENT MISMATCH');
+    recordEvent('payment_mismatch', { reference });
     await db.from('payments').update({ status: 'failed' }).eq('id', existing.id).eq('status', 'pending');
     return { status: 'failed', payment: existing };
   }
@@ -126,6 +130,7 @@ export async function confirmPayment(reference: string, verified?: VerifiedTx) {
   } catch (err) {
     // The money is in, but what it pays for wasn't set up. Handlers aren't safe to re-run blindly, so raise it with staff.
     logger.error({ err, reference, purpose: payment.purpose }, 'SETTLEMENT FAILED: payment succeeded but its post-payment step did not');
+    recordEvent('payment_settlement_failed', { reference, purpose: payment.purpose });
     await raiseSettlementIssue(payment, err);
   }
   void onPaymentForReferral(payment.user_id, payment.purpose); // referral credits (migration 050)

@@ -1,6 +1,6 @@
 import type { Router } from 'express';
 import { z } from 'zod';
-import { db, dbError, unwrap, unwrapMaybe } from '../../lib/supabase';
+import { arrayValues, db, dbError, unwrap, unwrapMaybe } from '../../lib/supabase';
 import { badRequest, notFound } from '../../lib/errors';
 import { paginate, uuid } from '../../lib/common';
 import { audit, dailySeries, like, sendCsv } from './shared';
@@ -97,7 +97,7 @@ export function mountMailing(r: Router) {
     if (f.listId) q = q.eq('members.list_id', f.listId);
     if (f.status) q = q.eq('status', f.status);
     if (f.source === 'app_users') q = q.not('user_id', 'is', null); else if (f.source) q = q.eq('source', f.source);
-    if (f.tag) q = q.contains('tags', [f.tag.toLowerCase()]);
+    if (f.tag && arrayValues([f.tag]).length) q = q.contains('tags', arrayValues([f.tag.toLowerCase()]));
     if (f.q?.trim()) { const t = like(f.q); q = q.or(`email.ilike.${t},first_name.ilike.${t},last_name.ilike.${t}`); }
     const { data, count: total, error } = await q;
     if (error) throw dbError(error);

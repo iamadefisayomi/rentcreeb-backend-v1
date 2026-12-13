@@ -83,6 +83,10 @@ const schema = z.object({
   EMAIL_FROM: z.string().default('RentCreeb <no-reply@rentcreeb.com>'),
   /** Inbox that receives Contact Support / Report a Bug submissions (optional; tickets are always stored). */
   SUPPORT_EMAIL: z.string().email().optional(),
+  // Monitoring (lib/monitor.ts): where alerts go. Comma-separated emails and/or a Slack/Discord-style webhook URL.
+  ALERT_EMAILS: z.string().optional(),
+  ALERT_WEBHOOK_URL: z.string().url().optional(),
+  ALERT_MEMORY_MB: z.coerce.number().int().min(64).default(450), // Render free/starter instances have 512 MB
   /** Public address of this API (links in emails: unsubscribe, tracking). Render sets RENDER_EXTERNAL_URL itself. */
   API_PUBLIC_URL: z.string().url().optional().transform((u) => (u ?? process.env.RENDER_EXTERNAL_URL)?.replace(/\/+$/, '')),
   /** Resend → Webhooks signing secret (whsec_…): delivery, bounce, complaint, open and click events. */

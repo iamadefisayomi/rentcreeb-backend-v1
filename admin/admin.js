@@ -208,7 +208,7 @@
 
   // ───────── shell ─────────
   var NAV = [
-    ['Dashboard', [['overview', 'Overview'], ['controls', 'Control centre'], ['system', 'System & settings']]],
+    ['Dashboard', [['overview', 'Overview'], ['controls', 'Control centre'], ['system', 'System & settings'], ['monitoring', 'Monitoring']]],
     ['Review queues', [['issues', 'All issues'], ['verifications', 'ID verification', 'manualVerifications'], ['listings', 'Listings', 'pendingProperties'], ['artisans', 'Artisans', 'pendingArtisans'], ['artisan-queue', 'Artisan reviews'], ['agent-queue', 'Agent reviews'], ['tenant-cases', 'Complaints'], ['property-queue', 'Property reviews'],
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
@@ -242,6 +242,7 @@
     'artisan-market': 'M3 3h18v4H3zM5 7v14h14V7M9 11h6',
     overview: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
     controls: 'M12 2v10M18.36 6.64a9 9 0 1 1-12.73 0',
+    monitoring: 'M3 12h4l3-8 4 16 3-8h4',
     system: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
     verifications: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4',
     listings: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
@@ -617,7 +618,7 @@
 
   /** Saved views: any filtered list (users, listings, payments, contacts…) can be saved with a name and reopened in one click. */
   function viewsBar(section) {
-    var p = parse(); if (p.path[1] || !section || ['overview', 'system', 'controls', 'search', 'mailing'].indexOf(section) >= 0) return '';
+    var p = parse(); if (p.path[1] || !section || ['overview', 'system', 'controls', 'monitoring', 'search', 'mailing'].indexOf(section) >= 0) return '';
     var all = store(VIEWS_KEY, {}); var mine = all[section] || [];
     var cur = '#' + p.raw.replace(/([?&])page=\d+&?/, '$1').replace(/[?&]$/, '');
     var hasQuery = cur.indexOf('?') >= 0;
@@ -3109,6 +3110,39 @@
           { name: 'until', label: 'Hide automatically after (optional)', type: 'date', value: b.until ? String(b.until).slice(0, 10) : '' }], confirm: 'Show banner' })
           .then(function (v) { if (v) put({ banner: { message: v.message, tone: v.tone, until: v.until ? new Date(v.until + 'T23:59:59').toISOString() : null } }, 'Banner updated'); });
       });
+    }).catch(fail);
+  };
+
+  // ═════════ Monitoring ═════════
+  // Request volume, errors, latency, business events, scheduled jobs and alerts (src/lib/monitor.ts). Full admins.
+  var EVENT_LABEL = { payment_settlement_failed: 'Payment settlement failed', payment_mismatch: 'Payment amount mismatch', payment_late_credited: 'Late payment credited to wallet',
+    payment_requery_settled: 'Payment settled by re-check (webhook missed)', webhook_bad_signature: 'Webhook with bad signature', sms_failed: 'SMS failed on every provider',
+    sms_fallback_used: 'SMS sent by backup provider', job_failed: 'Scheduled job step failed', unhandled_error: 'Unhandled server error' };
+  PAGES.monitoring = function () {
+    shell('monitoring', 'Monitoring', 'Traffic, errors, speed, money events, scheduled jobs and alerts for the last hour on this server.');
+    view('<div class="spinner">Loading…</div>');
+    api('/admin/monitoring').then(function (m) {
+      var ms = function (v) { return v == null ? '–' : esc(v) + ' ms'; };
+      var sum = function (t, x) { return section(t, kv([['Requests', esc(x.requests)], ['Server errors (5xx)', esc(x.serverErrors) + ' (' + esc(x.errorRatePct) + '%)'], ['Client errors (4xx)', esc(x.clientErrors)],
+        ['Rejected sign-ins (401)', esc(x.unauthorized)], ['Refused (403)', esc(x.forbidden)], ['Rate-limited (429)', esc(x.rateLimited)], ['Median', ms(x.p50Ms)], ['95th percentile', ms(x.p95Ms)], ['99th percentile', ms(x.p99Ms)]])); };
+      var ev = Object.keys(m.last60m.events || {});
+      var routeRows = function (rows) { return table(['Route', 'Requests', 'Errors', 'Average', 'Slowest'], rows, function (r) { return '<tr><td><code>' + esc(r.route) + '</code></td><td class="num">' + esc(r.requests) + '</td><td class="num">' + (r.errors ? badge(r.errors, 'bad') : '0') + '</td><td class="num">' + ms(r.avgMs) + '</td><td class="num">' + ms(r.maxMs) + '</td></tr>'; }); };
+      var al = m.alerting;
+      view('<div class="stack">' +
+        (!al.emails && !al.webhook ? '<div class="alert warn"><b>Alerts only go to the server logs.</b> Set <code>ALERT_EMAILS</code> (comma-separated) and/or <code>ALERT_WEBHOOK_URL</code> (Slack or Discord) on Render to be told when something breaks.</div>' : '') +
+        '<div class="grid cols-3">' + sum('Last 5 minutes', m.last5m) + sum('Last hour', m.last60m) +
+        section('This server', kv([['Up since', when(m.instance.startedAt)], ['Memory', esc(m.instance.memoryMb) + ' MB (heap ' + esc(m.instance.heapMb) + ' MB)'], ['Event loop delay (p99)', ms(m.instance.eventLoopP99Ms)], ['Node', esc(m.instance.node)],
+          ['Alerts go to', [al.emails ? al.emails + ' email address(es)' : '', al.webhook ? 'webhook' : '', 'logs'].filter(Boolean).join(', ')], ['Repeat alerts', 'at most every ' + esc(al.cooldownMin) + ' min']]) +
+          '<div class="row" style="justify-content:flex-end"><button class="btn" id="mon-test">Send test alert</button><button class="btn" id="mon-refresh">Refresh</button></div>') + '</div>' +
+        '<h2 class="section-title">Alerts</h2><div class="card">' + (m.alerts.length ? table(['When', 'Severity', 'Alert', 'Sent to'], m.alerts, function (a) { return '<tr><td class="num">' + when(a.at) + '</td><td>' + badge(a.severity, a.severity === 'critical' ? 'bad' : 'warn') + '</td><td>' + esc(a.message) + '</td><td>' + esc(a.delivered.join(', ')) + '</td></tr>'; }) : '<div class="faint">No alerts since this server started.</div>') + '</div>' +
+        '<h2 class="section-title">Money and messaging events (last hour)</h2><div class="card">' + (ev.length ? table(['Event', 'Count'], ev, function (k) { return '<tr><td>' + esc(EVENT_LABEL[k] || k) + '</td><td class="num">' + esc(m.last60m.events[k]) + '</td></tr>'; }) : '<div class="faint">Nothing to report.</div>') + '</div>' +
+        '<h2 class="section-title">Failing routes</h2><div class="card">' + (m.failing.length ? routeRows(m.failing) : '<div class="faint">No server errors in the last hour.</div>') + '</div>' +
+        '<h2 class="section-title">Slowest routes</h2><div class="card">' + routeRows(m.slowest) + '</div>' +
+        '<h2 class="section-title">Busiest routes</h2><div class="card">' + routeRows(m.busiest) + '</div>' +
+        '<h2 class="section-title">Scheduled jobs</h2><div class="card">' + table(['Job', 'Runs', 'Failures', 'Last run', 'Took', 'Last error'], m.jobs, function (j) { return '<tr><td><code>' + esc(j.name) + '</code>' + (j.running ? ' ' + badge('running', 'grey') : '') + '</td><td class="num">' + esc(j.runs) + '</td><td class="num">' + (j.failures ? badge(j.failures, 'bad') : '0') + '</td><td class="num">' + (j.lastFinishedAt ? when(j.lastFinishedAt) : '–') + '</td><td class="num">' + ms(j.lastMs) + '</td><td>' + esc(j.lastError || '') + '</td></tr>'; }) +
+        '<p class="faint">Numbers are kept in memory for the last hour and reset when the server restarts or sleeps.</p></div></div>');
+      on('mon-refresh', function () { route(); });
+      on('mon-test', function () { act(api('/admin/monitoring/test-alert', { method: 'POST' }), 'Test alert sent').then(route).catch(function () {}); });
     }).catch(fail);
   };
 

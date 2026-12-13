@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db, dbError, unwrap } from '../lib/supabase';
+import { arrayValues, db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { fullName, uuid } from '../lib/common';
 import { authenticate, requireRole } from '../middleware/auth';
@@ -42,7 +42,7 @@ r.get('/', async (req, res) => {
   const { data: me } = await db.from('roommate_profiles').select('*').eq('user_id', req.user.id).maybeSingle();
   let q = db.from('roommate_profiles').select(PROFILE_PUBLIC).eq('active', true).neq('user_id', req.user.id).order('updated_at', { ascending: false }).limit(60);
   const area = f.area ?? null;
-  if (area) q = q.contains('areas', [area]);
+  if (area && arrayValues([area]).length) q = q.contains('areas', arrayValues([area]));
   if (f.lookingFor) q = q.eq('looking_for', f.lookingFor);
   if (f.gender) q = q.eq('gender', f.gender);
   if (f.maxBudget) q = q.lte('budget_min_kobo', f.maxBudget);
