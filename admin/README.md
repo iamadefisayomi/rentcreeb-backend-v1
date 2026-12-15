@@ -67,6 +67,8 @@ The API enforces this with an allow-list in `src/routes/admin/access.ts` (new ad
 | **Subscriptions & plans** | Edit or create plans (price, period, listing limit, on sale); extend, cancel or give plans |
 | **Tenancies / Jobs / RentKeepa** | Oversight: leases with overdue rent, rent history, maintenance; jobs with quotes, escrow, photos and chat; savings plans |
 | **Announcements** | Send a notification (and optional email) to everyone or chosen roles / verification states, with a recipient count first; history |
+| **Hiring → Open roles** | Add, edit, close or delete roles on rentcreeb.com/careers (app_settings `careers`, no migration); applicant counts per role |
+| **Hiring → Applications** | Needs migration `061_career_applications.sql`. Every application (CV uploaded privately or as a link) through Applied → Screening → Interview → Assessment → References → Offer → Hired, or Not progressing / Withdrawn. Per applicant: CV, cover letter, rating, tags, internal notes, messages both ways (emailed, with attachments), interviews (schedule, reschedule, cancel, outcome + score), offer (with letter; applicant accepts or declines online), onboarding checklist and start date, new private link, permanent delete. Applicants follow everything on a private page (rentcreeb.com/careers/applications/&lt;link&gt;) with no account |
 | **Audit log** | Every admin action, filterable by type or target |
 
 ## Automatic listing review (AI)

@@ -216,6 +216,7 @@
     ['Operations', [['tenancies', 'Tenancies'], ['maintenance', 'Maintenance tickets'], ['activity', 'App activity'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['web-analytics', 'Website analytics'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
+    ['Hiring', [['career-applications', 'Applications'], ['careers', 'Open roles']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
   var MANAGER_SECTIONS = ['overview', 'issues', 'maintenance', 'activity', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave', 'co-tenancy'];
@@ -271,6 +272,8 @@
     'mail-templates': 'M3 3h18v18H3zM3 9h18M9 21V9',
     announcements: 'M3 11v2a1 1 0 0 0 1 1h3l7 5V5L7 10H4a1 1 0 0 0-1 1zM18 8a5 5 0 0 1 0 8',
     audit: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
+    careers: 'M3 7h18v13H3zM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18',
+    'career-applications': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6',
     assistant: 'M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9zM5 3l.6 1.4L7 5l-1.4.6L5 7l-.6-1.4L3 5l1.4-.6z',
     media: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21',
     upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
@@ -3060,6 +3063,339 @@
       };
     }).catch(fail);
   };
+
+  // ═════════ Careers: open roles on rentcreeb.com/careers ═════════
+  PAGES.careers = function () {
+    shell('careers', 'Open roles', 'Roles listed on the website careers page. Changes show on the site within about a minute.', '<a class="btn" href="#/career-applications">Applications</a><button class="btn primary" id="car-new">Add a role</button>');
+    api('/admin/careers').then(function (j) {
+      var opts = function (list) { return list.map(function (x) { return [x, x]; }); };
+      var edit = function (role) {
+        role = role || {};
+        return form({ title: role.id ? 'Edit role' : 'Add an open role', wide: true, confirm: role.id ? 'Save' : 'Add role', fields: [
+          { name: 'title', label: 'Job title', required: true, min: 3, value: role.title, placeholder: 'e.g. Senior backend engineer' },
+          { name: 'team', label: 'Team', type: 'select', options: opts(j.teams), value: role.team || j.teams[0] },
+          { name: 'location', label: 'Location', required: true, min: 2, value: role.location, placeholder: 'e.g. Lagos' },
+          { name: 'type', label: 'Employment type', type: 'select', options: opts(j.types), value: role.type || j.types[0] },
+          { name: 'workplace', label: 'Workplace', type: 'select', options: opts(j.workplaces), value: role.workplace || j.workplaces[0] },
+          { name: 'salary', label: 'Salary (optional)', value: role.salary, placeholder: 'e.g. ₦150,000 monthly' },
+          { name: 'summary', label: 'Short summary (shown on the card)', type: 'textarea', required: true, min: 10, value: role.summary, placeholder: 'One or two sentences about the role.' },
+          { name: 'description', label: 'Full description (optional)', type: 'textarea', value: role.description, placeholder: 'What you will do, what we are looking for, benefits…', hint: 'Start a line with "- " for a bullet point and "### " for a heading.' },
+          { name: 'applyUrl', label: 'External apply link (optional)', value: role.applyUrl, placeholder: 'https://…', hint: 'Leave empty and applicants use the form on the careers page, which emails the RentCreeb inbox.' },
+          { name: 'status', label: 'Status', type: 'select', options: [['open', 'Open: shown on the website'], ['closed', 'Closed: hidden from the website']], value: role.status || 'open' },
+        ] }).then(function (v) {
+          if (!v) return;
+          v.description = v.description || ''; v.applyUrl = v.applyUrl || ''; v.salary = v.salary || '';
+          return role.id ? act(api('/admin/careers/' + role.id, { method: 'PUT', body: v }), 'Role saved') : act(post('/admin/careers', v), 'Role added');
+        }).catch(function () {});
+      };
+      var open = j.roles.filter(function (x) { return x.status === 'open'; }).length;
+      view('<div class="alert info" style="margin-bottom:14px">' + (open ? open + ' open role' + (open === 1 ? ' is' : 's are') + ' showing on the careers page.' : 'No open roles: the careers page asks people to send a general application.') + '</div>' +
+        section('Roles', table(['Role', 'Team', 'Location', 'Status', 'Applicants', 'Updated', ''], j.roles, function (x) {
+          return '<tr><td><b>' + esc(x.title) + '</b><div class="faint">' + esc(String(x.summary || '').slice(0, 110)) + '</div></td><td>' + esc(x.team) + '</td><td>' + esc(x.location) + '<div class="faint">' + esc(x.type + ' · ' + x.workplace) + '</div></td>' +
+            '<td>' + (x.status === 'open' ? badge('Open', 'ok') : badge('Closed')) + '</td><td class="num"><a href="#/career-applications?stage=all&role=' + encodeURIComponent(x.id) + '">' + (x.applicants ? x.applicants.total : 0) + '</a>' + (x.applicants && x.applicants.active ? ' <span class="faint">(' + x.applicants.active + ' active)</span>' : '') + '</td><td class="num">' + when(x.updatedAt) + '</td>' +
+            '<td class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" data-car-edit="' + esc(x.id) + '">Edit</button>' +
+            '<button class="btn sm" data-car-toggle="' + esc(x.id) + '">' + (x.status === 'open' ? 'Close' : 'Reopen') + '</button>' +
+            '<button class="btn sm danger" data-car-del="' + esc(x.id) + '">Delete</button></td></tr>';
+        }, 'No roles yet. Add one and it appears on rentcreeb.com/careers.')));
+      var find = function (id) { return j.roles.filter(function (x) { return x.id === id; })[0]; };
+      on('car-new', function () { edit(); });
+      bind('[data-car-edit]', function (id) { edit(find(id)); });
+      bind('[data-car-toggle]', function (id) { var x = find(id); act(api('/admin/careers/' + id, { method: 'PUT', body: { status: x.status === 'open' ? 'closed' : 'open' } }), x.status === 'open' ? 'Role closed' : 'Role reopened').catch(function () {}); });
+      bind('[data-car-del]', function (id) {
+        var x = find(id);
+        form({ title: 'Delete “' + x.title + '”?', body: 'It disappears from the website. To hide it but keep it for later, close it instead.', confirm: 'Delete role', danger: true }).then(function (ok) {
+          if (ok) act(api('/admin/careers/' + id, { method: 'DELETE' }), 'Role deleted').catch(function () {});
+        });
+      });
+    }).catch(fail);
+  };
+
+  // ═════════ Hiring: applications from the careers page through to employment (migration 061) ═════════
+  var CAREER_TONE = { applied: '', screening: 'grey', interview: 'warn', assessment: 'warn', references: 'warn', offer: 'ok', hired: 'ok', rejected: 'bad', withdrawn: 'grey' };
+  var CAREER_PIPE = ['applied', 'screening', 'interview', 'assessment', 'references', 'offer', 'hired'];
+  function careerStage(stage, labels) { return badge(labels[stage] || stage, CAREER_TONE[stage]); }
+  function careerStars(n) { return n ? '<span class="stars">' + '★★★★★'.slice(0, n) + '</span><span class="faint">' + '★★★★★'.slice(n) + '</span>' : '<span class="faint">—</span>'; }
+  /** Multipart request (attachments, offer letters) with the admin's token. */
+  function sendForm(path, fd, retried) {
+    return fetch(API + path, { method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token }, body: fd }).then(function (res) {
+      if (res.status === 401 && !retried) return refreshSession().then(function () { return sendForm(path, fd, true); });
+      return res.json().catch(function () { return {}; }).then(function (j) {
+        if (!res.ok) { var vd = j.error && Array.isArray(j.error.details) ? j.error.details.slice(0, 2).map(function (d) { return d.message; }).join(' · ') : ''; throw new Error(vd || (j.error && j.error.message) || ('Request failed (' + res.status + ')')); }
+        getCache = {}; return j;
+      });
+    });
+  }
+  function careerFiles(files) {
+    return (files || []).filter(function (f) { return f.url; }).map(function (f) {
+      return '<a class="file-chip" target="_blank" rel="noopener" href="' + safeUrl(f.url) + '" style="margin-top:6px;white-space:normal"><span class="fi">' + esc((String(f.name).split('.').pop() || 'file').slice(0, 4).toUpperCase()) + '</span><div><b>' + esc(f.name) + '</b><span class="faint">' + (f.size ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : '') + '</span></div></a>';
+    }).join('');
+  }
+  /** ISO → value for <input type="datetime-local"> in this browser's time zone. */
+  function localInput(iso) { var d = iso ? new Date(iso) : new Date(Date.now() + 86400000); d.setSeconds(0, 0); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+
+  PAGES['career-applications'] = function (r) {
+    if (r.path[1]) return careerApplication(r.path[1]);
+    var stage = r.q.stage || 'active', role = r.q.role || '', q = r.q.q || '', page = Number(r.q.page || 1);
+    shell('career-applications', 'Applications', 'Everyone who applied on the careers page, from application to employment.', '<a class="btn" href="#/careers">Open roles</a>');
+    api('/admin/career-applications' + qs({ stage: stage, role: role, q: q, page: page })).then(function (j) {
+      var labels = {}; j.stages.forEach(function (s) { labels[s[0]] = s[1]; });
+      var hashFor = function (s) { return '/career-applications' + qs({ stage: s, role: role, q: q }); };
+      var tabItems = [['active', 'Active', String(j.counts.active || '')]].concat(j.stages.map(function (s) { return [s[0], s[1], String(j.counts[s[0]] || '')]; })).concat([['all', 'All', String(j.counts.all || '')]]);
+      var roleOpts = '<option value="">All roles</option><option value="general"' + (role === 'general' ? ' selected' : '') + '>General applications</option>' +
+        j.roles.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === role ? ' selected' : '') + '>' + esc(x.title) + (x.status === 'closed' ? ' (closed)' : '') + '</option>'; }).join('');
+      view((j.unread ? '<div class="alert info" style="margin-bottom:14px">' + j.unread + ' application' + (j.unread === 1 ? ' has' : 's have') + ' something new from the applicant (marked <b style="color:var(--primary)">●</b>).</div>' : '') +
+        tabs(tabItems, stage, hashFor) +
+        '<form class="row" id="ca-filter" style="margin-bottom:12px;flex-wrap:wrap"><select class="input" name="role" style="max-width:300px">' + roleOpts + '</select><input class="input" name="q" placeholder="Search name, email or role" value="' + esc(q) + '" style="max-width:280px"><button class="btn">Filter</button></form>' +
+        section('Applications', table(['Applicant', 'Role', 'Stage', 'Rating', 'Applied', 'Last activity'], j.applications, function (a) {
+          return '<tr><td>' + (a.unread_admin ? '<b style="color:var(--primary)" title="New from the applicant">● </b>' : '') + '<a href="#/career-applications/' + esc(a.id) + '"><b>' + esc(a.name) + '</b></a><div class="faint">' + esc(a.email) + '</div></td>' +
+            '<td>' + esc(a.role_title) + '</td><td>' + careerStage(a.stage, labels) + (a.offer && a.offer.status ? '<div class="faint">Offer ' + esc(a.offer.status) + '</div>' : '') + '</td>' +
+            '<td>' + careerStars(a.rating) + '</td><td class="num">' + when(a.created_at) + '</td><td class="num">' + when(a.last_activity_at) + '</td></tr>';
+        }, stage === 'active' ? 'No active applications. They appear here as soon as someone applies on the careers page.' : 'No applications at this stage.')) +
+        pager(page, j.total, hashFor(stage)));
+      $('#ca-filter').onsubmit = function (e) { e.preventDefault(); location.hash = '#/career-applications' + qs({ stage: stage, role: this.role.value, q: this.q.value.trim() }); };
+    }).catch(function (e) {
+      if (e.code === 'MIGRATION_REQUIRED') { view('<div class="alert warn">' + esc(e.message) + '. Open roles still work: <a href="#/careers">manage open roles</a>.</div>'); return; }
+      fail(e);
+    });
+  };
+
+  var CAREER_TEMPLATES = [
+    ['Ask for availability', 'We would like to arrange a conversation about the {role} role. Please reply with a few days and times that work for you over the next week.'],
+    ['Request documents', 'Thank you for your interest in the {role} role. To move forward, please send us the following by replying on your application page:\n\n- An up-to-date CV\n- A copy of a valid ID\n- Any certificates relevant to the role'],
+    ['Assessment instructions', 'As the next step for the {role} role, we would like you to complete a short assessment.\n\n[Describe the task and what a good answer looks like]\n\nPlease submit your work by replying on your application page by [date].'],
+    ['Ask for references', 'We are moving forward with your application for the {role} role and would like to check your references. Please reply with the names, roles, phone numbers and email addresses of two professional referees.'],
+    ['Thank you after interview', 'Thank you for taking the time to speak with us about the {role} role. We enjoyed learning more about you and will be in touch with next steps soon.'],
+    ['Onboarding: first day', 'Welcome aboard! Here is what to expect on your first day:\n\n- Start time and place: [details]\n- Who you will meet: [names]\n- What to bring: valid ID and your signed contract\n\nPlease reply if you have any questions.'],
+  ];
+
+  function careerApplication(id) {
+    shell('career-applications', 'Application', '');
+    api('/admin/career-applications/' + id).then(function (j) {
+      var a = j.application, labels = {}; j.stages.forEach(function (s) { labels[s[0]] = s[1]; });
+      var closed = ['hired', 'rejected', 'withdrawn'].indexOf(a.stage) >= 0;
+      var o = a.offer;
+      var base = '/admin/career-applications/' + id;
+      shell('career-applications', a.name, a.role_title + ' · applied ' + when(a.created_at),
+        '<a class="btn" href="#/career-applications">← Applications</a>' +
+        (a.stage !== 'withdrawn' ? '<button class="btn" id="ca-link">Send a new application link</button>' : '') +
+        (!closed ? '<button class="btn danger" id="ca-reject">Not progressing…</button>' : '') +
+        '<button class="btn danger" id="ca-del">Delete</button>');
+      rememberPage('career-applications', a.name + ' · ' + a.role_title);
+
+      // Pipeline: click a stage to move there (interview and offer open their own forms).
+      var at = CAREER_PIPE.indexOf(a.stage);
+      var pipe = '<div class="pipe">' + CAREER_PIPE.map(function (s, i) {
+        return '<button type="button" class="' + (s === a.stage ? 'on' : (at >= 0 && i < at ? 'done' : '')) + '" data-ca-stage="' + s + '"' + (a.stage === 'withdrawn' ? ' disabled' : '') + '>' + (i + 1) + '. ' + esc(labels[s]) + '</button>';
+      }).join('') + '</div>' + (at < 0 ? '<div>' + careerStage(a.stage, labels) + ' <span class="faint">since ' + when(a.stage_changed_at) + '</span></div>' : '<div class="faint">' + esc(labels[a.stage]) + ' since ' + when(a.stage_changed_at) + '</div>');
+
+      var cv = (a.cvUrl ? '<a class="btn sm primary" target="_blank" rel="noopener" href="' + safeUrl(a.cvUrl) + '">Open CV · ' + esc(a.cv_name || 'file') + '</a> ' : '') +
+        (a.cv_link ? '<a class="btn sm" target="_blank" rel="noopener noreferrer" href="' + safeUrl(a.cv_link) + '">CV link</a>' : '');
+      var rate = '<span class="rate">' + [1, 2, 3, 4, 5].map(function (n) { return '<button type="button" class="' + (a.rating >= n ? 'on' : '') + '" data-ca-rate="' + n + '" title="' + n + ' of 5">★</button>'; }).join('') + '</span>';
+      var tagsHtml = (a.tags || []).length ? '<span class="chips">' + a.tags.map(function (t) { return badge(t, 'grey'); }).join('') + '</span>' : '<span class="faint">None</span>';
+      var applicant = section('Applicant', kv([
+        ['Email', '<a href="mailto:' + esc(a.email) + '">' + esc(a.email) + '</a>'], ['Phone', a.phone ? '<a href="tel:' + esc(a.phone) + '">' + esc(a.phone) + '</a>' : ''],
+        ['Location', esc(a.location || '')], ['Team interest', esc(a.team || '')],
+        ['Profile', a.profile_url ? '<a target="_blank" rel="noopener noreferrer" href="' + safeUrl(a.profile_url) + '">' + esc(a.profile_url) + '</a>' : ''],
+        ['CV', cv || '<span class="faint">None</span>'], ['Rating', rate], ['Tags', tagsHtml + ' <button class="btn sm" id="ca-tags">Edit</button>'],
+      ]) + '<div class="stack" style="gap:4px"><b>Cover letter</b><div style="white-space:pre-wrap;line-height:1.55">' + esc(a.cover_letter || '—') + '</div></div>');
+
+      // Interviews
+      var ivs = j.interviews.map(function (iv) {
+        var st = { scheduled: badge('Scheduled', 'warn'), completed: badge('Completed', 'ok'), cancelled: badge('Cancelled', 'grey'), no_show: badge('No-show', 'bad') }[iv.status];
+        var resp = iv.status === 'scheduled' ? (iv.applicant_response === 'confirmed' ? badge('Applicant confirmed', 'ok') : iv.applicant_response === 'reschedule_requested' ? badge('Asked to reschedule', 'bad') : badge('Waiting for confirmation', 'grey')) : '';
+        return '<div class="note"><div class="row between"><b>' + esc(iv.title) + '</b>' + st + '</div><div>' + esc(iv.when) + ' · ' + esc(iv.duration_min) + ' min · ' + esc(iv.modeLabel) + '</div>' +
+          (iv.location ? '<div class="faint" style="word-break:break-all">' + esc(iv.location) + '</div>' : '') + (iv.interviewers ? '<div class="faint">With ' + esc(iv.interviewers) + '</div>' : '') +
+          (resp ? '<div>' + resp + (iv.applicant_note ? ' <span class="faint">“' + esc(iv.applicant_note) + '”</span>' : '') + '</div>' : '') +
+          (iv.feedback || iv.score ? '<div style="white-space:pre-wrap" class="faint">Feedback' + (iv.score ? ' (' + iv.score + '/5)' : '') + ': ' + esc(iv.feedback || '') + '</div>' : '') +
+          '<div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">' + (iv.status === 'scheduled'
+            ? '<button class="btn sm" data-ca-ivdone="' + iv.id + '">Record outcome</button><button class="btn sm" data-ca-ivedit="' + iv.id + '">Reschedule</button><button class="btn sm danger" data-ca-ivcancel="' + iv.id + '">Cancel</button>'
+            : '<button class="btn sm" data-ca-ivdone="' + iv.id + '">Edit feedback</button>') + '</div></div>';
+      }).join('');
+      var interviews = section('Interviews', ivs || '<div class="empty">No interviews yet.</div>', !closed ? '<button class="btn sm primary" id="ca-iv">Schedule interview</button>' : '');
+
+      // Offer
+      var offerTone = { sent: 'warn', accepted: 'ok', declined: 'bad', withdrawn: 'grey' };
+      var offer = section('Offer', o ? kv([
+        ['Status', badge(o.status === 'sent' ? 'Waiting for answer' : o.status.charAt(0).toUpperCase() + o.status.slice(1), offerTone[o.status]) + (o.version > 1 ? ' <span class="faint">version ' + o.version + '</span>' : '')],
+        ['Position', esc(o.title)], ['Salary', esc(o.salary)], ['Start date', esc(o.startDate)], ['Type', esc(o.employmentType || '')], ['Benefits', esc(o.benefits || '')],
+        ['Answer by', o.expiresAt ? when(o.expiresAt) : ''], ['Offer letter', o.letterUrl ? '<a target="_blank" rel="noopener" href="' + safeUrl(o.letterUrl) + '">' + esc(o.letterName || 'Offer letter') + '</a>' : ''],
+        ['Sent', when(o.sentAt)], ['Answered', o.respondedAt ? when(o.respondedAt) + (o.response ? '<div class="faint">“' + esc(o.response) + '”</div>' : '') : ''],
+        o.withdrawReason ? ['Withdrawn', esc(o.withdrawReason)] : null,
+      ]) : '<div class="empty">No offer yet.</div>',
+        (!closed && (!o || o.status !== 'accepted') ? '<button class="btn sm primary" id="ca-offer">' + (o && o.status !== 'withdrawn' ? 'Update offer' : 'Make an offer') + '</button>' : '') +
+        (o && (o.status === 'sent' || (o.status === 'accepted' && a.stage !== 'hired')) ? ' <button class="btn sm danger" id="ca-offer-wd">Withdraw</button>' : '') +
+        (o && o.status === 'accepted' && a.stage !== 'hired' ? ' <button class="btn sm primary" id="ca-hire">Mark as hired</button>' : ''));
+
+      // Onboarding (after the offer is accepted)
+      var onboarding = '';
+      if (a.stage === 'hired' || (o && o.status === 'accepted')) {
+        var ob = a.onboarding || {}, items = ob.items || {};
+        var done = j.onboardingItems.filter(function (it) { return items[it[0]] && items[it[0]].done; }).length, total = j.onboardingItems.length;
+        onboarding = section('Onboarding', '<div class="row between"><span>' + done + ' of ' + total + ' done</span><label class="row" style="gap:6px">Start date <input type="date" class="input" id="ca-start" value="' + esc(ob.startDate || '') + '" style="width:auto"></label></div>' +
+          '<div class="progress"><span style="width:' + Math.round(done / total * 100) + '%"></span></div><div class="stack" style="gap:6px">' +
+          j.onboardingItems.map(function (it) { var d = items[it[0]] && items[it[0]].done; return '<label class="check"><input type="checkbox" data-ca-ob="' + it[0] + '"' + (d ? ' checked' : '') + '><span>' + esc(it[1]) + (d && items[it[0]].at ? ' <span class="faint">· ' + when(items[it[0]].at) + '</span>' : '') + '</span></label>'; }).join('') + '</div>');
+      }
+
+      var others = j.otherApplications.length ? section('Other applications from ' + a.email, j.otherApplications.map(function (x) { return '<div class="note"><a href="#/career-applications/' + esc(x.id) + '">' + esc(x.role_title) + '</a> <span class="faint">' + when(x.created_at) + '</span> ' + careerStage(x.stage, labels) + '</div>'; }).join('')) : '';
+
+      // Conversation and timeline
+      var first = esc(String(a.name).split(/\s+/)[0]);
+      var thread = j.events.map(function (e) {
+        var by = e.admin ? name(e.admin) : '';
+        var meta = '<div class="meta">' + when(e.created_at) + (by ? ' · ' + by : '') + '</div>';
+        if (e.kind === 'reply') return '<div class="msg"><b>' + first + '</b>\n' + esc(e.body || '') + careerFiles(e.files) + meta + '</div>';
+        if (e.kind === 'message') return '<div class="msg right">' + (e.meta && e.meta.subject ? '<b>' + esc(e.meta.subject) + '</b>\n' : '') + esc(e.body || '') + careerFiles(e.files) + meta + '<div class="meta">Emailed and shown on their application page</div></div>';
+        if (e.kind === 'note') return '<div class="msg right internal"><b>Internal note</b>\n' + esc(e.body || '') + meta + '</div>';
+        var who = e.admin_id ? '' : (e.kind === 'applied' ? '' : first + ': ');
+        return '<div class="msg system">' + esc(who + (e.body || e.kind)) + ' · ' + when(e.created_at) + (by ? ' · ' + by : '') + '</div>';
+      }).join('');
+      var compose = '<form class="stack" id="ca-compose" style="gap:8px">' +
+        '<div class="row between" style="flex-wrap:wrap;gap:8px"><div class="seg" id="ca-mode"><button type="button" class="on" data-m="message">Message applicant</button><button type="button" data-m="note">Internal note</button></div>' +
+        '<select class="input" id="ca-tpl" style="max-width:240px"><option value="">Start from a template…</option>' + CAREER_TEMPLATES.map(function (t, i) { return '<option value="' + i + '">' + esc(t[0]) + '</option>'; }).join('') + '</select></div>' +
+        '<input class="input" name="subject" id="ca-subject" maxlength="150" placeholder="Subject (optional)">' +
+        '<textarea class="input" name="body" rows="5" maxlength="8000" placeholder="They get this by email and on their application page, and can reply there."></textarea>' +
+        '<div class="row between" style="flex-wrap:wrap;gap:8px"><input type="file" name="file" id="ca-file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp"><button class="btn primary" id="ca-send">Send message</button></div></form>';
+      var convo = section('Conversation & timeline', '<div class="msgs thread" id="ca-thread">' + (thread || '<div class="empty">Nothing yet.</div>') + '</div>' + compose);
+
+      view('<div class="card stack" style="margin-bottom:16px">' + pipe + '</div>' +
+        '<div class="grid cols-2" style="align-items:start"><div class="stack">' + applicant + interviews + offer + onboarding + others + '</div><div class="stack">' + convo + '</div></div>');
+      var th = $('#ca-thread'); if (th) th.scrollTop = th.scrollHeight;
+
+      // ── actions ──
+      var moveStage = function (to) {
+        var notifyDefault = ['assessment', 'references', 'hired', 'rejected'].indexOf(to) >= 0;
+        form({ title: 'Move to ' + labels[to] + '?', danger: to === 'rejected', confirm: to === 'rejected' ? 'Close application' : 'Move', wide: true, fields: [
+          { name: 'notify', label: 'Email the applicant', type: 'checkbox', value: notifyDefault, hint: 'The message is also shown on their application page.' },
+          { name: 'message', label: 'Message', type: 'textarea', value: j.stageTemplates[to] || '' },
+        ] }).then(function (v) {
+          if (!v) return;
+          act(post(base + '/stage', { stage: to, notify: !!v.notify, message: v.message }), 'Moved to ' + labels[to]).catch(function () {});
+        });
+      };
+      var fileField = function (id, label) { return '<label class="field"><span>' + esc(label) + '</span><input type="file" id="' + id + '" accept=".pdf,.doc,.docx"></label>'; };
+      var interviewForm = function (iv) {
+        iv = iv || {};
+        return form({ title: iv.id ? 'Reschedule interview' : 'Schedule an interview', confirm: iv.id ? 'Save' : 'Schedule', wide: true, fields: [
+          { name: 'title', label: 'Title', value: iv.title || 'Interview', required: true, placeholder: 'e.g. First interview, Final interview' },
+          { name: 'when', label: 'Date and time (your time zone)', type: 'datetime-local', value: localInput(iv.scheduled_at), required: true },
+          { name: 'durationMin', label: 'Length (minutes)', type: 'number', value: iv.duration_min || 30 },
+          { name: 'mode', label: 'How', type: 'select', options: [['video', 'Video call'], ['phone', 'Phone call'], ['in_person', 'In person']], value: iv.mode || 'video' },
+          { name: 'location', label: 'Meeting link, phone number or address', value: iv.location, placeholder: 'https://meet.google.com/…' },
+          { name: 'interviewers', label: 'Interviewers (internal)', value: iv.interviewers, placeholder: 'e.g. Ada (CEO), Tunde (Growth)' },
+          { name: 'message', label: 'Note for the applicant (optional)', type: 'textarea', placeholder: 'Anything they should prepare or bring.' },
+          { name: 'notify', label: 'Email the applicant the details', type: 'checkbox', value: true },
+        ] }).then(function (v) {
+          if (!v) return;
+          var at = new Date(v.when); if (isNaN(at)) { toast('Pick a date and time', true); return; }
+          var body = { title: v.title, scheduledAt: at.toISOString(), durationMin: Number(v.durationMin || 30), mode: v.mode, location: v.location || '', interviewers: v.interviewers || '', message: v.message, notify: !!v.notify };
+          act(iv.id ? api(base + '/interviews/' + iv.id, { method: 'PUT', body: body }) : post(base + '/interviews', body), iv.id ? 'Interview updated' : 'Interview scheduled').catch(function () {});
+        });
+      };
+      var offerForm = function () {
+        var letter = null; var cur = o && o.status !== 'withdrawn' ? o : {};
+        var p = form({ title: cur.title ? 'Update the offer' : 'Make an offer', confirm: 'Send offer', wide: true,
+          body: 'The applicant gets an email and can accept or decline on their application page.',
+          html: fileField('ca-letter', 'Offer letter (optional, PDF or Word)' + (cur.letterName ? ': leave empty to keep ' + cur.letterName : '')), fields: [
+            { name: 'title', label: 'Position', value: cur.title || a.role_title, required: true },
+            { name: 'salary', label: 'Salary', value: cur.salary, required: true, placeholder: 'e.g. ₦150,000 monthly' },
+            { name: 'startDate', label: 'Start date', type: 'date', value: cur.startDate, required: true },
+            { name: 'employmentType', label: 'Employment type', type: 'select', options: [['Full-time', 'Full-time'], ['Part-time', 'Part-time'], ['Contract', 'Contract'], ['Internship', 'Internship']], value: cur.employmentType || 'Full-time' },
+            { name: 'expiresAt', label: 'Answer by (optional)', type: 'date', value: cur.expiresAt ? String(cur.expiresAt).slice(0, 10) : '' },
+            { name: 'benefits', label: 'Benefits (optional)', type: 'textarea', value: cur.benefits },
+            { name: 'message', label: 'Message (optional)', type: 'textarea', value: cur.message, placeholder: 'We are delighted to offer you…' },
+            { name: 'notify', label: 'Email the applicant', type: 'checkbox', value: true },
+          ] });
+        var inp = $('#ca-letter'); if (inp) inp.onchange = function () { letter = inp.files[0] || null; };
+        p.then(function (v) {
+          if (!v) return;
+          var fd = new FormData();
+          ['title', 'salary', 'startDate', 'employmentType', 'expiresAt', 'benefits', 'message'].forEach(function (k) { if (v[k]) fd.append(k, v[k]); });
+          fd.append('notify', v.notify ? 'true' : 'false');
+          if (letter) fd.append('letter', letter, letter.name);
+          act(sendForm(base + '/offer', fd), 'Offer sent').catch(function () {});
+        });
+      };
+
+      bind('[data-ca-stage]', function (s) {
+        if (s === a.stage) return;
+        if (s === 'interview' && !closed) return interviewForm();
+        if (s === 'offer' && !closed) return offerForm();
+        moveStage(s);
+      });
+      on('ca-reject', function () { moveStage('rejected'); });
+      on('ca-iv', function () { interviewForm(); });
+      on('ca-offer', offerForm);
+      on('ca-hire', function () { moveStage('hired'); });
+      on('ca-offer-wd', function () {
+        form({ title: 'Withdraw the offer?', danger: true, confirm: 'Withdraw offer', fields: [
+          { name: 'reason', label: 'Reason (sent to the applicant if you email them)', type: 'textarea', required: true, min: 3 },
+          { name: 'notify', label: 'Email the applicant', type: 'checkbox', value: true },
+        ] }).then(function (v) { if (v) act(post(base + '/offer/withdraw', { reason: v.reason, notify: !!v.notify }), 'Offer withdrawn').catch(function () {}); });
+      });
+      bind('[data-ca-ivedit]', function (iid) { interviewForm(j.interviews.filter(function (x) { return x.id === iid; })[0]); });
+      bind('[data-ca-ivcancel]', function (iid) {
+        form({ title: 'Cancel this interview?', danger: true, confirm: 'Cancel interview', fields: [
+          { name: 'message', label: 'Message to the applicant (optional)', type: 'textarea' },
+          { name: 'notify', label: 'Email the applicant', type: 'checkbox', value: true },
+        ] }).then(function (v) { if (v) act(api(base + '/interviews/' + iid, { method: 'PUT', body: { status: 'cancelled', notify: !!v.notify, message: v.message } }), 'Interview cancelled').catch(function () {}); });
+      });
+      bind('[data-ca-ivdone]', function (iid) {
+        var iv = j.interviews.filter(function (x) { return x.id === iid; })[0];
+        form({ title: 'Interview outcome', confirm: 'Save', wide: true, fields: [
+          { name: 'status', label: 'What happened', type: 'select', options: [['completed', 'Completed'], ['no_show', 'Applicant did not attend'], ['scheduled', 'Still scheduled']], value: iv.status === 'scheduled' ? 'completed' : iv.status },
+          { name: 'score', label: 'Score (internal)', type: 'select', options: [['', 'No score'], ['1', '1 – Poor'], ['2', '2'], ['3', '3 – OK'], ['4', '4'], ['5', '5 – Excellent']], value: iv.score || '' },
+          { name: 'feedback', label: 'Feedback (internal, never shown to the applicant)', type: 'textarea', value: iv.feedback },
+        ] }).then(function (v) {
+          if (v) act(api(base + '/interviews/' + iid, { method: 'PUT', body: { status: v.status, score: v.score ? Number(v.score) : null, feedback: v.feedback || null } }), 'Saved').catch(function () {});
+        });
+      });
+      bind('[data-ca-rate]', function (n) { act(api(base, { method: 'PUT', body: { rating: Number(n) === a.rating ? null : Number(n) } }), 'Rating saved').catch(function () {}); });
+      on('ca-tags', function () {
+        form({ title: 'Tags', confirm: 'Save', fields: [{ name: 'tags', label: 'Comma-separated', value: (a.tags || []).join(', '), placeholder: 'e.g. strong sales, Lagos, referral' }] }).then(function (v) {
+          if (!v) return;
+          var t = String(v.tags || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 12);
+          act(api(base, { method: 'PUT', body: { tags: t } }), 'Tags saved').catch(function () {});
+        });
+      });
+      $$('[data-ca-ob]').forEach(function (el) { el.onchange = function () { act(api(base + '/onboarding', { method: 'PUT', body: { key: el.dataset.caOb, done: el.checked } }), el.checked ? 'Done' : 'Marked not done').catch(function () {}); }; });
+      var sd = $('#ca-start'); if (sd) sd.onchange = function () { act(api(base + '/onboarding', { method: 'PUT', body: { startDate: sd.value || null } }), 'Start date saved').catch(function () {}); };
+      on('ca-link', function () {
+        form({ title: 'Send a new application link?', body: 'The applicant gets a new private link by email and the old link stops working. Use this if they lost the link or it was shared with someone else.', confirm: 'Send new link' }).then(function (ok) {
+          if (ok) act(post(base + '/status-link'), 'New link sent').catch(function () {});
+        });
+      });
+      on('ca-del', function () {
+        reason('Delete this application permanently?', 'Reason (kept in the audit log)', { danger: true, confirm: 'Delete', body: 'This removes the application, its messages, interviews and every file (CV, attachments, offer letter). It cannot be undone.' }).then(function (v) {
+          if (!v) return;
+          api(base, { method: 'DELETE', body: { reason: v.reason } }).then(function () { toast('Application deleted'); location.hash = '#/career-applications'; }).catch(function (e) { toast(e.message, true); });
+        });
+      });
+
+      // Composer: message (emailed) or internal note.
+      var mode = 'message';
+      $$('#ca-mode button').forEach(function (b) {
+        b.onclick = function () {
+          mode = b.dataset.m; $$('#ca-mode button').forEach(function (x) { x.classList.toggle('on', x === b); });
+          $('#ca-subject').style.display = mode === 'note' ? 'none' : ''; $('#ca-file').style.display = mode === 'note' ? 'none' : '';
+          $('#ca-send').textContent = mode === 'note' ? 'Add note' : 'Send message';
+          $('#ca-compose').body.placeholder = mode === 'note' ? 'Only admins see notes.' : 'They get this by email and on their application page, and can reply there.';
+        };
+      });
+      $('#ca-tpl').onchange = function () {
+        var t = CAREER_TEMPLATES[Number(this.value)]; if (!t) return;
+        $('#ca-compose').body.value = t[1].replace(/\{role\}/g, a.role_title); this.value = '';
+      };
+      $('#ca-compose').onsubmit = function (e) {
+        e.preventDefault(); var f = this; var text = f.body.value.trim();
+        if (!text) { toast('Write something first', true); return; }
+        var btn = $('#ca-send'); btn.disabled = true;
+        var p;
+        if (mode === 'note') p = post(base + '/notes', { body: text });
+        else { var fd = new FormData(); fd.append('body', text); if (f.subject.value.trim()) fd.append('subject', f.subject.value.trim()); if (f.file.files[0]) fd.append('file', f.file.files[0], f.file.files[0].name); p = sendForm(base + '/messages', fd); }
+        act(p, mode === 'note' ? 'Note added' : 'Message sent').catch(function () { btn.disabled = false; });
+      };
+    }).catch(fail);
+  }
 
   // ═════════ System & settings ═════════
   PAGES.system = function () {

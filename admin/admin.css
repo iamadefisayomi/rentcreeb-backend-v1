@@ -576,3 +576,15 @@ a.wa-f:hover { color: var(--primary); border-color: var(--primary); }
 .seg button.on.paused { background: var(--warn-tint); color: var(--warn); }
 .seg button.on.off { background: var(--danger-tint); color: var(--danger); }
 @media (max-width: 720px) { .ctl-row { flex-direction: column; align-items: stretch; } .seg { align-self: flex-start; } }
+
+/* Hiring: pipeline, ratings, internal notes */
+.pipe { display: flex; flex-wrap: wrap; gap: 6px; }
+.pipe button { border: 1px solid var(--border); background: var(--card); color: var(--soft); font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 99px; cursor: pointer; }
+.pipe button:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.pipe button.done { background: var(--primary-tint); color: var(--primary); border-color: transparent; }
+.pipe button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.pipe button:disabled { cursor: default; opacity: .6; }
+.stars { color: #f59e0b; letter-spacing: 1px; }
+.rate button { border: 0; background: transparent; font-size: 18px; line-height: 1; cursor: pointer; color: var(--border-strong); padding: 0 1px; }
+.rate button.on { color: #f59e0b; }
+.msgs.thread .msg.internal { background: var(--warn-tint); border-color: transparent; }

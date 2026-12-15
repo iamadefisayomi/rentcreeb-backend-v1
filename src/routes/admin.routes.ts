@@ -19,6 +19,8 @@ import { mountWaitlist } from './admin/waitlist';
 import { mountScam } from './admin/scam';
 import { mountMedia } from './admin/media';
 import { mountControls } from './admin/controls';
+import { mountCareers } from './admin/careers';
+import { mountCareerApplications } from './admin/careerApplications';
 import { mountMonitoring } from './admin/monitoring';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 
@@ -60,6 +62,8 @@ mountWaitlist(r);
 mountScam(r);
 mountMedia(r);
 mountControls(r); // Control centre: feature switches, app updates, website settings (full admins)
+mountCareers(r); // Careers: open roles on rentcreeb.com/careers (full admins)
+mountCareerApplications(r); // Hiring: applications → interviews → offer → onboarding (migration 061, full admins)
 mountMonitoring(r); // Monitoring: request metrics, business events, jobs, alerts (full admins)
 
 export default r;

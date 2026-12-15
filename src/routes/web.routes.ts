@@ -8,6 +8,7 @@ import { passwordSchema } from '../lib/common';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { fromWebsite } from '../middleware/webRateKey';
 import { ingest } from '../services/webAnalytics';
+import careersRoutes from './careers.routes';
 import { sendEmail } from '../lib/email';
 import { logger } from '../lib/logger';
 import { markWaitlistContacted, sendWaitlistWelcome } from '../services/mailing';
@@ -218,6 +219,9 @@ r.post('/waitlist', limiter, async (req, res) => {
   ]), { replyTo: b.email });
   res.status(201).json({ success: true, data: { id: row.id, ...b, status: 'pending', createdAt: row.created_at } });
 });
+
+// ── Careers: open roles for rentcreeb.com/careers (managed in admin → Careers) ──
+r.use('/careers', careersRoutes);
 
 // ── Contact form: the message goes to the RentCreeb inbox and the sender gets a confirmation ──
 const plainHtml = (rows: [string, string][]) => `<div style="font-family:Arial,sans-serif;color:#1f2937">${rows.map(([k, v]) => `<p><b>${esc(k)}:</b><br>${esc(v).replace(/\n/g, '<br>')}</p>`).join('')}</div>`;
