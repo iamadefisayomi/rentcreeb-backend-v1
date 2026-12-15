@@ -28,25 +28,28 @@ const schema = z.object({
   // Optional secret for GET /api/v1/cron/keep-alive (send as Authorization: Bearer <token>).
   CRON_JOB_TOKEN: z.string().optional(),
 
-  // SMS via SmartSMS Nigeria's JSON API (smartsms.ng). Username = your login email; API key from the dashboard.
-  SMARTSMS_USERNAME: z.string().optional(),
-  SMARTSMS_API_KEY: z.string().optional(),
-  SMARTSMS_SENDER_ID: z.string().max(11).default('RentCreeb'),
-  // Fallback provider: Africa's Talking (used only if SMARTSMS_TOKEN is not set).
+  // SMS via Sendchamp (sendchamp.com). API key = the Public Access Key (dashboard → Account settings → API Key/Webhook).
+  SENDCHAMP_API_KEY: z.string().optional(),
+  SENDCHAMP_BASE_URL: z.string().url().default('https://api.sendchamp.com/api/v1').transform((u) => u.replace(/\/+$/, '')),
+  // Must be approved in the Sendchamp dashboard first; "Sendchamp" works without approval.
+  SENDCHAMP_SENDER_NAME: z.string().max(11).default('Sendchamp'),
+  // dnd also reaches Do-Not-Disturb numbers (needed for sign-in codes); non_dnd is cheaper but skips them.
+  SENDCHAMP_ROUTE: z.enum(['dnd', 'non_dnd', 'international']).default('dnd'),
+  // Optional fallback provider: Africa's Talking (used when Sendchamp is not set or a send fails).
   AT_USERNAME: z.string().default('sandbox'),
   AT_API_KEY: z.string().optional(),
   AT_SENDER_ID: z.string().optional(),
 
-  // One URL for sandbox and live: a uvk_test_ key runs in sandbox, a uvk_live_ key runs live.
-  BYTID_BASE_URL: z.string().url().default('https://api.bytid.com/v1').transform((u) => u.replace(/\/+$/, '')),
-  BYTID_API_KEY: z.string().min(1),
-  // Bytid's own "matched" verdict is trusted by default (0). Raise this only to be stricter than Bytid.
-  BYTID_MIN_CONFIDENCE: z.coerce.number().default(0),
-  // A "not_matched" scoring at least this high goes to manual review instead of failing (and doesn't use an attempt).
-  BYTID_REVIEW_SCORE: z.coerce.number().default(45),
+  // NIN + selfie + liveness via ninja.ng Hosted KYC (lib/ninja.ts). Secret key sk_live_… (or sk_sandbox_… with the sandbox URL
+  // https://api.sandbox.ninja.boucloud.io). The flow (vf_…) is created once in the Ninja dashboard; its webhook signing secret
+  // is revealed in the flow editor. Without a key, NIN checks answer 503 and users can still ask for a manual review.
+  NINJA_SECRET_KEY: z.string().optional(),
+  NINJA_BASE_URL: z.string().url().default('https://api.ninja.boucloud.io').transform((u) => u.replace(/\/+$/, '')),
+  NINJA_FLOW_ID: z.string().optional(),
+  NINJA_WEBHOOK_SECRET: z.string().optional(),
+  // How long a verification link stays open (1–720 hours).
+  NINJA_LINK_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   NIN_MAX_ATTEMPTS: z.coerce.number().default(3),
-  // Combined identity score (face 50 + first 12 + last 12 + middle 6 + date of birth 14 + gender 6) that is approved straight away.
-  NIN_AUTO_APPROVE_SCORE: z.coerce.number().default(65),
   // Price of one automatic NIN + selfie check, in naira, paid by the user through Paystack. 0 = free (the old behaviour,
   // capped by NIN_MAX_ATTEMPTS). When set, every check is paid for and the attempt cap no longer applies; a failed check
   // can be paid for again, or the user can request a (free) manual review. Needs migration 035.
@@ -155,7 +158,7 @@ const schema = z.object({
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
   const lines = parsed.error.issues.map((i) => `  • ${i.path.join('.')}: ${i.message === 'Required' ? 'missing' : i.message}`);
-  console.error(`\n✖ The API can't start: missing or invalid settings in .env\n\n${lines.join('\n')}\n\nCopy .env.example to .env and fill these in.\nWhile testing, the Bytid and Bunny values can be any placeholder text.\n`);
+  console.error(`\n✖ The API can't start: missing or invalid settings in .env\n\n${lines.join('\n')}\n\nCopy .env.example to .env and fill these in.\nWhile testing, the Bunny values can be any placeholder text.\n`);
   process.exit(1);
 }
 export const env = parsed.data;

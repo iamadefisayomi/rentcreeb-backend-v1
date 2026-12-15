@@ -6,13 +6,12 @@ import { env } from '../config/env';
 import { db } from '../lib/supabase';
 import { badRequest, conflict, HttpError } from '../lib/errors';
 import { boolish } from '../lib/common';
-import { verifyNinWithSelfie, type NimcImage } from '../lib/bytid';
+import { createKycLink } from '../lib/ninja';
+import { FAILURE_TEXT, loadCheck, refreshCheck, releaseCreditFor, type CheckRow } from '../services/ninVerification';
 import { uploadToBunny } from '../lib/bunny';
 import { logger } from '../lib/logger';
 import { authenticate } from '../middleware/auth';
-import { notify } from '../services/notify';
-import { scoreIdentity } from '../lib/identityMatch';
-import { assertNinAvailable, releaseOtherClaims } from '../services/ninClaim';
+import { assertNinAvailable } from '../services/ninClaim';
 import { createPayment } from '../services/payments';
 
 const r = Router();
@@ -81,25 +80,6 @@ async function insertVerification(row: Record<string, unknown>) {
   throw error;
 }
 
-const sniffImage = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b.slice(8, 12).toString() === 'WEBP' ? 'image/webp' : b[0] === 0x47 && b[1] === 0x49 ? 'image/gif' : null;
-/** Store the pictures from the NIN response (the NIMC ID photo …) privately for the admin reviewer. Never blocks the user. */
-async function keepNimcImages(userId: string, images: NimcImage[]) {
-  const out: { field: string; path: string; type: string }[] = [];
-  for (const [i, img] of images.slice(0, 4).entries()) {
-    try {
-      let buf: Buffer | null = null;
-      if (img.base64) buf = Buffer.from(img.base64, 'base64');
-      else if (img.url) { const r = await fetch(img.url, { signal: AbortSignal.timeout(15_000) }); if (r.ok) buf = Buffer.from(await r.arrayBuffer()); }
-      const type = buf ? sniffImage(buf) : null;
-      if (!buf || !type || buf.length > 8 * 1024 * 1024) continue;
-      const ext = type.split('/')[1].replace('jpeg', 'jpg');
-      const { path } = await uploadToBunny(buf, `verification/${userId}`, `nimc-${i}.${ext}`, true, type);
-      out.push({ field: img.field, path, type });
-    } catch (err) { logger.warn({ err, field: img.field }, 'could not keep NIMC picture for review'); }
-  }
-  return out;
-}
-
 const IMAGE = /^image\/(jpeg|jpg|png|webp|heic|heif)$/i;
 /** Keep a copy for a human reviewer, in the private zone. Deleted after the admin decides, or after 30 days. Never blocks the user. */
 async function keepForReview(userId: string, file: Express.Multer.File | undefined, kind: 'selfie' | 'document') {
@@ -112,10 +92,13 @@ async function keepForReview(userId: string, file: Express.Multer.File | undefin
 r.get('/status', async (req, res) => {
   const fee = feeKobo();
   // Independent reads, side by side.
-  const [used, { count: inReview }, paidChecks] = await Promise.all([
+  const [used, { count: inReview }, paidChecks, open, { data: lastRow }] = await Promise.all([
     failedAttempts(req.user.id),
     db.from('verifications').select('id', { count: 'exact', head: true }).eq('user_id', req.user.id).eq('status', 'manual_review'),
     fee ? unusedCredits(req.user.id) : Promise.resolve(0),
+    req.user.nin_verified ? Promise.resolve(null) : openCheck(req.user.id),
+    db.from('verifications').select('id, user_id, status, nin_hash, nin_last3, metadata, created_at, failure_reason').eq('user_id', req.user.id)
+      .neq('status', 'pending').order('created_at', { ascending: false }).limit(1).maybeSingle(),
   ]);
   res.json({
     status: req.user.verification_status,
@@ -125,6 +108,10 @@ r.get('/status', async (req, res) => {
     attemptsUsed: used, attemptsRemaining: fee ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - used),
     // feeKobo 0 = free. paidChecks = checks paid for but not used yet (a check the provider couldn't run is given back).
     fee: { feeKobo: fee, paidChecks },
+    // A check started on ninja.ng and not finished yet: resume it with check.url, or poll GET /nin/checks/:id.
+    pending: open ? view(open) : null,
+    // The latest finished check, so a page can say why it did not pass.
+    last: lastRow ? (({ nin_hash: _h, ...v }) => ({ ...view(v as any), at: v.created_at }))(lastRow as any) : null,
   });
 });
 
@@ -143,89 +130,113 @@ r.post('/nin/pay', async (req, res) => {
   res.status(201).json({ payment });
 });
 
+/** The check the user has open on Ninja's page, if any (brought up to date first). */
+async function openCheck(userId: string): Promise<CheckRow | null> {
+  const { data, error } = await db.from('verifications').select('id').eq('user_id', userId).eq('status', 'pending')
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (error || !data) return null;
+  const row = await loadCheck(data.id);
+  if (!row) return null;
+  const fresh = await refreshCheck(row);
+  return fresh.status === 'pending' ? fresh : null;
+}
+
+/** What the app and website show for one check. The link is only ever shown to its owner, while it is open. */
+const view = (row: CheckRow & { failure_reason?: string | null }) => ({
+  id: row.id, status: row.status === 'success' ? 'verified' : row.status === 'manual_review' ? 'in_review' : row.status,
+  ninLast3: row.nin_last3, url: row.status === 'pending' ? row.metadata?.link_url ?? null : null, expiresAt: row.metadata?.expires_at ?? null,
+  reason: row.failure_reason ?? null, message: row.failure_reason ? FAILURE_TEXT[row.failure_reason] ?? null : null,
+  sandbox: !!row.metadata?.sandbox,
+});
+
 /**
- * multipart/form-data: nin, consent, selfie (image), and optionally firstName, middleName, lastName, dateOfBirth
- * (YYYY-MM-DD), gender (male | female).
- * The typed details are compared with the NIMC record and blended with the face score (lib/identityMatch); a combined
- * score of NIN_AUTO_APPROVE_SCORE (65) or more is approved straight away, as is a face match Bytid calls "matched". The selfie is forwarded to Bytid. The selfie, the full response and the
- * NIMC ID photo are kept privately for the admin ID verification page, for every outcome (success, review or failure),
- * and are not cleared by the 30-day clean-up (see purgeVerificationEvidence).
- * With NIN_VERIFICATION_FEE set, each check needs a paid check from POST /nin/pay (402 PAYMENT_REQUIRED otherwise).
- * A completed check (verified, in review, face mismatch, NIN not found) uses it; anything the provider couldn't run gives it back.
+ * Start a NIN check on ninja.ng Hosted KYC. JSON (or form): nin, consent, firstName, middleName, lastName, dateOfBirth
+ * (YYYY-MM-DD), gender. Returns { check: { id, url, … } }: open `url` (Ninja's page: NIN, selfie, liveness). Ninja
+ * compares the selfie with the NIMC photo and the NIMC record with these details, then reports back (webhook
+ * /webhooks/ninja, or GET /nin/checks/:id). An open check is returned again instead of starting (and paying for) another.
+ * With NIN_VERIFICATION_FEE set, each check needs a paid check from POST /nin/pay (402 PAYMENT_REQUIRED otherwise);
+ * a link that expires unused gives it back (Ninja bills only once an ID is submitted).
  */
-r.post('/nin', upload.single('selfie'), async (req, res) => {
+r.post('/nin/start', async (req, res) => {
   const optText = z.string().trim().max(80).optional().transform((v) => v || undefined);
   const { nin, consent, ...typed } = z.object({
     nin: z.string().regex(/^\d{11}$/, 'NIN must be 11 digits'), consent: boolish,
-    firstName: optText, middleName: optText, lastName: optText,
+    firstName: z.string().trim().min(1, 'First name is required').max(80), middleName: optText,
+    lastName: z.string().trim().min(1, 'Last name is required').max(80),
     gender: z.union([z.enum(['male', 'female']), z.literal('')]).optional().transform((v) => v || undefined),
-    dateOfBirth: z.union([z.string().date('Date of birth must be YYYY-MM-DD'), z.literal('')]).optional().transform((v) => v || undefined),
-  }).parse(req.body);
+    dateOfBirth: z.string().date('Date of birth must be YYYY-MM-DD'),
+  }).parse(req.body ?? {});
   if (!consent) throw badRequest('Consent is required', 'CONSENT_REQUIRED');
-  if (!req.file) throw badRequest('Selfie image is required', 'SELFIE_REQUIRED');
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
+
+  const ninHash = hashNin(nin);
+  const open = await openCheck(req.user.id);
+  if (open && open.nin_hash === ninHash && open.metadata?.link_url) return res.json({ check: view(open), resumed: true });
 
   const fee = feeKobo();
   const used = await failedAttempts(req.user.id);
-  // Free checks are capped; paid checks are not (each one is paid for).
   if (!fee && used >= env.NIN_MAX_ATTEMPTS)
     throw new HttpError(429, 'Maximum attempts reached', 'VERIFICATION_LOCKED', { suggestions: ['fix_issue', 'contact_support', 'manual_verification'] });
-
-  const ninHash = hashNin(nin);
   // Only a NIN held by another VERIFIED account is refused; unverified claims on it are overridden.
   await assertNinAvailable(ninHash, req.user.id);
 
-  // Paid checks: take one paid-for check now (given back below if the provider can't run it).
+  // A different NIN than the open check: close that one (unused, so its paid check is reused below).
+  if (open) {
+    await db.from('verifications').update({ status: 'failed', failure_reason: 'REPLACED', counts_as_attempt: false, metadata: { ...open.metadata, link_url: undefined } })
+      .eq('id', open.id).eq('status', 'pending');
+    await releaseCreditFor(open.payment_id);
+  }
+
   const paymentId = fee ? await claimCredit(req.user.id) : null;
   if (fee && !paymentId)
     throw new HttpError(402, `Pay ₦${(fee / 100).toLocaleString('en-NG')} to run your NIN check`, 'PAYMENT_REQUIRED', { feeKobo: fee });
 
-  const record = { user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), ...(paymentId ? { payment_id: paymentId } : {}) };
-  // Attempts left only means something for free checks; with a fee the user can always pay for another.
-  const left = () => (fee ? undefined : Math.max(0, env.NIN_MAX_ATTEMPTS - used - 1));
+  let row: { id: string };
   try {
-    const result = await verifyNinWithSelfie(nin, req.file.buffer.toString('base64'));
-    // The NIMC name is kept so a reviewer can compare it with the name on the account (no other NIN data is stored).
-    const identity = scoreIdentity(result.confidence, typed, result);
-    const meta = { face_match: (result.raw as any)?.face_match?.status, request_id: (result.raw as any)?.request_id,
-      nimc_name: [result.firstName, result.middleName, result.lastName].filter(Boolean).join(' ') || undefined,
-      typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' ') || undefined,
-      nimc_gender: result.gender, typed_gender: typed.gender,
-      identity_score: identity.score, identity_breakdown: identity };
-    // Evidence for the admin page: the selfie, the full NIN response and the NIMC ID card/photo, saved on every outcome.
-    // Private. The NIMC card and response are kept; only the selfie is cleared later (admin decision / 30 days).
-    const [selfie_path, nimc_files] = await Promise.all([keepForReview(req.user.id, req.file, 'selfie'), keepNimcImages(req.user.id, result.images)]);
-    const evidence = { selfie_path, nimc_record: result.response, nimc_files };
-    const faceOk = result.match && result.confidence >= env.BYTID_MIN_CONFIDENCE;
-    if (!faceOk && identity.score < env.NIN_AUTO_APPROVE_SCORE) {
-      // Close calls (old NIMC photo, poor light, details that match) go to a person instead of locking the user out.
-      if (result.confidence >= env.BYTID_REVIEW_SCORE || identity.score >= env.BYTID_REVIEW_SCORE) {
-        await insertVerification({ ...record, status: 'manual_review', confidence: result.confidence, failure_reason: 'FACE_BORDERLINE', metadata: meta, ...evidence });
-        return res.status(202).json({ status: 'in_review', message: 'Your selfie was a close match. Our team will review it and confirm by email, usually within 24 hours.' });
-      }
-      await insertVerification({ ...record, status: 'failed', confidence: result.confidence, failure_reason: 'FACE_MISMATCH', metadata: meta, ...evidence });
-      throw new HttpError(422, 'We could not match your selfie to your NIN record', 'FACE_MISMATCH', { attemptsRemaining: left(), feeKobo: fee || undefined });
-    }
-    await insertVerification({ ...record, status: 'success', confidence: result.confidence, metadata: { ...meta, approved_by: faceOk ? 'face_match' : 'identity_score' }, ...evidence })
-      .catch((err) => logger.error({ err }, 'could not save the successful NIN check'));
-    await releaseOtherClaims(ninHash, req.user.id).catch((err) => logger.warn({ err }, 'could not override other claims on the NIN'));
-    await db.from('profiles').update({ nin_verified: true, updated_at: new Date().toISOString() }).eq('id', req.user.id);
-    await notify(req.user.id, 'verified', 'Identity verified ✅', 'You now have full access to RentCreeb.');
-    res.json({ status: 'verified', ninLast3: nin.slice(-3) });
-  } catch (err) {
-    const code = err instanceof HttpError ? err.code : undefined;
-    if (code === 'NIN_NOT_FOUND') {
-      // A completed check (Bytid ran the lookup): counts as an attempt and uses the paid check. The selfie is kept for the admin page.
-      const selfie_path = await keepForReview(req.user.id, req.file, 'selfie');
-      await insertVerification({ ...record, status: 'failed', failure_reason: 'NIN_NOT_FOUND', selfie_path, nimc_record: { data: { status: 'not_found' } } })
-        .catch((e) => logger.error({ err: e }, 'could not save the NIN-not-found check'));
-      if (fee) (err as HttpError).details = { ...(((err as HttpError).details as object) ?? {}), feeKobo: fee };
-    } else if (code !== 'FACE_MISMATCH') {
-      // Provider outage, timeout, unreadable selfie …: not the user's fault, so the paid check is given back.
-      await releaseCredit(paymentId);
+    row = await insertVerification({
+      user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
+      metadata: { provider: 'ninja', typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
+    });
+  } catch (err: any) {
+    await releaseCredit(paymentId);
+    if (/verifications_status_check|check constraint/i.test(err?.message ?? '')) {
+      logger.error('NIN checks need backend/supabase/migrations/062_nin_hosted_kyc.sql');
+      throw new HttpError(503, 'Identity verification is being updated. Please try again shortly, or request a manual review.', 'MIGRATION_REQUIRED');
     }
     throw err;
   }
+
+  try {
+    const link = await createKycLink({
+      customerRef: row.id, name: [typed.firstName, typed.lastName].join(' '), email: req.user.email ?? undefined,
+      values: { first_name: typed.firstName, middle_name: typed.middleName, last_name: typed.lastName, date_of_birth: typed.dateOfBirth, gender: typed.gender },
+    });
+    const metadata = { provider: 'ninja', session_id: link.id, link_url: link.url, expires_at: link.expiresAt, sandbox: link.sandbox || undefined,
+      typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth };
+    await db.from('verifications').update({ metadata }).eq('id', row.id);
+    const fresh = (await loadCheck(row.id))!;
+    res.status(201).json({ check: view(fresh) });
+  } catch (err) {
+    // Ninja could not make a link: nothing ran, so nothing is used up.
+    await db.from('verifications').delete().eq('id', row.id).eq('status', 'pending');
+    await releaseCredit(paymentId);
+    throw err;
+  }
+});
+
+/** One of the user's checks, refreshed from Ninja while pending. Poll this after the user comes back from Ninja's page. */
+r.get('/nin/checks/:id', async (req, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const row = id.success ? await loadCheck(id.data) : null;
+  if (!row || row.user_id !== req.user.id) throw new HttpError(404, 'Check not found', 'NOT_FOUND');
+  const fresh = await refreshCheck(row);
+  const { data } = await db.from('verifications').select('failure_reason').eq('id', row.id).maybeSingle();
+  res.json({ check: view({ ...fresh, failure_reason: data?.failure_reason ?? null }), attemptsRemaining: feeKobo() ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - (await failedAttempts(req.user.id))), feeKobo: feeKobo() || undefined });
+});
+
+/** The old in-app selfie check (app versions before the ninja.ng switch). */
+r.post('/nin', (_req, _res) => {
+  throw new HttpError(410, 'Update RentCreeb to the latest version to verify your NIN.', 'APP_UPDATE_REQUIRED');
 });
 
 /**

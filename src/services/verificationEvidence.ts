@@ -9,7 +9,7 @@ import { logger } from '../lib/logger';
  *  - selfies sent with a manual review request (rows with no NIN check result).
  *
  * The NIN check record is the identity record of the account and is KEPT, so admins can always see it on the ID
- * verification page, whatever the outcome: the full Bytid response, the NIMC ID photo it returned, AND the selfie the
+ * verification page, whatever the outcome: the NIN check result (and any NIMC photo or review selfie), AND the selfie the
  * user took for that check (rows with nimc_record set).
  * Pass `includeNimc: true` only to erase a person's identity data completely (e.g. a data-deletion request).
  */

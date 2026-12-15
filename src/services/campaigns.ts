@@ -4,7 +4,7 @@ import { env } from '../config/env';
 import { logger } from '../lib/logger';
 import { fullName } from '../lib/common';
 import { emailEnabled, sendEmailBatch, undeliverable } from '../lib/email';
-import { sendSms, toIntl } from '../lib/sms';
+import { sendSms, smsEnabled, toIntl } from '../lib/sms';
 import { sign, verifySig } from './mailing';
 import { notify } from './notify';
 import { workspacePropertyIds } from './propertyOS';
@@ -179,4 +179,4 @@ export async function runCampaigns() {
     for (const c of data ?? []) await processCampaign(c);
   } catch (e) { logger.warn({ err: e }, 'campaign runner failed'); } finally { running = false; }
 }
-export const channelReady = (channel: 'email' | 'sms') => (channel === 'email' ? emailEnabled() : !!(process.env.SMARTSMS_API_KEY || process.env.AT_API_KEY));
+export const channelReady = (channel: 'email' | 'sms') => (channel === 'email' ? emailEnabled() : smsEnabled());

@@ -6,8 +6,8 @@ Express 5 + TypeScript backend for the RentCreeb React Native app.
 | Concern | Choice |
 |---|---|
 | Auth | Supabase Auth (email/password, Google/Apple via `signInWithIdToken` in the app). Express verifies the Supabase JWT |
-| NIN + selfie | Bytid (face match) |
-| SMS OTP | SmartSMS (smartsms.ng); Africa's Talking fallback |
+| NIN + selfie | ninja.ng Hosted KYC (NIN, selfie face match, liveness) |
+| SMS OTP | Sendchamp (sendchamp.com); Africa's Talking fallback (optional) |
 | Payments / escrow / payouts | Paystack (REST, no SDK) |
 | Media | Bunny Storage — public zone + private token-protected zone for IDs/certificates |
 | Chat | Messages written through the API; app subscribes to Supabase Realtime for live updates |
@@ -28,11 +28,11 @@ npm run dev
 2. **Make an admin**: sign up normally, then `update profiles set role='admin' where email='you@…';`
 3. **Paystack**: set webhook URL to `https://<your-api>/webhooks/paystack` (events: `charge.success`, `transfer.success`, `transfer.failed`, `transfer.reversed`).
 4. **Bunny**: create two storage zones + pull zones. On the private pull zone enable *Token Authentication* and copy its key to `BUNNY_PRIVATE_TOKEN_KEY`.
-5. **Bytid**: set `BYTID_API_KEY` (a `uvk_test_` key runs in sandbox: NIN ending 00 = not found, 98 = face mismatch, others = match). The key needs the `identity` scope and a funded wallet. Mapping lives in `src/lib/bytid.ts`.
+5. **ninja.ng (NIN checks)**: in the Ninja dashboard create a Hosted KYC flow: ID type NIN, *selfie required* and *liveness required* on, rules matching first name, last name and date of birth with **source = business** (we send what the person typed), `redirect_url` = `https://<website>/verification/complete`, `webhook_url` = `https://<your-api>/webhooks/ninja`. Set `NINJA_SECRET_KEY`, `NINJA_FLOW_ID` (vf_…) and `NINJA_WEBHOOK_SECRET` (the flow's signing secret, from the flow editor). Sandbox: use an `sk_sandbox_` key with `NINJA_BASE_URL=https://api.sandbox.ninja.boucloud.io` and NIN 77777777777 (James Bond, 1975-01-01); 55555555555 = not found, 88888888888 = suspended. Live links need an approved Ninja KYB. Run migration 062 first. Mapping: `src/lib/ninja.ts`, `src/services/ninVerification.ts`.
 
 ## How the flows map to endpoints (`/api/v1`)
 
-**Auth & onboarding** — `POST /auth/register` → `POST /auth/phone/verify-otp` → `POST /verification/nin` (multipart: `nin`, `consent`, `selfie`). Also `/auth/login` (email or phone), `/refresh`, `/logout`, `/forgot-password`, `/reset-password` (send the recovery token as Bearer). Social sign-in: sign in with supabase-js in the app, then `PATCH /users/me {role, onboardingCompleted:true}`.
+**Auth & onboarding** — `POST /auth/register` → `POST /auth/phone/verify-otp` → `POST /verification/nin/start` (`nin`, `consent`, names, `dateOfBirth`; returns a ninja.ng link to open) → `GET /verification/nin/checks/:id`. Also `/auth/login` (email or phone), `/refresh`, `/logout`, `/forgot-password`, `/reset-password` (send the recovery token as Bearer). Social sign-in: sign in with supabase-js in the app, then `PATCH /users/me {role, onboardingCompleted:true}`.
 
 **Access levels**: `unverified` (browse) → `partially_verified` (phone OTP) → `verified` (NIN + selfie). Book / pay / review / list require `verified` (error code `VERIFICATION_REQUIRED`). 3 failed NIN attempts → `VERIFICATION_LOCKED`; `POST /verification/manual-request` then admin `POST /admin/users/:id/verify`.
 
@@ -54,7 +54,7 @@ Error shape: `{ "error": { "code", "message", "details?" } }`. Money is always *
 - **Agents pay a subscription; landlords/estate managers list free.**
 - **Chat unlocks after booking confirmation** (per the v2 flow), even though the mockup shows "Message Agent" on the listing page. Change by creating the conversation earlier in `bookings.routes.ts`.
 - **Escrow.** Inspection fee: 10% platform fee, rest to host wallet on validation. Job payment: held until tenant/landlord confirms, then 5% fee. Funds sit in your Paystack balance; wallets are a ledger. Rent goes straight to the landlord wallet. Plan prices in the migration are placeholders.
-- **NIN is never stored** — only a salted hash + last 3 digits. Selfies are forwarded to Bytid and discarded.
+- **NIN is never stored** — only a salted hash + last 3 digits. The selfie and liveness check happen on ninja.ng's page; we never receive them (except a selfie ninja.ng flags for review).
 - Nearby places are entered per property (`POST /properties/:id/nearby`). Swap in Google Places later if you want auto-fill.
 
 ## Not built / next steps

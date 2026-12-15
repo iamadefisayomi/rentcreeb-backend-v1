@@ -4,6 +4,7 @@ import { logger } from '../lib/logger';
 import { recordEvent, runJob } from '../lib/monitor';
 import { notify } from '../services/notify';
 import { purgeVerificationEvidence } from '../services/verificationEvidence';
+import { sweepPendingChecks } from '../services/ninVerification';
 import { reviewPendingListings } from '../services/listingReview';
 import { processMailQueue } from '../services/mailing';
 import { runSavedSearchAlerts } from '../routes/savedSearches.routes';
@@ -60,6 +61,8 @@ cron.schedule('*/2 * * * *', () => { void runJob('requeryProcessing', requeryPro
   // every 15 min start stays, release host payouts 24h after check-in, complete stays, return deposits;
   // 08:00 UTC (9am Lagos) arrival and check-out reminders.
   cron.schedule('*/5 * * * *', () => { void runJob('runShortletExpiry', runShortletExpiry); });
+  // NIN checks on ninja.ng (062): settle checks whose webhook was missed, close links that expired unused.
+  cron.schedule('*/10 * * * *', () => { void runJob('sweepPendingChecks', () => sweepPendingChecks()); });
   cron.schedule('*/10 * * * *', () => { void runJob('runPromotionExpiry', runPromotionExpiry); });
   cron.schedule('*/15 * * * *', () => { void runJob('runShortletSettlement', runShortletSettlement); });
   cron.schedule('0 8 * * *', () => { void runJob('runShortletReminders', runShortletReminders); });
@@ -110,7 +113,7 @@ cron.schedule('*/2 * * * *', () => { void runJob('requeryProcessing', requeryPro
     } catch (err) { jobFailed('cron: lease terminations failed', err); }
 
     // Uploaded ID documents (and selfies sent with a manual review request) are deleted 30 days after the check, unless
-    // still being reviewed. NIN checks (Bytid response, NIMC photo and the selfie sent with it) are kept (see purgeVerificationEvidence).
+    // still being reviewed. NIN check results (and any review selfie) are kept (see purgeVerificationEvidence).
     try {
       const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
       await purgeVerificationEvidence((q) => q.neq('status', 'manual_review').lt('created_at', cutoff));

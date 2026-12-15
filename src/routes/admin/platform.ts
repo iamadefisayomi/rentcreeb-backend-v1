@@ -7,7 +7,7 @@ import { paginate } from '../../lib/common';
 import { logger } from '../../lib/logger';
 import { sendEmail } from '../../lib/email';
 import { smsHealth } from '../../lib/sms';
-import { bytidHealth } from '../../lib/bytid';
+import { ninjaHealth } from '../../lib/ninja';
 import { paystack } from '../../lib/paystack';
 import { aiHealth } from '../../lib/ai';
 import { claudeEnabled, claudeHealth } from '../../lib/claude';
@@ -165,10 +165,10 @@ export function mountPlatform(r: Router) {
   // ───────── System health ─────────
   r.get('/system', async (_req, res) => {
     const probe = async (table: string, col = 'id') => { const { error } = await db.from(table).select(col, { head: true, count: 'exact' }).limit(1); return !error; };
-    const [database, sms, bytid, pay, turn, ai, schema] = await Promise.all([
+    const [database, sms, ninja, pay, turn, ai, schema] = await Promise.all([
       timed(async () => { const t = Date.now(); const { error } = await db.from('profiles').select('id', { head: true, count: 'exact' }).limit(1); return error ? { ok: false, detail: error.message } : { ok: true, latencyMs: Date.now() - t }; }),
       timed(() => smsHealth()),
-      timed(() => bytidHealth()),
+      timed(() => ninjaHealth()),
       timed(async () => { const b = await paystack.balance(); const mode = env.PAYSTACK_SECRET_KEY.startsWith('sk_live_') ? 'live' : env.PAYSTACK_SECRET_KEY.startsWith('sk_test_') ? 'test' : 'unknown'; return { ok: true, mode, balance: b }; }),
       timed(async () => { const list = await iceServers(); const relays = list.flatMap((s) => s.urls).filter((u) => /^turns?:/.test(u)); return { ok: relays.length > 0, relays: relays.length, detail: relays.length ? undefined : 'No TURN relay: calls on mobile data may not connect' }; }),
       timed(() => (claudeEnabled() ? claudeHealth() : aiHealth())),
@@ -195,7 +195,7 @@ export function mountPlatform(r: Router) {
     const mem = process.memoryUsage();
     res.json({
       server: { ok: true, env: env.NODE_ENV, node: process.version, uptimeSec: Math.round(process.uptime()), memoryMb: Math.round(mem.rss / 1048576), time: new Date().toISOString() },
-      database, sms, bytid, paystack: pay, turn, ai,
+      database, sms, ninja, paystack: pay, turn, ai,
       email: { ok: !!env.RESEND_API_KEY, detail: env.RESEND_API_KEY ? `Sending as ${env.EMAIL_FROM}` : 'RESEND_API_KEY not set: emails are skipped' },
       storage: { ok: !!(env.BUNNY_STORAGE_ZONE && env.BUNNY_PRIVATE_STORAGE_ZONE && env.BUNNY_PRIVATE_TOKEN_KEY), detail: env.BUNNY_PRIVATE_STORAGE_ZONE ? undefined : 'Private storage zone not configured: ID evidence cannot be stored' },
       migrations: schema,

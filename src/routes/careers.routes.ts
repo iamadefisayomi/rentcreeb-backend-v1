@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { db } from '../lib/supabase';
 import { badRequest, conflict, HttpError } from '../lib/errors';
 import { rateKey } from '../middleware/webRateKey';
+import { authenticate } from '../middleware/auth';
+import { logger } from '../lib/logger';
 import { listRoles, publicRoles } from '../services/careers';
 import {
   APPLICANT_STEPS, MODE_LABEL, STAGE_FOR_APPLICANT, addEvent, byToken, check, emailApplicant, emailTeam, fileUrl, lagosTime,
@@ -13,10 +15,12 @@ import {
 } from '../services/careerApplications';
 
 /**
- * Public careers endpoints for rentcreeb.com (no sign-in), mounted at /web/careers.
+ * Careers endpoints for rentcreeb.com, mounted at /web/careers. Roles are public; applying needs a RentCreeb account
+ * (the website asks for Google sign-in first), so applicants can follow every application from their account.
  *   GET  /                                   open roles
  *   GET  /roles/:id                          one open role
- *   POST /apply                              multipart: fields + optional `cv` file (PDF / Word, 10 MB)
+ *   POST /apply                              signed in. multipart: fields + optional `cv` file (PDF / Word, 10 MB)
+ *   GET  /mine                               signed in. The account's applications, each with its status-page link
  *   POST /status-link                        { email } → emails fresh status-page links (same answer whether or not we know the email)
  *   GET  /applications/:token                the applicant's status page
  *   POST /applications/:token/messages       multipart: body + optional `file`
@@ -29,6 +33,21 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 const applyLimit = rateLimit({ windowMs: 60 * 60 * 1000, limit: 8, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'RATE_LIMITED', message: 'Too many applications from here. Please try again in an hour.' } } });
 const actLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
 const linkLimit = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
+
+/** Applications of an account: linked by user_id (063), or sent from its email before sign-in was needed. Newest first. */
+async function accountApplications(userId: string, email: string | null | undefined, cols: string, extra?: (q: any) => any) {
+  const esc = (v: string) => v.replace(/[\\%_]/g, (c) => '\\' + c);
+  const base = () => db.from('career_applications').select(cols).order('created_at', { ascending: false }).limit(50);
+  const [byUser, byEmail] = await Promise.all([
+    (extra ? extra(base()) : base()).eq('user_id', userId),
+    email ? (extra ? extra(base()) : base()).ilike('email', esc(String(email).toLowerCase())) : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (byUser.error && !/user_id/.test(byUser.error.message)) check(byUser as any); // a missing 063 column is fine; anything else is not
+  const seen = new Set<string>();
+  return [...((byUser.error ? [] : byUser.data) ?? []), ...(check(byEmail as any) as any[] ?? [])]
+    .filter((a: any) => !seen.has(a.id) && seen.add(a.id))
+    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))) as any[];
+}
 
 const optText = (max: number) => z.string().trim().max(max).optional().transform((v) => v || null);
 const optUrl = z.string().trim().max(500).optional().transform((v) => v || null)
@@ -46,7 +65,7 @@ r.get('/roles/:id', async (req, res) => {
   res.json({ role });
 });
 
-r.post('/apply', applyLimit, upload.single('cv'), async (req, res) => {
+r.post('/apply', authenticate, applyLimit, upload.single('cv'), async (req, res) => {
   const b = z.object({
     roleId: optText(60), name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200).toLowerCase(),
     phone: optText(30), location: optText(120), team: optText(80), profileUrl: optUrl, cvLink: optUrl,
@@ -54,6 +73,8 @@ r.post('/apply', applyLimit, upload.single('cv'), async (req, res) => {
     website: z.string().optional(), // honeypot: people never see it, bots fill it in
   }).parse(req.body);
   if (b.website) return res.status(201).json({ ok: true }); // quietly drop bots
+  // The account's email is the applicant's email (Google confirmed it); typed only if the account has none.
+  if (req.user.email) b.email = String(req.user.email).toLowerCase();
   if (!req.file && !b.cvLink) throw badRequest('Upload your CV, or add a link to it');
 
   let roleTitle = 'General application';
@@ -63,19 +84,26 @@ r.post('/apply', applyLimit, upload.single('cv'), async (req, res) => {
     roleTitle = role.title;
   }
   // One active application per person per role: point them to the one they have.
-  const dupes = check(await db.from('career_applications').select('id, stage, created_at').ilike('email', b.email.replace(/[\\%_]/g, (c) => '\\' + c))
-    .eq('role_title', roleTitle).in('stage', ['applied', 'screening', 'interview', 'assessment', 'references', 'offer']).limit(1)) as any[];
-  if (dupes.length) throw conflict('You have already applied for this role. Check your email for your application link, or ask for a new one below the form.');
+  const dupes = await accountApplications(req.user.id, b.email, 'id, stage, created_at',
+    (q) => q.eq('role_title', roleTitle).in('stage', ['applied', 'screening', 'interview', 'assessment', 'references', 'offer']));
+  if (dupes.length) throw conflict('You have already applied for this role. Open it from "Your applications" on the careers page.', 'ALREADY_APPLIED');
 
   const id = randomUUID();
   const { token, hash } = newToken(id);
   let cv: StoredFile | null = null;
   if (req.file) cv = await storeFile(req.file, id, true);
-  check(await db.from('career_applications').insert({
+  const row = {
     id, role_id: b.roleId, role_title: roleTitle, name: b.name, email: b.email, phone: b.phone, location: b.location, team: b.team,
     profile_url: b.profileUrl, cv_link: b.cvLink, cv_path: cv?.path ?? null, cv_name: cv?.name ?? null, cover_letter: b.coverLetter,
-    token_hash: hash, unread_admin: 1,
-  }));
+    token_hash: hash, unread_admin: 1, user_id: req.user.id,
+  };
+  const ins = await db.from('career_applications').insert(row);
+  if (ins.error && /user_id/.test(ins.error.message)) {
+    // Migration 063 not applied: saved without the account link (found again by email).
+    logger.error('career applications are not linked to accounts: run backend/supabase/migrations/063_career_applicant_accounts.sql');
+    const { user_id: _u, ...rest } = row;
+    check(await db.from('career_applications').insert(rest));
+  } else check(ins);
   await addEvent(id, 'applied', `Applied for ${roleTitle}`, { meta: { cv: !!cv, cvLink: !!b.cvLink }, visible: true });
 
   await Promise.all([
@@ -87,6 +115,16 @@ r.post('/apply', applyLimit, upload.single('cv'), async (req, res) => {
     ], b.email),
   ]);
   res.status(201).json({ ok: true, statusUrl: `/careers/applications/${token}` });
+});
+
+/** The signed-in account's applications (linked by account, or by its email for ones sent before sign-in was needed). */
+r.get('/mine', authenticate, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const apps = await accountApplications(req.user.id, req.user.email, 'id, role_id, role_title, stage, created_at, stage_changed_at, last_activity_at, token_version');
+  res.json({ applications: apps.map((a) => ({
+    id: a.id, roleId: a.role_id, roleTitle: a.role_title, stage: a.stage, stageLabel: STAGE_FOR_APPLICANT[a.stage as keyof typeof STAGE_FOR_APPLICANT]?.label ?? a.stage,
+    appliedAt: a.created_at, updatedAt: a.last_activity_at ?? a.stage_changed_at ?? a.created_at, statusUrl: `/careers/applications/${currentToken(a)}`,
+  })) });
 });
 
 /** Lost the link: new links for every application under this email. Same answer either way (no account probing). */

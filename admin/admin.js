@@ -902,6 +902,8 @@
 
   // ═════════ ID verification ═════════
   var REASON = { FACE_BORDERLINE: ['Close match', 'warn'], MANUAL_REQUEST: ['Asked for manual review', ''], FACE_MISMATCH: ['Face did not match', 'bad'], NIN_NOT_FOUND: ['NIN not found', 'bad'],
+    PROVIDER_REVIEW: ['ninja.ng asked for review', 'warn'], PROVIDER_UNKNOWN_OUTCOME: ['Unclear result', 'warn'], DETAILS_MISMATCH: ['Details did not match', 'bad'], NIN_SUSPENDED: ['NIN suspended', 'bad'],
+    UNDERAGE: ['Under 18', 'bad'], LIVENESS_FAILED: ['Liveness failed', 'bad'], LINK_EXPIRED: ['Link expired unused', 'grey'], REPLACED: ['Replaced by a new check', 'grey'], NIN_IN_USE: ['NIN on another account', 'warn'],
     REJECTED_BY_ADMIN: ['Rejected by admin', 'bad'], REVOKED: ['Revoked', 'bad'], SUPERSEDED: ['Superseded', 'grey'] };
   function reasonBadge(v) { var k = v.failure_reason || (v.nin_last3 === '---' && v.status === 'manual_review' ? 'MANUAL_REQUEST' : ''); var x = REASON[k]; return x ? badge(x[0], x[1]) : k ? badge(k.toLowerCase().replace(/_/g, ' '), 'grey') : ''; }
   var DOC = { nin_slip: 'NIN slip', national_id: 'National ID card', passport: 'International passport', drivers_licence: 'Driver’s licence', voters_card: 'Voter’s card', other: 'ID document' };
@@ -961,7 +963,7 @@
       };
       var nimcRows = e.nimcResponse ? flat(e.nimcResponse, '', []) : [];
       var nimcSection = e.nimcResponse
-        ? section('NIN verification response', '<p class="muted" style="margin:0">Everything the NIN check returned for this attempt (Bytid / NIMC). Pictures are shown with the evidence above.</p>' +
+        ? section('NIN verification response', '<p class="muted" style="margin:0">Everything the NIN check returned for this attempt (ninja.ng: outcome, face score and how each detail matched; ninja.ng never sends the NIN or the NIMC record back). Pictures are shown with the evidence above.</p>' +
             '<div style="max-height:460px;overflow:auto">' + kv(nimcRows.map(function (x) { return [x[0].replace(/_/g, ' '), x[1] == null || x[1] === '' ? '' : '<span style="word-break:break-word">' + esc(String(x[1])) + '</span>']; })) + '</div>' +
             '<details><summary class="faint" style="cursor:pointer">Raw JSON</summary><pre style="white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;font-size:12px">' + esc(JSON.stringify(e.nimcResponse, null, 2)) + '</pre></details>')
         : '';
@@ -976,7 +978,7 @@
           '<div class="row">' + matchBadge + reasonBadge(v) + statusBadge(v.status) + '</div>' +
           kv([['Face score', v.confidence != null ? Math.round(v.confidence) + '%' : '—'], ['NIN', '••••••••' + esc(v.nin_last3)], ['Date of birth', esc(u.date_of_birth ? day(u.date_of_birth) : '')],
             ['Phone', esc(u.phone || '') + (u.phone_verified ? ' ' + badge('verified', 'ok') : '')], ['Email', esc(u.email || '')], ['Role', label(u.role)], ['Joined', when(u.created_at)],
-            ['Their note', meta.note ? '“' + esc(meta.note) + '”' : ''], ['Bytid request', meta.request_id ? '<span class="faint">' + esc(meta.request_id) + '</span>' : ''],
+            ['Their note', meta.note ? '“' + esc(meta.note) + '”' : ''], ['Details they gave', esc([meta.typed_name, meta.typed_dob ? day(meta.typed_dob) : '', meta.typed_gender].filter(Boolean).join(' · '))], ['ninja.ng session', meta.session_id ? '<span class="faint">' + esc(meta.session_id) + (meta.outcome ? ' · ' + esc(meta.outcome) : '') + (meta.sandbox ? ' · sandbox' : '') + '</span>' : (meta.request_id ? '<span class="faint">' + esc(meta.request_id) + '</span>' : '')],
             ['Paid for this check', j.payment ? esc(naira(j.payment.amount_kobo)) + ' ' + statusBadge(j.payment.status) + ' <span class="faint">' + esc(j.payment.reference) + (j.payment.paid_at ? ' · ' + when(j.payment.paid_at) : '') + '</span>' : ''],
             ['Attempts used', esc(j.attempts.paid ? String(j.attempts.used) + ' (paid checks, no limit)' : j.attempts.used + ' of ' + j.attempts.max)], v.review_note ? ['Review note', esc(v.review_note)] : null, v.reviewed_at ? ['Reviewed', when(v.reviewed_at)] : null]) +
           '<div class="row"><a class="btn sm" href="#/users/' + esc(u.id) + '">Open account →</a></div>') +
@@ -3195,6 +3197,7 @@
       var applicant = section('Applicant', kv([
         ['Email', '<a href="mailto:' + esc(a.email) + '">' + esc(a.email) + '</a>'], ['Phone', a.phone ? '<a href="tel:' + esc(a.phone) + '">' + esc(a.phone) + '</a>' : ''],
         ['Location', esc(a.location || '')], ['Team interest', esc(a.team || '')],
+        ['RentCreeb account', a.user_id ? '<a href="#/users/' + esc(a.user_id) + '">Open account →</a>' : '<span class="faint">applied before sign-in was required</span>'],
         ['Profile', a.profile_url ? '<a target="_blank" rel="noopener noreferrer" href="' + safeUrl(a.profile_url) + '">' + esc(a.profile_url) + '</a>' : ''],
         ['CV', cv || '<span class="faint">None</span>'], ['Rating', rate], ['Tags', tagsHtml + ' <button class="btn sm" id="ca-tags">Edit</button>'],
       ]) + '<div class="stack" style="gap:4px"><b>Cover letter</b><div style="white-space:pre-wrap;line-height:1.55">' + esc(a.cover_letter || '—') + '</div></div>');
@@ -3423,7 +3426,7 @@
         card('API server', s.server, kv([['Environment', esc(s.server.env)], ['Node', esc(s.server.node)], ['Up for', esc(Math.round(s.server.uptimeSec / 60)) + ' min'], ['Memory', esc(s.server.memoryMb) + ' MB']])) +
         card('Database (Supabase)', s.database, s.database.latencyMs != null ? '<div class="faint">' + s.database.latencyMs + ' ms</div>' : '') +
         card('SMS (' + esc(s.sms.provider || '') + ')', s.sms, s.sms.balance != null ? kv([['Balance', bal(s.sms.balance)]]) : '') +
-        card('NIN checks (Bytid)', s.bytid, kv([['Key mode', esc(s.bytid.mode || '')], ['Balance', s.bytid.balance != null ? esc(s.bytid.balance) + ' ' + esc(s.bytid.currency || '') : '']])) +
+        card('NIN checks (ninja.ng)', s.ninja, kv([['Key mode', esc(s.ninja.mode || '')], ['Wallet', esc(s.ninja.balance || '')]])) +
         card('Payments (Paystack)', s.paystack, kv([['Key mode', esc(s.paystack.mode || '')], ['Balance', bal(s.paystack.balance)]])) +
         card('AI (listing review)', s.ai, kv([['Model', esc(s.ai && s.ai.model || '')]])) +
         card('Call relay (TURN)', s.turn, s.turn.relays != null ? '<div class="faint">' + s.turn.relays + ' relay addresses</div>' : '') +

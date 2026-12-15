@@ -1,20 +1,24 @@
 import { recordEvent } from './monitor';
-import { randomUUID } from 'crypto';
 import AfricasTalking from 'africastalking';
 import { env, isProd } from '../config/env';
 import { logger } from './logger';
 
 /**
- * SMS goes through SmartSMS Nigeria's JSON API (https://www.smartsms.ng/pages/json-api) when
- * SMARTSMS_USERNAME + SMARTSMS_API_KEY are set. Africa's Talking (AT_API_KEY) is used when SmartSMS isn't configured,
- * and as a fallback when a SmartSMS send fails (outage, blocked server, no credit), so one provider going down doesn't
- * stop sign-in codes. With neither, SMS is printed to the log in development.
+ * SMS goes through Sendchamp (https://sendchamp.readme.io/reference/send-sms-api) when SENDCHAMP_API_KEY is set.
+ * Africa's Talking (AT_API_KEY) is an optional fallback: used when Sendchamp isn't configured, or when a Sendchamp
+ * send fails (outage, low wallet), so one provider going down doesn't stop sign-in codes. With neither, SMS is
+ * printed to the log in development.
+ *
+ * Sendchamp: POST {base}/sms/send  Authorization: Bearer <public access key>
+ *   { to: ["2348012345678"], message, sender_name, route: "dnd" | "non_dnd" | "international" }
+ * The sender name must be approved in the Sendchamp dashboard ("Sendchamp" works by default). The "dnd" route also
+ * reaches numbers on the Do-Not-Disturb list, which matters for sign-in codes in Nigeria.
  */
-const SMARTSMS = 'https://www.smartsms.ng/api';
-const smartReady = () => !!(env.SMARTSMS_USERNAME && env.SMARTSMS_API_KEY);
+const sendchampReady = () => !!env.SENDCHAMP_API_KEY;
 const at = env.AT_API_KEY ? AfricasTalking({ apiKey: env.AT_API_KEY, username: env.AT_USERNAME }) : null;
+const scHeaders = () => ({ Authorization: `Bearer ${env.SENDCHAMP_API_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' });
 
-/** SmartSMS wants full international format without "+": 2348012345678. */
+/** Full international format without "+": 2348012345678. */
 export function toIntl(phone: string) {
   const d = phone.replace(/\D/g, '');
   if (/^2340\d{10}$/.test(d)) return '234' + d.slice(4); // "+234 0803…" typed with the trunk 0
@@ -24,19 +28,7 @@ export function toIntl(phone: string) {
   return d;
 }
 
-/** The host sits behind a bot check; if that page comes back instead of JSON, say so plainly in the logs. */
-async function readJson(res: Response) {
-  const text = await res.text();
-  try { return JSON.parse(text); } catch {
-    const blocked = /sgcaptcha|Robot Challenge/i.test(text) || res.status === 202;
-    logger.error({ status: res.status, blocked }, blocked
-      ? 'SmartSMS returned its bot-check page instead of the API: ask SmartSMS support to allowlist API calls from this server'
-      : 'SmartSMS returned a non-JSON response');
-    return null;
-  }
-}
-
-export type SmsResult = { ok: boolean; provider: 'smartsms' | 'africastalking' | 'none'; status?: string; detail?: unknown };
+export type SmsResult = { ok: boolean; provider: 'sendchamp' | 'africastalking' | 'none'; status?: string; detail?: unknown };
 
 async function sendViaAt(to: string, message: string): Promise<SmsResult> {
   const res = await at!.SMS.send({ to: [`+${toIntl(to)}`], message, ...(env.AT_SENDER_ID ? { from: env.AT_SENDER_ID } : {}) });
@@ -47,91 +39,85 @@ async function sendViaAt(to: string, message: string): Promise<SmsResult> {
   return { ok, provider: 'africastalking', status: rec?.status, detail: rec ? { cost: rec.cost } : undefined };
 }
 
-async function sendViaSmartSms(to: string, message: string): Promise<SmsResult> {
-  const msidn = toIntl(to);
-  const res = await fetch(`${SMARTSMS}/sendsms.json`, {
+async function sendViaSendchamp(to: string, message: string): Promise<SmsResult> {
+  const msisdn = toIntl(to);
+  const res = await fetch(`${env.SENDCHAMP_BASE_URL}/sms/send`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      SMS: {
-        auth: { username: env.SMARTSMS_USERNAME, apikey: env.SMARTSMS_API_KEY },
-        message: { sender: env.SMARTSMS_SENDER_ID, messagetext: message, flash: '0' },
-        recipients: { gsm: [{ msidn, msgid: randomUUID().replace(/-/g, '') }] },
-      },
-    }),
+    headers: scHeaders(),
+    body: JSON.stringify({ to: [msisdn], message, sender_name: env.SENDCHAMP_SENDER_NAME, route: env.SENDCHAMP_ROUTE }),
     signal: AbortSignal.timeout(20_000),
   });
-  const json = await readJson(res);
-  const r = json?.response ?? {};
-  if (r.status === 'SUCCESS') {
-    logger.info({ to: msidn.slice(-4), totalsent: r.totalsent, cost: r.cost }, 'sms sent (smartsms)');
-    return { ok: true, provider: 'smartsms', status: r.status, detail: { totalsent: r.totalsent, cost: r.cost } };
+  const json: any = await res.json().catch(() => null);
+  if (res.ok && json?.status === 'success') {
+    logger.info({ to: msisdn.slice(-4), id: json?.data?.id, status: json?.data?.status }, 'sms sent (sendchamp)');
+    return { ok: true, provider: 'sendchamp', status: json?.data?.status ?? 'processing', detail: { id: json?.data?.id } };
   }
-  if (json) logger.error({ status: r.status, to: msidn.slice(-4) }, r.status === 'INSUFFICIENT_CREDIT'
-    ? 'SmartSMS credit is too low: top up to resume SMS'
-    : 'SmartSMS did not send the message');
-  return { ok: false, provider: 'smartsms', status: json ? r.status ?? 'UNKNOWN' : 'NON_JSON_RESPONSE', detail: json ? undefined : { httpStatus: res.status } };
+  const why = json?.message ?? json?.errors ?? json?.error;
+  if (res.status === 401) logger.error({ why }, 'Sendchamp rejected SENDCHAMP_API_KEY: SMS will not send until it is fixed');
+  else if (res.status === 403) logger.error({ why }, 'Sendchamp wallet is too low (or the key lacks access): top up to resume SMS');
+  else logger.error({ status: res.status, why, to: msisdn.slice(-4), sender: env.SENDCHAMP_SENDER_NAME }, 'Sendchamp did not send the message');
+  return { ok: false, provider: 'sendchamp', status: res.status === 401 ? 'AUTH_FAILURE' : res.status === 403 ? 'INSUFFICIENT_FUNDS' : `HTTP_${res.status}`, detail: why };
 }
 
 /** Never throws: SMS problems are logged (and returned) but don't break the request that triggered them. */
 export async function sendSms(to: string, message: string): Promise<SmsResult> {
   try {
-    if (smartReady()) {
-      const first = await sendViaSmartSms(to, message).catch((err): SmsResult => ({ ok: false, provider: 'smartsms', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) }));
+    if (sendchampReady()) {
+      const first = await sendViaSendchamp(to, message).catch((err): SmsResult => ({ ok: false, provider: 'sendchamp', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) }));
       if (first.ok) return first;
       if (!at) { recordEvent('sms_failed'); return first; }
-      logger.warn({ status: first.status }, "SmartSMS failed: sending through Africa's Talking instead");
+      logger.warn({ status: first.status }, "Sendchamp failed: sending through Africa's Talking instead");
       recordEvent('sms_fallback_used');
       const second = await sendViaAt(to, message);
       if (!second.ok) recordEvent('sms_failed');
       return second;
     }
     if (at) { const r = await sendViaAt(to, message); if (!r.ok) recordEvent('sms_failed'); return r; }
-    if (isProd) logger.error('No SMS provider configured (set SMARTSMS_USERNAME and SMARTSMS_API_KEY); SMS not sent');
+    if (isProd) logger.error('No SMS provider configured (set SENDCHAMP_API_KEY); SMS not sent');
     else logger.info({ to, message }, '[DEV SMS]');
     return { ok: false, provider: 'none', status: 'NOT_CONFIGURED' };
   } catch (err) {
     logger.error({ err }, 'sms failed');
     recordEvent('sms_failed');
-    return { ok: false, provider: smartReady() ? 'smartsms' : at ? 'africastalking' : 'none', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) };
+    return { ok: false, provider: sendchampReady() ? 'sendchamp' : at ? 'africastalking' : 'none', status: 'EXCEPTION', detail: String((err as Error)?.message ?? err) };
   }
 }
+
+/** Whether any SMS provider is configured (campaigns, notifications). */
+export const smsEnabled = () => sendchampReady() || !!at;
 
 /** What's configured (no secrets): for the protected diagnostics route. */
 export function smsConfigSummary() {
   return {
-    provider: smartReady() ? 'smartsms' : at ? 'africastalking' : 'none', fallback: smartReady() && at ? 'africastalking' : null,
-    smartsmsUsernameSet: !!env.SMARTSMS_USERNAME, smartsmsApiKeySet: !!env.SMARTSMS_API_KEY, senderId: env.SMARTSMS_SENDER_ID,
+    provider: sendchampReady() ? 'sendchamp' : at ? 'africastalking' : 'none', fallback: sendchampReady() && at ? 'africastalking' : null,
+    sendchampKeySet: sendchampReady(), senderName: env.SENDCHAMP_SENDER_NAME, route: env.SENDCHAMP_ROUTE,
   };
 }
 
-export type SmsHealth = { ok: boolean; state: 'ok' | 'blocked' | 'auth_failure' | 'unreachable' | 'not_configured'; provider: string; balance?: unknown; detail?: string };
+export type SmsHealth = { ok: boolean; state: 'ok' | 'auth_failure' | 'unreachable' | 'not_configured'; provider: string; balance?: unknown; detail?: string };
 
-/** Free check against SmartSMS's balance endpoint: wrong key, blocked server (bot check) or credit. */
+/** Free check against Sendchamp's wallet balance endpoint: wrong key or low credit. */
 export async function smsHealth(): Promise<SmsHealth> {
-  if (!smartReady()) return at ? { ok: true, state: 'ok', provider: 'africastalking', detail: 'Africa’s Talking configured (not checked)' } : { ok: false, state: 'not_configured', provider: 'none' };
+  if (!sendchampReady()) return at ? { ok: true, state: 'ok', provider: 'africastalking', detail: 'Africa’s Talking configured (not checked)' } : { ok: false, state: 'not_configured', provider: 'none', detail: 'Set SENDCHAMP_API_KEY' };
   try {
-    const res = await fetch(`${SMARTSMS}/balance/${encodeURIComponent(env.SMARTSMS_USERNAME!)}/${encodeURIComponent(env.SMARTSMS_API_KEY!)}`,
-      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
-    const text = await res.text();
-    if (/sgcaptcha|Robot Challenge/i.test(text) || res.status === 202)
-      return { ok: false, state: 'blocked', provider: 'smartsms', detail: 'SmartSMS’s bot check is blocking this server. Ask SmartSMS support to allowlist API calls from it.' };
-    let body: any = text.trim();
-    try { body = JSON.parse(text); } catch { /* plain-text balance */ }
-    const status = body?.response?.status ?? (typeof body === 'string' && /AUTH_FAILURE/.test(body) ? 'AUTH_FAILURE' : undefined);
-    if (status === 'AUTH_FAILURE') return { ok: false, state: 'auth_failure', provider: 'smartsms', detail: 'Username or API key rejected' };
-    return { ok: true, state: 'ok', provider: 'smartsms', balance: body?.response?.balance ?? body?.balance ?? body };
-  } catch (err) { return { ok: false, state: 'unreachable', provider: 'smartsms', detail: String((err as Error)?.message ?? err) }; }
+    const res = await fetch(`${env.SENDCHAMP_BASE_URL}/wallet/wallet_balance`, { method: 'POST', headers: scHeaders(), signal: AbortSignal.timeout(15_000) });
+    const json: any = await res.json().catch(() => null);
+    if (res.status === 401) return { ok: false, state: 'auth_failure', provider: 'sendchamp', detail: 'API key rejected' };
+    if (!res.ok || json?.status !== 'success') return { ok: false, state: 'unreachable', provider: 'sendchamp', detail: json?.message ?? `HTTP ${res.status}` };
+    const d = json.data ?? {};
+    // Shown in the business currency (naira) when Sendchamp gives it, else in the wallet currency.
+    const balance = d.details?.business_amount != null ? `${d.details.business_currency ?? d.business_currency ?? ''} ${d.details.business_amount}`.trim() : `${d.currency ?? ''} ${d.available_balance ?? ''}`.trim();
+    return { ok: true, state: 'ok', provider: 'sendchamp', balance, detail: `Sender: ${env.SENDCHAMP_SENDER_NAME} · route: ${env.SENDCHAMP_ROUTE}` };
+  } catch (err) { return { ok: false, state: 'unreachable', provider: 'sendchamp', detail: String((err as Error)?.message ?? err) }; }
 }
 
-/** Startup self-check (free): shows a wrong key, a blocked server or low credit in the logs right away. */
+/** Startup self-check (free): shows a wrong key or low credit in the logs right away. */
 export async function checkSmsCredentials() {
   // The sandbox account accepts messages but never delivers them to real phones.
   if (at && isProd && env.AT_USERNAME === 'sandbox') logger.error("AT_USERNAME is 'sandbox': Africa's Talking will not deliver to real phones. Set your live username.");
-  if (!smartReady()) return;
+  if (!sendchampReady()) { if (isProd && !at) logger.error('SENDCHAMP_API_KEY is not set: no SMS will be sent'); return; }
   const h = await smsHealth();
-  if (h.state === 'blocked') logger.error('SmartSMS bot check blocked this server: ask SmartSMS support to allowlist API calls');
-  else if (h.state === 'auth_failure') logger.error('SmartSMS username/API key REJECTED: SMS will not send until they are fixed');
-  else if (h.state === 'unreachable') logger.warn({ detail: h.detail }, 'SmartSMS credential check could not reach SmartSMS');
-  else logger.info({ balance: h.balance, sender: env.SMARTSMS_SENDER_ID }, 'SmartSMS credentials OK');
+  if (h.state === 'auth_failure') logger.error('Sendchamp API key REJECTED: SMS will not send until SENDCHAMP_API_KEY is fixed');
+  else if (h.state === 'unreachable') logger.warn({ detail: h.detail }, 'Sendchamp credential check failed');
+  else logger.info({ balance: h.balance, sender: env.SENDCHAMP_SENDER_NAME, route: env.SENDCHAMP_ROUTE }, 'Sendchamp credentials OK');
 }

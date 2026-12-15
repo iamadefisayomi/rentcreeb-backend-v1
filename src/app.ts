@@ -28,6 +28,7 @@ import reportsRoutes from './routes/reports.routes';
 import chatRoutes from './routes/chat.routes';
 import callsRoutes from './routes/calls.routes';
 import paymentsRoutes, { webhookRouter } from './routes/payments.routes';
+import ninjaWebhook from './routes/ninjaWebhook.routes';
 import subscriptionsRoutes from './routes/subscriptions.routes';
 import walletRoutes from './routes/wallet.routes';
 import tenanciesRoutes from './routes/tenancies.routes';
@@ -119,6 +120,7 @@ export function createApp() {
   const general = rateLimit({ windowMs: 60_000, limit: generalLimit, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
   const strict = rateLimit({ windowMs: 15 * 60_000, limit: 60, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
 
+  app.use('/webhooks/ninja', ninjaWebhook); // NIN check results (ninja.ng Hosted KYC)
   app.use('/webhooks', webhookRouter);
   // Links inside emails (unsubscribe, tracking), the sign-up form and the Resend webhook. Own limits inside.
   app.use('/mail', mailRoutes);
