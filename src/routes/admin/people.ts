@@ -1,5 +1,6 @@
 import type { Request, Router } from 'express';
 import { z } from 'zod';
+import { priceOf } from '../../services/verificationPricing';
 import { env } from '../../config/env';
 import { anonClient, db, dbError, unwrapMaybe } from '../../lib/supabase';
 import { badRequest, conflict, notFound } from '../../lib/errors';
@@ -387,12 +388,12 @@ export function mountPeople(r: Router) {
     };
     if (v.selfie_path || v.document_path || nimcFiles.length || v.nimc_record) await audit(req, 'verification.view_evidence', 'verification', id, { userId: v.user_id });
     const used = (history ?? []).filter((h: any) => h.status === 'failed' && h.counts_as_attempt !== false).length;
-    // The payment for this check, when NIN checks are paid for (NIN_VERIFICATION_FEE, migration 035).
+    // The payment for this check, when NIN checks are paid for (ninja.ng price + RentCreeb fee, migration 035).
     const { data: payment } = v.payment_id
       ? await db.from('payments').select('reference, amount_kobo, status, channel, paid_at').eq('id', v.payment_id).maybeSingle()
       : { data: null };
     const { nin_hash: _h, selfie_path: _s, document_path: _d, nimc_files: _nf, nimc_record: _nr, ...safe } = v as any;
-    res.json({ verification: safe, user, history: history ?? [], evidence, payment, sameNinOtherAccounts: (dup as any).data ?? [], attempts: { used, max: env.NIN_MAX_ATTEMPTS, paid: env.NIN_VERIFICATION_FEE > 0 } });
+    res.json({ verification: safe, user, history: history ?? [], evidence, payment, sameNinOtherAccounts: (dup as any).data ?? [], attempts: { used, max: env.NIN_MAX_ATTEMPTS, paid: ((await priceOf('nin'))?.totalKobo ?? 0) > 0 } });
   });
 
   r.post('/verifications/:id/approve', async (req, res) => {

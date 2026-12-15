@@ -16,6 +16,9 @@ export const ADMIN_ROLES = ['admin', 'admin_manager'] as const;
 type Rule = [methods: string, path: RegExp];
 const ID = '[^/]+';
 const MANAGER_ALLOW: Rule[] = [
+  // Hiring (12-16, the owner's request): open roles and the whole application pipeline. Deleting an application stays full-admin.
+  ['GET POST PUT DELETE', /^\/careers(\/[^/]+)?$/],
+  ['GET PUT POST', /^\/career-applications(\/.*)?$/],
   // platform
   ['GET', /^\/overview$/],
   ['GET', /^\/search$/],

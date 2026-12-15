@@ -12,6 +12,7 @@ import { uploadToBunny } from '../lib/bunny';
 import { logger } from '../lib/logger';
 import { authenticate } from '../middleware/auth';
 import { assertNinAvailable } from '../services/ninClaim';
+import { priceOf } from '../services/verificationPricing';
 import { createPayment } from '../services/payments';
 
 const r = Router();
@@ -19,9 +20,14 @@ r.use(authenticate);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
 const hashNin = (nin: string) => createHash('sha256').update(nin + env.OTP_PEPPER).digest('hex');
 
-// ───────── Paid checks (NIN_VERIFICATION_FEE, migration 035) ─────────
-/** Price of one automatic check in kobo; 0 = checks are free (and capped by NIN_MAX_ATTEMPTS instead). */
-const feeKobo = () => Math.round(env.NIN_VERIFICATION_FEE * 100);
+// ───────── Paid checks (migration 035): ninja.ng's price + RentCreeb's fee (services/verificationPricing.ts) ─────────
+/** What the user pays for one NIN check, in kobo (ninja.ng's price + RentCreeb's fee). 0 = free. */
+const ninPrice = async () => {
+  const p = await priceOf('nin');
+  if (!p) throw new HttpError(503, 'NIN verification is not available right now. Request a manual review instead.', 'VERIFICATION_PROVIDER_ERROR');
+  return p;
+};
+const feeKobo = async () => (await ninPrice()).totalKobo;
 const paidChecksMissing = () => new HttpError(503, 'Paid verification is not set up yet. Request a manual review instead.', 'VERIFICATION_PROVIDER_ERROR');
 
 /** Paid-for checks the user has not used yet. */
@@ -90,7 +96,7 @@ async function keepForReview(userId: string, file: Express.Multer.File | undefin
 }
 
 r.get('/status', async (req, res) => {
-  const fee = feeKobo();
+  const fee = await feeKobo().catch(() => 0); // checks not offered: shown as free here, refused when started
   // Independent reads, side by side.
   const [used, { count: inReview }, paidChecks, open, { data: lastRow }] = await Promise.all([
     failedAttempts(req.user.id),
@@ -120,7 +126,7 @@ r.get('/status', async (req, res) => {
  * when an unused paid check is waiting, so nobody pays twice.
  */
 r.post('/nin/pay', async (req, res) => {
-  const fee = feeKobo();
+  const fee = await feeKobo();
   if (!fee) throw badRequest('NIN verification is free', 'NO_FEE');
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
   if (await unusedCredits(req.user.id)) return res.json({ alreadyPaid: true });
@@ -129,6 +135,17 @@ r.post('/nin/pay', async (req, res) => {
   const payment = await createPayment(req.user, 'nin_verification', fee, {}, { callbackUrl });
   res.status(201).json({ payment });
 });
+
+/**
+ * How the payment for a check splits: ninja.ng's price at the time and RentCreeb's fee (the rest of what was paid).
+ * Kept on the check for the admin ID page and accounting.
+ */
+async function splitFor(paymentId: string | null) {
+  if (!paymentId) return {};
+  const [{ data: pay }, price] = await Promise.all([db.from('payments').select('amount_kobo').eq('id', paymentId).maybeSingle(), priceOf('nin')]);
+  const paid = Number(pay?.amount_kobo ?? 0), provider = Math.min(paid, price?.providerKobo ?? 0);
+  return { price: { paid_kobo: paid, provider_kobo: provider, rentcreeb_kobo: paid - provider } };
+}
 
 /** The check the user has open on Ninja's page, if any (brought up to date first). */
 async function openCheck(userId: string): Promise<CheckRow | null> {
@@ -154,7 +171,7 @@ const view = (row: CheckRow & { failure_reason?: string | null }) => ({
  * (YYYY-MM-DD), gender. Returns { check: { id, url, … } }: open `url` (Ninja's page: NIN, selfie, liveness). Ninja
  * compares the selfie with the NIMC photo and the NIMC record with these details, then reports back (webhook
  * /webhooks/ninja, or GET /nin/checks/:id). An open check is returned again instead of starting (and paying for) another.
- * With NIN_VERIFICATION_FEE set, each check needs a paid check from POST /nin/pay (402 PAYMENT_REQUIRED otherwise);
+ * When checks cost something (ninja.ng's price + RentCreeb's fee), each needs a paid check from POST /nin/pay (402 PAYMENT_REQUIRED otherwise);
  * a link that expires unused gives it back (Ninja bills only once an ID is submitted).
  */
 r.post('/nin/start', async (req, res) => {
@@ -173,7 +190,7 @@ r.post('/nin/start', async (req, res) => {
   const open = await openCheck(req.user.id);
   if (open && open.nin_hash === ninHash && open.metadata?.link_url) return res.json({ check: view(open), resumed: true });
 
-  const fee = feeKobo();
+  const fee = await feeKobo();
   const used = await failedAttempts(req.user.id);
   if (!fee && used >= env.NIN_MAX_ATTEMPTS)
     throw new HttpError(429, 'Maximum attempts reached', 'VERIFICATION_LOCKED', { suggestions: ['fix_issue', 'contact_support', 'manual_verification'] });
@@ -195,7 +212,7 @@ r.post('/nin/start', async (req, res) => {
   try {
     row = await insertVerification({
       user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
-      metadata: { provider: 'ninja', typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
+      metadata: { provider: 'ninja', ...(await splitFor(paymentId)), typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
     });
   } catch (err: any) {
     await releaseCredit(paymentId);
@@ -211,7 +228,7 @@ r.post('/nin/start', async (req, res) => {
       customerRef: row.id, name: [typed.firstName, typed.lastName].join(' '), email: req.user.email ?? undefined,
       values: { first_name: typed.firstName, middle_name: typed.middleName, last_name: typed.lastName, date_of_birth: typed.dateOfBirth, gender: typed.gender },
     });
-    const metadata = { provider: 'ninja', session_id: link.id, link_url: link.url, expires_at: link.expiresAt, sandbox: link.sandbox || undefined,
+    const metadata = { provider: 'ninja', ...(await splitFor(paymentId)), session_id: link.id, link_url: link.url, expires_at: link.expiresAt, sandbox: link.sandbox || undefined,
       typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth };
     await db.from('verifications').update({ metadata }).eq('id', row.id);
     const fresh = (await loadCheck(row.id))!;
@@ -231,7 +248,7 @@ r.get('/nin/checks/:id', async (req, res) => {
   if (!row || row.user_id !== req.user.id) throw new HttpError(404, 'Check not found', 'NOT_FOUND');
   const fresh = await refreshCheck(row);
   const { data } = await db.from('verifications').select('failure_reason').eq('id', row.id).maybeSingle();
-  res.json({ check: view({ ...fresh, failure_reason: data?.failure_reason ?? null }), attemptsRemaining: feeKobo() ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - (await failedAttempts(req.user.id))), feeKobo: feeKobo() || undefined });
+  res.json({ check: view({ ...fresh, failure_reason: data?.failure_reason ?? null }), attemptsRemaining: (await feeKobo()) ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - (await failedAttempts(req.user.id))), feeKobo: (await feeKobo()) || undefined });
 });
 
 /** The old in-app selfie check (app versions before the ninja.ng switch). */

@@ -50,10 +50,9 @@ const schema = z.object({
   // How long a verification link stays open (1–720 hours).
   NINJA_LINK_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   NIN_MAX_ATTEMPTS: z.coerce.number().default(3),
-  // Price of one automatic NIN + selfie check, in naira, paid by the user through Paystack. 0 = free (the old behaviour,
-  // capped by NIN_MAX_ATTEMPTS). When set, every check is paid for and the attempt cap no longer applies; a failed check
-  // can be paid for again, or the user can request a (free) manual review. Needs migration 035.
-  NIN_VERIFICATION_FEE: z.coerce.number().min(0).default(0),
+  // RentCreeb's fee on every identity check, in naira, added to ninja.ng's price (services/verificationPricing.ts). Users
+  // pay the total through Paystack. The live values (ninja.ng's prices and this fee) are edited in Admin → Control centre.
+  VERIFICATION_MARKUP: z.coerce.number().min(0).default(500),
 
   PAYSTACK_SECRET_KEY: z.string().min(1),
   PAYSTACK_CALLBACK_URL: z.string().optional(),

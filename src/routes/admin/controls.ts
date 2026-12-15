@@ -4,6 +4,7 @@ import { badRequest } from '../../lib/errors';
 import { getSettings, setSetting, type SettingKey } from '../../services/settings';
 import { FEATURES, HIDEABLE_PAGES, featureState, hiddenSitePages, isFeatureKey } from '../../services/controls';
 import { audit } from './shared';
+import { CHECK_KINDS, forgetPricing, getPricing, isCheckKind } from '../../services/verificationPricing';
 
 /**
  * Control centre (dashboard → Platform → Control centre). Full admins only: not on the manager allow-list (access.ts).
@@ -11,6 +12,7 @@ import { audit } from './shared';
  *   PUT /controls/features        { key, state, message? }   switch one feature
  *   PUT /controls/app             app update rules and store links
  *   PUT /controls/website         website announcement, pages, popup, contact details, social links
+ *   GET/PUT /controls/verification-pricing   ninja.ng's price per check + RentCreeb's fee (users pay the sum)
  */
 const VERSION = z.string().trim().regex(/^\d+(\.\d+){0,2}$/, 'Use a version like 1.2.0').nullable();
 const URL_ = z.string().trim().url().refine((u) => /^https:\/\//.test(u), 'Links must start with https://').nullable();
@@ -45,6 +47,33 @@ export function mountControls(r: Router) {
       hiddenNow: hiddenSitePages(s.features, s.website),
       maintenance: s.maintenanceMode,
     });
+  });
+
+  r.get('/controls/verification-pricing', async (_req, res) => {
+    const p = await getPricing(true);
+    res.json({
+      markupKobo: p.markupKobo,
+      checks: (Object.keys(CHECK_KINDS) as (keyof typeof CHECK_KINDS)[]).map((k) => ({
+        kind: k, label: CHECK_KINDS[k].label, providerKobo: p.costs[k], totalKobo: p.costs[k] == null ? null : p.costs[k]! + p.markupKobo,
+        live: k === 'nin', // only NIN checks run through ninja.ng today; BVN and CAC use the same pricing when added
+      })),
+    });
+  });
+
+  // Naira in, kobo stored. A ninja.ng price of null = that check is not offered.
+  r.put('/controls/verification-pricing', async (req, res) => {
+    const naira = z.coerce.number().min(0).max(1_000_000);
+    const b = z.object({ markup: naira.optional(), costs: z.record(z.string(), naira.nullable()).optional() }).parse(req.body ?? {});
+    const cur = await getPricing(true);
+    const next = { markupKobo: b.markup != null ? Math.round(b.markup * 100) : cur.markupKobo, costs: { ...cur.costs } };
+    for (const [k, v] of Object.entries(b.costs ?? {})) {
+      if (!isCheckKind(k)) throw badRequest(`Unknown check: ${k}`);
+      next.costs[k] = v == null ? null : Math.round(v * 100);
+    }
+    await save('verification_pricing', next, req.user.id);
+    forgetPricing();
+    await audit(req, 'controls.verification_pricing', 'app_settings', 'verification_pricing', { before: cur, after: next });
+    res.json({ ok: true });
   });
 
   r.put('/controls/features', async (req, res) => {

@@ -13,7 +13,7 @@ export type Settings = {
   /** Control centre (services/controls.ts): feature switches, app update rules, website settings. */
   features: Features; appRelease: AppRelease; website: Website;
 };
-export type SettingKey = 'maintenance_mode' | 'maintenance_message' | 'banner' | 'listing_auto_approve' | 'features' | 'app_release' | 'website' | 'careers';
+export type SettingKey = 'maintenance_mode' | 'maintenance_message' | 'banner' | 'listing_auto_approve' | 'features' | 'app_release' | 'website' | 'careers' | 'verification_pricing';
 const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, any> : {});
 
 const DEFAULTS = (): Settings => ({
