@@ -1639,6 +1639,16 @@
           (j.bankAccount ? '<div class="faint">Payout account: ' + esc(j.bankAccount.bank_name || '') + ' · ' + esc(j.bankAccount.account_number) + ' · ' + esc(j.bankAccount.account_name) + '</div>' : '<div class="faint">No payout account</div>') +
           table(['When', 'Type', 'Amount', 'Description'], j.walletTransactions.slice(0, 8), function (t) { return '<tr><td class="num">' + when(t.created_at) + '</td><td>' + label(t.kind) + '</td><td class="num" style="color:var(' + (t.direction === 'credit' ? '--success' : '--danger') + ')">' + (t.direction === 'credit' ? '+' : '−') + naira(t.amount_kobo) + '</td><td class="faint">' + esc(t.description || '') + '</td></tr>'; }, 'No wallet activity')) +
           section('Identity verification', '<div class="row">' + (u.nin_verified ? badge('Verified', 'ok') : badge('Not verified', 'warn')) + '<span class="faint">Attempts used: ' + j.attempts.used + ' of ' + j.attempts.max + '</span></div>' +
+            (j.identityPhotos ? (function (ph) {
+              var tile = function (url, label) {
+                return '<figure style="margin:0;text-align:center">' + (url
+                  ? '<a href="' + esc(url) + '" target="_blank" rel="noopener"><img src="' + esc(url) + '" alt="' + esc(label) + '" style="width:132px;height:160px;object-fit:cover;border-radius:12px;border:1px solid #E4E8F5;background:#F5F7FF"></a>'
+                  : '<div style="width:132px;height:160px;border-radius:12px;border:1px dashed #CBD2EA;display:flex;align-items:center;justify-content:center;color:#A0A4C1;font-size:12px">Not kept</div>') +
+                  '<figcaption class="faint" style="margin-top:6px">' + esc(label) + '</figcaption></figure>';
+              };
+              return '<div class="row" style="gap:16px;align-items:flex-start;margin:12px 0">' + tile(ph.selfieUrl, 'Selfie') + tile(ph.ninPhotoUrl, 'NIN record photo') +
+                '<div class="faint" style="max-width:260px">From the ' + (ph.status === 'success' ? 'verified' : esc(ph.status)) + ' check of ' + when(ph.at) + '. <a href="#/verifications/' + esc(ph.verificationId) + '">Open the check</a>. Links expire after 10 minutes; reload to refresh.</div></div>';
+            })(j.identityPhotos) : '') +
             table(['Status', 'Reason', 'Score', 'When'], j.verifications, function (v) { return '<tr class="click" data-go="#/verifications/' + esc(v.id) + '"><td>' + statusBadge(v.status) + '</td><td>' + reasonBadge(v) + (v.hasSelfie || v.hasDocument ? ' 📎' : '') + '</td><td class="num">' + (v.confidence != null ? Math.round(v.confidence) + '%' : '—') + '</td><td class="num">' + when(v.created_at) + '</td></tr>'; }, 'No ID checks yet')) +
           (a ? section('Artisan profile', kv([['Status', statusBadge(a.review_status)], ['Skill', esc(a.skill_category || '')], ['Other skills', esc((a.additional_skills || []).join(', '))], ['Areas', esc((a.service_areas || []).join(', '))], a.review_note ? ['Last note', esc(a.review_note)] : null]) + '<a class="btn sm" href="#/artisans?tab=' + esc(a.review_status) + '">Open in Artisans →</a>') : '') + '</div></div>' +
         '<div class="grid cols-2">' +

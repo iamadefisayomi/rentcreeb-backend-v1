@@ -160,10 +160,19 @@ export function mountPeople(r: Router) {
     const { expo_push_token, privacy_prefs: _p, notification_prefs: _n, ...safe } = profile as any; // internal fields stay internal
     const au = authUser.data?.user as any;
     const failedCounting = (verifs.data ?? []).filter((v: any) => v.status === 'failed' && v.counts_as_attempt !== false).length;
+    // Identity photos from the latest check that has any (a verified one first): the selfie and the NIN record photo.
+    const withPhotos = (verifs.data ?? []).filter((v: any) => v.selfie_path || (Array.isArray(v.nimc_files) && v.nimc_files.length));
+    const pv: any = withPhotos.find((v: any) => v.status === 'success') ?? withPhotos[0];
+    const signP = (p?: string | null) => { if (!p) return null; try { return signPrivateUrl(p, 600); } catch { return null; } };
+    const identityPhotos = pv ? {
+      verificationId: pv.id, status: pv.status, at: pv.created_at, selfieUrl: signP(pv.selfie_path),
+      ninPhotoUrl: signP((pv.nimc_files ?? []).find((f: any) => /photo|image/i.test(String(f?.field)))?.path ?? pv.nimc_files?.[0]?.path),
+    } : null;
+    if (identityPhotos) await audit(req, 'verification.view_evidence', 'verification', pv.id, { userId: id, from: 'user_page' });
     res.json({
       user: safe, artisan: artisan.data ?? null,
       verifications: (verifs.data ?? []).map((v: any) => ({ ...v, nin_hash: undefined, hasSelfie: !!v.selfie_path, hasDocument: !!v.document_path || (Array.isArray(v.nimc_files) && v.nimc_files.length > 0), selfie_path: undefined, document_path: undefined, nimc_files: undefined, nimc_record: undefined })),
-      attempts: { used: failedCounting, max: env.NIN_MAX_ATTEMPTS },
+      attempts: { used: failedCounting, max: env.NIN_MAX_ATTEMPTS }, identityPhotos,
       auth: au ? { email: au.email, emailConfirmed: !!au.email_confirmed_at, lastSignInAt: au.last_sign_in_at, bannedUntil: au.banned_until ?? null, providers: au.app_metadata?.providers ?? [] } : null,
       presence: presenceOf(id), pushEnabled: !!expo_push_token,
       wallet: wallet.data ?? null, walletTransactions: walletTx.data ?? [], withdrawals: withdrawals.data ?? [],

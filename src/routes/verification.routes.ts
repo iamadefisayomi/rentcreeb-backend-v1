@@ -9,7 +9,7 @@ import { boolish } from '../lib/common';
 import { createKycLink } from '../lib/ninja';
 import { createLivenessSession, ninProvider, sealNin } from '../lib/bytid';
 import { FAILURE_TEXT, loadCheck, refreshCheck, releaseCreditFor, type CheckRow } from '../services/ninVerification';
-import { uploadToBunny } from '../lib/bunny';
+import { signPrivateUrl, uploadToBunny } from '../lib/bunny';
 import { logger } from '../lib/logger';
 import { authenticate } from '../middleware/auth';
 import { assertNinAvailable } from '../services/ninClaim';
@@ -329,6 +329,45 @@ r.get('/nin/checks/:id', async (req, res) => {
   const fresh = await refreshCheck(row);
   const { data } = await db.from('verifications').select('failure_reason').eq('id', row.id).maybeSingle();
   res.json({ check: view({ ...fresh, failure_reason: data?.failure_reason ?? null }), attemptsRemaining: (await feeKobo()) ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - (await failedAttempts(req.user.id))), feeKobo: (await feeKobo()) || undefined });
+});
+
+/**
+ * The selfie the app takes just before Bytid's face check (Bytid does not hand back its own capture). Stored privately on
+ * the check, kept with the NIN photo as the account's identity record. multipart: selfie (image). Only the check's
+ * owner, while it is open or within 2 hours of finishing, and only once.
+ */
+r.post('/nin/checks/:id/selfie', upload.single('selfie'), async (req, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) throw new HttpError(404, 'Check not found', 'NOT_FOUND');
+  const { data: v } = await db.from('verifications').select('id, user_id, status, selfie_path, created_at').eq('id', id.data).maybeSingle();
+  if (!v || v.user_id !== req.user.id) throw new HttpError(404, 'Check not found', 'NOT_FOUND');
+  if (v.selfie_path) return res.json({ saved: true, already: true });
+  if (v.status !== 'pending' && Date.now() - Date.parse(v.created_at) > 2 * 3600_000) throw conflict('This check is closed', 'CHECK_CLOSED');
+  const f = req.file;
+  if (!f || !IMAGE.test(f.mimetype) || f.size > 8 * 1024 * 1024) throw badRequest('Send a photo (JPEG, PNG or WEBP, under 8MB)', 'BAD_FILE');
+  const ext = /png/i.test(f.mimetype) ? 'png' : /webp/i.test(f.mimetype) ? 'webp' : 'jpg';
+  const { path } = await uploadToBunny(f.buffer, `verification/${req.user.id}`, `selfie-${v.id.slice(0, 8)}.${ext}`, true, f.mimetype);
+  await db.from('verifications').update({ selfie_path: path }).eq('id', v.id).is('selfie_path', null);
+  res.status(201).json({ saved: true });
+});
+
+/**
+ * The person's own identity photos from their verified check: the selfie they took and the photo on their NIN record.
+ * Short-lived private links (10 minutes). Nobody else sees these except admins.
+ */
+r.get('/photos', async (req, res) => {
+  const { data: rows } = await db.from('verifications').select('id, status, selfie_path, nimc_files, nin_last3, created_at, metadata')
+    .eq('user_id', req.user.id).in('status', ['success', 'manual_review']).order('created_at', { ascending: false }).limit(5);
+  const v: any = (rows ?? []).find((x: any) => x.status === 'success') ?? (rows ?? [])[0];
+  const sign = (p?: string | null) => { if (!p) return null; try { return signPrivateUrl(p, 600); } catch { return null; } };
+  const nimc = Array.isArray(v?.nimc_files) ? v.nimc_files.find((f: any) => /photo|image/i.test(String(f?.field))) ?? v.nimc_files[0] : null;
+  res.json({
+    photos: v ? {
+      status: v.status === 'success' ? 'verified' : 'in_review', verifiedAt: v.metadata?.completed_at ?? v.created_at, ninLast3: v.nin_last3,
+      name: v.metadata?.nimc_name ?? v.metadata?.typed_name ?? null,
+      selfieUrl: sign(v.selfie_path), ninPhotoUrl: sign(nimc?.path),
+    } : null,
+  });
 });
 
 /** The old in-app selfie check (app versions before the ninja.ng switch). */

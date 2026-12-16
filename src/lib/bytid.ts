@@ -81,6 +81,17 @@ export function splitImages(value: unknown): { clean: unknown; images: NimcImage
   return { clean: walk(value, '', ''), images };
 }
 
+/** The NIN is never stored readable: any id_number / nin / bvn in a saved response keeps only its last 3 digits. */
+export function maskIdNumbers(v: unknown): void {
+  if (Array.isArray(v)) { v.forEach(maskIdNumbers); return; }
+  if (!v || typeof v !== 'object') return;
+  const o = v as Record<string, unknown>;
+  for (const [k, x] of Object.entries(o)) {
+    if (typeof x === 'string' && /^(id_number|idnumber|nin|bvn)$/i.test(k) && /\d{6,}/.test(x)) o[k] = `********${x.replace(/\D/g, '').slice(-3)}`;
+    else maskIdNumbers(x);
+  }
+}
+
 // ───────── NIN face match ─────────
 export type FaceMatchResult = {
   /** verified = the NIN exists and was checked; not_found; failed = Bytid could not complete it. */
@@ -107,6 +118,7 @@ export async function ninFaceMatch(p: { nin: string; firstName?: string; lastNam
   const rec = d?.data ?? {};
   const fm = d?.face_match ?? {};
   const { clean, images } = splitImages(j);
+  maskIdNumbers(clean);
   return {
     status: d?.status === 'verified' ? 'verified' : d?.status === 'not_found' ? 'not_found' : 'failed',
     face: { status: String(fm.status ?? 'unavailable'), score: Number(fm.score ?? 0), liveness: fm.liveness, reason: fm.reason },
