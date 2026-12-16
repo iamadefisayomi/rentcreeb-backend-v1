@@ -1,6 +1,7 @@
 import { env } from '../config/env';
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
+import { bytidNinCostKobo, ninProvider } from '../lib/bytid';
 
 /**
  * What users pay for an identity check: ninja.ng's price for that check + RentCreeb's fee (₦500 by default).
@@ -12,14 +13,15 @@ import { logger } from '../lib/logger';
  * A check with no ninja.ng price set is not offered.
  */
 export const CHECK_KINDS = {
-  nin: { label: 'NIN (Hosted KYC: NIN, selfie and liveness)', defaultCostKobo: 30_000 },
+  // With Bytid (the default when its key is set) the NIN cost comes from Bytid's own price list: liveness + NIN face match.
+  nin: { label: 'NIN (NIN, liveness and face match)', defaultCostKobo: 30_000 },
   bvn: { label: 'BVN', defaultCostKobo: null },
   cac: { label: 'CAC (business registration)', defaultCostKobo: null },
 } as const;
 export type CheckKind = keyof typeof CHECK_KINDS;
 export const isCheckKind = (k: string): k is CheckKind => k in CHECK_KINDS;
 
-export type PricingSettings = { markupKobo: number; costs: Record<CheckKind, number | null> };
+export type PricingSettings = { markupKobo: number; costs: Record<CheckKind, number | null>; saved?: Partial<Record<CheckKind, boolean>> };
 export type Price = { kind: CheckKind; providerKobo: number; markupKobo: number; totalKobo: number };
 
 const defaults = (): PricingSettings => ({
@@ -39,7 +41,10 @@ export async function getPricing(fresh = false): Promise<PricingSettings> {
     const c = v.costs?.[k];
     if (c === null) value.costs[k] = null;
     else if (Number.isFinite(c)) value.costs[k] = Math.max(0, Math.round(c as number));
+    if (c !== undefined) (value.saved ??= {})[k] = true;
   }
+  // NIN through Bytid, with no price saved by an admin: Bytid's published price (₦200 if it can't be read).
+  if (ninProvider() === 'bytid' && !value.saved?.nin) value.costs.nin = (await bytidNinCostKobo()) ?? 20_000;
   cache = { at: Date.now(), value };
   return value;
 }

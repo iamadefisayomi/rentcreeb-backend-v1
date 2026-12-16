@@ -5,6 +5,7 @@ import { env } from './config/env';
 import { logger } from './lib/logger';
 import { startScheduler } from './jobs/scheduler';
 import { checkNinjaCredentials } from './lib/ninja';
+import { checkBytidCredentials, ninProvider } from './lib/bytid';
 import { checkSmsCredentials } from './lib/sms';
 import { warnIfNoTurn } from './routes/calls.routes';
 
@@ -26,7 +27,8 @@ const server = app.listen(PORT, HOST, () => {
   void checkSmsCredentials();
   warnIfNoTurn();
 
-  void checkNinjaCredentials().catch((err) => {
+  void checkBytidCredentials().catch((err) => logger.error({ err }, 'Bytid credential check failed'));
+  if (ninProvider() === 'ninja') void checkNinjaCredentials().catch((err) => {
     logger.error({ err }, 'Ninja credential check failed');
   });
 });

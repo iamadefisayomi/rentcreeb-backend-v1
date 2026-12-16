@@ -903,7 +903,7 @@
   // ═════════ ID verification ═════════
   var REASON = { FACE_BORDERLINE: ['Close match', 'warn'], MANUAL_REQUEST: ['Asked for manual review', ''], FACE_MISMATCH: ['Face did not match', 'bad'], NIN_NOT_FOUND: ['NIN not found', 'bad'],
     PROVIDER_REVIEW: ['ninja.ng asked for review', 'warn'], PROVIDER_UNKNOWN_OUTCOME: ['Unclear result', 'warn'], DETAILS_MISMATCH: ['Details did not match', 'bad'], NIN_SUSPENDED: ['NIN suspended', 'bad'],
-    UNDERAGE: ['Under 18', 'bad'], LIVENESS_FAILED: ['Liveness failed', 'bad'], LINK_EXPIRED: ['Link expired unused', 'grey'], REPLACED: ['Replaced by a new check', 'grey'], NIN_IN_USE: ['NIN on another account', 'warn'], POSSIBLE_DUPLICATE: ['Same person as another verified account?', 'warn'],
+    UNDERAGE: ['Under 18', 'bad'], PROVIDER_UNAVAILABLE: ['Automatic check could not finish', 'warn'], LIVENESS_FAILED: ['Liveness failed', 'bad'], LINK_EXPIRED: ['Link expired unused', 'grey'], REPLACED: ['Replaced by a new check', 'grey'], NIN_IN_USE: ['NIN on another account', 'warn'], POSSIBLE_DUPLICATE: ['Same person as another verified account?', 'warn'],
     REJECTED_BY_ADMIN: ['Rejected by admin', 'bad'], REVOKED: ['Revoked', 'bad'], SUPERSEDED: ['Superseded', 'grey'] };
   function reasonBadge(v) { var k = v.failure_reason || (v.nin_last3 === '---' && v.status === 'manual_review' ? 'MANUAL_REQUEST' : ''); var x = REASON[k]; return x ? badge(x[0], x[1]) : k ? badge(k.toLowerCase().replace(/_/g, ' '), 'grey') : ''; }
   var DOC = { nin_slip: 'NIN slip', national_id: 'National ID card', passport: 'International passport', drivers_licence: 'Driver’s licence', voters_card: 'Voter’s card', other: 'ID document' };
@@ -963,7 +963,7 @@
       };
       var nimcRows = e.nimcResponse ? flat(e.nimcResponse, '', []) : [];
       var nimcSection = e.nimcResponse
-        ? section('NIN verification response', '<p class="muted" style="margin:0">Everything the NIN check returned for this attempt (ninja.ng: outcome, face score and how each detail matched; ninja.ng never sends the NIN or the NIMC record back). Pictures are shown with the evidence above.</p>' +
+        ? section('NIN verification response', '<p class="muted" style="margin:0">Everything the NIN check returned for this attempt (' + (meta.provider === 'bytid' ? 'Bytid: the NIMC record, face match and liveness result; the NIMC photo is shown with the evidence above' : 'ninja.ng: outcome, face score and how each detail matched; ninja.ng never sends the NIN or the NIMC record back') + '). Pictures are shown with the evidence above.</p>' +
             '<div style="max-height:460px;overflow:auto">' + kv(nimcRows.map(function (x) { return [x[0].replace(/_/g, ' '), x[1] == null || x[1] === '' ? '' : '<span style="word-break:break-word">' + esc(String(x[1])) + '</span>']; })) + '</div>' +
             '<details><summary class="faint" style="cursor:pointer">Raw JSON</summary><pre style="white-space:pre-wrap;word-break:break-word;max-height:360px;overflow:auto;font-size:12px">' + esc(JSON.stringify(e.nimcResponse, null, 2)) + '</pre></details>')
         : '';
@@ -978,9 +978,9 @@
           '<div class="row">' + matchBadge + reasonBadge(v) + statusBadge(v.status) + '</div>' +
           kv([['Face score', v.confidence != null ? Math.round(v.confidence) + '%' : '—'], ['NIN', '••••••••' + esc(v.nin_last3)], ['Date of birth', esc(u.date_of_birth ? day(u.date_of_birth) : '')],
             ['Phone', esc(u.phone || '') + (u.phone_verified ? ' ' + badge('verified', 'ok') : '')], ['Email', esc(u.email || '')], ['Role', label(u.role)], ['Joined', when(u.created_at)],
-            ['Their note', meta.note ? '“' + esc(meta.note) + '”' : ''], ['Details they gave', esc([meta.typed_name, meta.typed_dob ? day(meta.typed_dob) : '', meta.typed_gender].filter(Boolean).join(' · '))], ['ninja.ng session', meta.session_id ? '<span class="faint">' + esc(meta.session_id) + (meta.outcome ? ' · ' + esc(meta.outcome) : '') + (meta.sandbox ? ' · sandbox' : '') + '</span>' : (meta.request_id ? '<span class="faint">' + esc(meta.request_id) + '</span>' : '')],
+            ['Their note', meta.note ? '“' + esc(meta.note) + '”' : ''], ['Details they gave', esc([meta.typed_name, meta.typed_dob ? day(meta.typed_dob) : '', meta.typed_gender].filter(Boolean).join(' · '))], [meta.provider === 'bytid' ? 'Bytid liveness' : 'ninja.ng session', meta.provider === 'bytid' ? esc([meta.liveness_status, meta.liveness_score != null ? 'score ' + meta.liveness_score : '', meta.face_match ? 'face ' + meta.face_match : '', meta.nimc_name ? 'NIMC name: ' + meta.nimc_name : ''].filter(Boolean).join(' · ')) : meta.session_id ? '<span class="faint">' + esc(meta.session_id) + (meta.outcome ? ' · ' + esc(meta.outcome) : '') + (meta.sandbox ? ' · sandbox' : '') + '</span>' : (meta.request_id ? '<span class="faint">' + esc(meta.request_id) + '</span>' : '')],
             ['Paid for this check', j.payment ? esc(naira(j.payment.amount_kobo)) + ' ' + statusBadge(j.payment.status) + ' <span class="faint">' + esc(j.payment.reference) + (j.payment.paid_at ? ' · ' + when(j.payment.paid_at) : '') + '</span>' : ''],
-            ['Split', meta.price ? esc(naira(meta.price.provider_kobo)) + ' ninja.ng + <b>' + esc(naira(meta.price.rentcreeb_kobo)) + ' RentCreeb</b>' : ''],
+            ['Split', meta.price ? esc(naira(meta.price.provider_kobo)) + (meta.provider === 'bytid' ? ' Bytid' : ' ninja.ng') + ' + <b>' + esc(naira(meta.price.rentcreeb_kobo)) + ' RentCreeb</b>' : ''],
             ['Attempts used', esc(j.attempts.paid ? String(j.attempts.used) + ' (paid checks, no limit)' : j.attempts.used + ' of ' + j.attempts.max)], v.review_note ? ['Review note', esc(v.review_note)] : null, v.reviewed_at ? ['Reviewed', when(v.reviewed_at)] : null]) +
           '<div class="row"><a class="btn sm" href="#/users/' + esc(u.id) + '">Open account →</a></div>') +
         section('Decision', open ? '<p class="muted" style="margin:0">Approve only if the selfie is clearly the same person as the ID photo, and the names agree.</p><div class="row"><button class="btn ok" id="v-ok">Approve: verify identity</button><button class="btn ghost-danger" id="v-no">Reject</button></div>'
@@ -3427,7 +3427,8 @@
         card('API server', s.server, kv([['Environment', esc(s.server.env)], ['Node', esc(s.server.node)], ['Up for', esc(Math.round(s.server.uptimeSec / 60)) + ' min'], ['Memory', esc(s.server.memoryMb) + ' MB']])) +
         card('Database (Supabase)', s.database, s.database.latencyMs != null ? '<div class="faint">' + s.database.latencyMs + ' ms</div>' : '') +
         card('SMS (' + esc(s.sms.provider || '') + ')', s.sms, s.sms.balance != null ? kv([['Balance', bal(s.sms.balance)]]) : '') +
-        card('NIN checks (ninja.ng)', s.ninja, kv([['Key mode', esc(s.ninja.mode || '')], ['Wallet', esc(s.ninja.balance || '')]])) +
+        (s.bytid ? card('NIN checks (Bytid)' + (s.ninProvider === 'bytid' ? '' : ': not in use'), s.bytid, kv([['Key mode', esc(s.bytid.mode || '')], ['Wallet', esc(s.bytid.balance || '')], ['', esc(s.bytid.detail || '')]])) : '') +
+        card('NIN checks (ninja.ng)' + (s.ninProvider === 'ninja' ? '' : ': not in use'), s.ninja, kv([['Key mode', esc(s.ninja.mode || '')], ['Wallet', esc(s.ninja.balance || '')]])) +
         card('Payments (Paystack)', s.paystack, kv([['Key mode', esc(s.paystack.mode || '')], ['Balance', bal(s.paystack.balance)]])) +
         card('AI (listing review)', s.ai, kv([['Model', esc(s.ai && s.ai.model || '')]])) +
         card('Call relay (TURN)', s.turn, s.turn.relays != null ? '<div class="faint">' + s.turn.relays + ' relay addresses</div>' : '') +
@@ -3546,16 +3547,17 @@
     api('/admin/controls/verification-pricing').then(function (p) {
       var n = function (k) { return k == null ? '<span class="faint">not offered</span>' : esc(naira(k)); };
       view(head + '<div class="stack">' +
-        '<div class="alert info">Users pay <b>ninja.ng\u2019s price + RentCreeb\u2019s fee</b> and only see the total. The whole payment goes to RentCreeb\u2019s Paystack balance; ninja.ng takes its price from the ninja.ng wallet, so keep that wallet topped up. ninja.ng does not share prices with us automatically: when it changes a price, update it here.</div>' +
-        section('Prices', table(['Check', 'ninja.ng price', 'RentCreeb fee', 'User pays', ''], p.checks, function (c) {
+        '<div class="alert info">Users pay <b>' + esc(p.provider || 'the provider') + '\u2019s price + RentCreeb\u2019s fee</b> and only see the total. The whole payment goes to RentCreeb\u2019s Paystack balance; ' + esc(p.provider || 'the provider') + ' takes its price from its own wallet, so keep that wallet topped up. ' +
+          (p.automatic ? 'The NIN price follows Bytid\u2019s price list automatically (liveness + NIN face match). Saving a NIN price here fixes it instead.' : 'When the provider changes a price, update it here.') + '</div>' +
+        section('Prices', table(['Check', esc(p.provider || 'Provider') + ' price', 'RentCreeb fee', 'User pays', ''], p.checks, function (c) {
           return '<tr>' + [esc(c.label), n(c.providerKobo), esc(naira(p.markupKobo)), c.totalKobo == null ? '<span class="faint">—</span>' : '<b>' + esc(naira(c.totalKobo)) + '</b>', c.live ? badge('In use', 'ok') : badge('Not built yet', 'grey')].map(function (x) { return '<td>' + x + '</td>'; }).join('') + '</tr>';
         }) + '<div class="row" style="justify-content:flex-end"><button class="btn primary" id="vp-edit">Edit prices</button></div>') +
-        '<p class="faint" style="margin:0">A check someone already paid for keeps its price. Each NIN check records how its payment split (ninja.ng / RentCreeb) on the ID verification page.</p></div>');
+        '<p class="faint" style="margin:0">A check someone already paid for keeps its price. Each NIN check records how its payment split (provider / RentCreeb) on the ID verification page.</p></div>');
       on('vp-edit', function () {
         var kobo = function (k) { return k == null ? '' : String(k / 100); };
-        form({ title: 'ID check pricing', body: 'Amounts in naira. Leave a ninja.ng price empty to stop offering that check.', fields: [
+        form({ title: 'ID check pricing', body: 'Amounts in naira. Leave a provider price empty to stop offering that check.', fields: [
           { name: 'markup', label: 'RentCreeb fee on every check (₦)', type: 'number', value: kobo(p.markupKobo), required: true }].concat(p.checks.map(function (c) {
-            return { name: 'cost_' + c.kind, label: 'ninja.ng price: ' + c.label + ' (₦)', type: 'number', value: kobo(c.providerKobo) };
+            return { name: 'cost_' + c.kind, label: (p.provider || 'Provider') + ' price: ' + c.label + ' (₦)', type: 'number', value: kobo(c.providerKobo) };
           })), confirm: 'Save prices' }).then(function (v) {
           if (!v) return;
           var costs = {}; p.checks.forEach(function (c) { var x = v['cost_' + c.kind]; costs[c.kind] = x === '' || x == null ? null : Number(x); });

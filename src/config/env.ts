@@ -40,6 +40,19 @@ const schema = z.object({
   AT_API_KEY: z.string().optional(),
   AT_SENDER_ID: z.string().optional(),
 
+  // Which service runs NIN checks: 'bytid' (default when BYTID_API_KEY is set: NIN typed in our app, liveness inside the
+  // app, NIN photo kept) or 'ninja' (ninja.ng Hosted KYC, below).
+  NIN_PROVIDER: z.enum(['bytid', 'ninja']).optional(),
+  // Bytid (lib/bytid.ts): liveness session + NIN face match. Key uvk_live_… (or uvk_test_… for the sandbox).
+  BYTID_API_KEY: z.string().optional(),
+  BYTID_BASE_URL: z.string().url().default('https://api.bytid.com/v1').transform((u) => u.replace(/\/+$/, '')),
+  // A face match Bytid calls "matched" with at least this score (0–100) passes on its own.
+  BYTID_MIN_CONFIDENCE: z.coerce.number().default(70),
+  // Below the pass mark but at least this (face or combined identity score): a person reviews it instead of a failure.
+  BYTID_REVIEW_SCORE: z.coerce.number().default(45),
+  // Combined identity score (face + typed name and date of birth vs the NIMC record, lib/identityMatch) that passes.
+  NIN_AUTO_APPROVE_SCORE: z.coerce.number().default(65),
+
   // NIN + selfie + liveness via ninja.ng Hosted KYC (lib/ninja.ts). Secret key sk_live_… (or sk_sandbox_… with the sandbox URL
   // https://api.sandbox.ninja.boucloud.io). The flow (vf_…) is created once in the Ninja dashboard; its webhook signing secret
   // is revealed in the flow editor. Without a key, NIN checks answer 503 and users can still ask for a manual review.

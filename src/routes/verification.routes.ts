@@ -7,6 +7,7 @@ import { db } from '../lib/supabase';
 import { badRequest, conflict, HttpError } from '../lib/errors';
 import { boolish } from '../lib/common';
 import { createKycLink } from '../lib/ninja';
+import { createLivenessSession, ninProvider, sealNin } from '../lib/bytid';
 import { FAILURE_TEXT, loadCheck, refreshCheck, releaseCreditFor, type CheckRow } from '../services/ninVerification';
 import { uploadToBunny } from '../lib/bunny';
 import { logger } from '../lib/logger';
@@ -119,6 +120,8 @@ r.get('/status', async (req, res) => {
     attemptsUsed: used, attemptsRemaining: fee ? null : Math.max(0, env.NIN_MAX_ATTEMPTS - used),
     // feeKobo 0 = free. paidChecks = checks paid for but not used yet (a check the provider couldn't run is given back).
     fee: { feeKobo: fee, paidChecks },
+    // 'bytid': the NIN is typed in the app and the liveness check runs inside it. 'ninja': ninja.ng's page.
+    provider: ninProvider(),
     // A check started on ninja.ng and not finished yet: resume it with check.url, or poll GET /nin/checks/:id.
     pending: open ? view(open) : null,
     // The latest finished check, so a page can say why it did not pass.
@@ -169,7 +172,12 @@ const view = (row: CheckRow & { failure_reason?: string | null }) => ({
   ninLast3: row.nin_last3, url: row.status === 'pending' ? row.metadata?.link_url ?? null : null, expiresAt: row.metadata?.expires_at ?? null,
   reason: row.failure_reason ?? null, message: row.failure_reason ? FAILURE_TEXT[row.failure_reason] ?? null : null,
   sandbox: !!row.metadata?.sandbox,
+  // 'bytid': show `url` inside the app (liveness only; the NIN was typed in the app). 'ninja': ninja.ng's page.
+  provider: row.metadata?.provider === 'bytid' ? 'bytid' : 'ninja',
 });
+
+/** Where the website sends people back after Bytid's liveness page: only RentCreeb's own sites. */
+const RETURN_HOSTS = /^https:\/\/(www\.)?rentcreeb\.com\/|^http:\/\/localhost:3000\//;
 
 /**
  * Start a NIN check on ninja.ng Hosted KYC. JSON (or form): consent, firstName, middleName?, lastName, dateOfBirth
@@ -192,6 +200,7 @@ r.post('/nin/start', async (req, res) => {
   }).parse(req.body ?? {});
   if (!consent) throw badRequest('Consent is required', 'CONSENT_REQUIRED');
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
+  if (ninProvider() === 'bytid') return startBytid(req, res, nin, typed);
 
   // Without the NIN (Ninja never gives it back), the record and duplicate checks use who the person is: the name and
   // date of birth Ninja matched against NIMC (identity_key). A second account with the same identity goes to review.
@@ -252,6 +261,65 @@ r.post('/nin/start', async (req, res) => {
     throw err;
   }
 });
+
+/**
+ * Bytid: the NIN is typed once, in our app or website. It is checked against other verified accounts straight away, kept
+ * encrypted on the open check until the face match, then wiped. Returns { check } with `url`: Bytid's liveness page,
+ * shown inside the app (or opened by the website, which comes back to `returnUrl`). When the person finishes, poll
+ * GET /nin/checks/:id: it runs the NIN face match and answers with the result.
+ */
+async function startBytid(req: any, res: any, nin: string | undefined, typed: { firstName: string; middleName?: string; lastName: string; dateOfBirth: string; gender?: string }) {
+  if (!nin) throw badRequest('Enter your 11-digit NIN', 'NIN_REQUIRED');
+  const { returnUrl } = z.object({ returnUrl: z.string().url().optional() }).parse(req.body ?? {});
+  const redirectUrl = returnUrl && RETURN_HOSTS.test(returnUrl) ? returnUrl : undefined;
+  const ninHash = hashNin(nin);
+  const open = await openCheck(req.user.id);
+  // Same NIN, still open: carry on with it (a fresh liveness page if the old one ran out; no second payment).
+  if (open && open.metadata?.provider === 'bytid' && open.nin_hash === ninHash && open.metadata?.link_url) {
+    const exp = open.metadata?.expires_at ? Date.parse(open.metadata.expires_at) : 0;
+    if (exp - Date.now() > 3 * 60_000) return res.json({ check: view(open), resumed: true });
+  }
+
+  const fee = await feeKobo();
+  const used = await failedAttempts(req.user.id);
+  if (!fee && used >= env.NIN_MAX_ATTEMPTS)
+    throw new HttpError(429, 'Maximum attempts reached', 'VERIFICATION_LOCKED', { suggestions: ['fix_issue', 'contact_support', 'manual_verification'] });
+  await assertNinAvailable(ninHash, req.user.id);
+  if (open) {
+    // A different NIN (or a liveness page about to run out): close the old check; its paid check is reused below.
+    await db.from('verifications').update({ status: 'failed', failure_reason: 'REPLACED', counts_as_attempt: false, metadata: { ...open.metadata, link_url: undefined, nin_enc: undefined } })
+      .eq('id', open.id).eq('status', 'pending');
+    await releaseCreditFor(open.payment_id);
+  }
+
+  const paymentId = fee ? await claimCredit(req.user.id) : null;
+  if (fee && !paymentId)
+    throw new HttpError(402, `Pay ₦${(fee / 100).toLocaleString('en-NG')} to run your NIN check`, 'PAYMENT_REQUIRED', { feeKobo: fee });
+
+  const typedMeta = { typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_first: typed.firstName,
+    typed_middle: typed.middleName, typed_last: typed.lastName, typed_gender: typed.gender, typed_dob: typed.dateOfBirth };
+  let row: { id: string };
+  try {
+    row = await insertVerification({
+      user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
+      metadata: { provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta },
+    });
+  } catch (err: any) {
+    await releaseCredit(paymentId);
+    if (/verifications_status_check|check constraint/i.test(err?.message ?? '')) throw new HttpError(503, 'Identity verification is being updated. Please try again shortly, or request a manual review.', 'MIGRATION_REQUIRED');
+    throw err;
+  }
+  try {
+    const live = await createLivenessSession(row.id, redirectUrl ? `${redirectUrl}${redirectUrl.includes('?') ? '&' : '?'}check=${row.id}` : undefined);
+    await db.from('verifications').update({ metadata: { provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta,
+      liveness_id: live.id, link_url: live.url, expires_at: live.expiresAt, nin_enc: sealNin(nin) } }).eq('id', row.id);
+    res.status(201).json({ check: view((await loadCheck(row.id))!) });
+  } catch (err) {
+    await db.from('verifications').delete().eq('id', row.id).eq('status', 'pending');
+    await releaseCredit(paymentId);
+    throw err;
+  }
+}
 
 /** One of the user's checks, refreshed from Ninja while pending. Poll this after the user comes back from Ninja's page. */
 r.get('/nin/checks/:id', async (req, res) => {

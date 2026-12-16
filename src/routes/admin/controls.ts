@@ -1,4 +1,5 @@
 import type { Router } from 'express';
+import { ninProvider } from '../../lib/bytid';
 import { z } from 'zod';
 import { badRequest } from '../../lib/errors';
 import { getSettings, setSetting, type SettingKey } from '../../services/settings';
@@ -51,8 +52,11 @@ export function mountControls(r: Router) {
 
   r.get('/controls/verification-pricing', async (_req, res) => {
     const p = await getPricing(true);
+    const provider = ninProvider();
     res.json({
-      markupKobo: p.markupKobo,
+      markupKobo: p.markupKobo, provider: provider === 'bytid' ? 'Bytid' : 'ninja.ng',
+      // With Bytid, an unsaved NIN price follows Bytid's own price list automatically.
+      automatic: provider === 'bytid' && !p.saved?.nin,
       checks: (Object.keys(CHECK_KINDS) as (keyof typeof CHECK_KINDS)[]).map((k) => ({
         kind: k, label: CHECK_KINDS[k].label, providerKobo: p.costs[k], totalKobo: p.costs[k] == null ? null : p.costs[k]! + p.markupKobo,
         live: k === 'nin', // only NIN checks run through ninja.ng today; BVN and CAC use the same pricing when added
