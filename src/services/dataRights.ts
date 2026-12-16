@@ -8,7 +8,7 @@ import { layout } from './mailing';
 /**
  * Data subject rights under the Nigeria Data Protection Act 2023 (sections 34–38): access and portability (a full copy
  * of a person's data in a machine-readable file) and erasure (what account deletion removes beyond the profile).
- * docs/compliance/NDPA-2023.md lists what is kept after deletion and why.
+^ * app docs/compliance/NDPA-2023.md lists what is kept after deletion and why.
  */
 
 /** Version of the Terms and Privacy Policy a person accepts at sign-up (recorded with the date). */
@@ -46,7 +46,7 @@ export async function exportUserData(uid: string) {
   const { data: auth } = await db.auth.admin.getUserById(uid);
   const out: Record<string, unknown[]> = {};
   await Promise.all(Object.entries(SUBJECT_TABLES).map(async ([table, cols]) => {
-    const q = db.from(table).select('*').limit(5000);
+    const q: any = (db as any).from(table).select('*').limit(5000);
     const { data, error } = await (cols.length === 1 ? q.eq(cols[0], uid) : q.or(cols.map((c) => `${c}.eq.${uid}`).join(',')));
     if (error) return; // table not created on this database yet
     if (data?.length) out[table] = data.map(strip);

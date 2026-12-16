@@ -2764,27 +2764,134 @@
 
   // ═════════ App activity ═════════
   /** Read-only lists of app activity without a page of their own: shortlet bookings, bill payments, leases, screening, roommates, invoices. */
+  var ACT_KINDS = [['live', 'Live'], ['shortlets', 'Shortlet bookings'], ['utilities', 'Bill payments'], ['leases', 'Lease agreements'], ['screening', 'Tenant screening'], ['roommates', 'Roommate requests'], ['job_invoices', 'Artisan invoices'], ['business_docs', 'Quotes & invoices']];
+  /**
+   * App activity. "Live" streams what people do across the app as it happens (GET /admin/live?activity=1: one shared
+   * server watcher, server-sent events). The other tabs are read-only lists that refresh themselves when a new row of
+   * their kind arrives. New items are added to the page one by one (no full re-render); the stream closes a minute
+   * after the tab is hidden and resumes, with recent history, when you come back.
+   */
   PAGES.activity = function (r) {
-    var kind = r.q.kind || 'shortlets'; var page = Number(r.q.page || 1);
-    shell('activity', 'App activity', 'What people are doing in the app in areas without their own admin page. Read-only; open a person to act on their account.');
-    return api('/admin/activity' + qs({ kind: kind, status: r.q.status, page: page })).then(function (j) {
-      var head = tabs((j.kinds || []).map(function (k) { return [k.key, k.label]; }), kind, function (t) { return '/activity?kind=' + t; });
-      var cell = function (c, v) {
-        if (v == null || v === '') return '<span class="faint">—</span>';
-        if (c.type === 'user') return '<a href="#/users/' + esc(v.id) + '">' + esc(v.name || 'User') + '</a>';
-        if (c.type === 'money') return naira(v);
-        if (c.type === 'date') return '<span class="num">' + ago(v) + '</span>';
-        if (c.type === 'status') return '<a href="#/activity' + qs({ kind: kind, status: v }) + '">' + statusBadge(v) + '</a>';
-        return esc(String(v));
+    var kind = r.q.kind || 'live'; var page = Number(r.q.page || 1);
+    shell('activity', 'App activity', kind === 'live' ? 'Everything happening in the app, live: sign-ups, payments, listings, bookings, ID checks, support and more.' : 'What people are doing in the app in areas without their own admin page. Read-only; open a person to act on their account. Updates live.');
+    var head = tabs(ACT_KINDS.map(function (k) { return k[0] === 'live' ? ['live', '● Live'] : k; }), kind, function (t) { return '/activity?kind=' + t; });
+    var onItems = null; // what the current tab does with new activity
+    var hiddenTimer = null;
+    var open = function () {
+      if (pageStream) return;
+      pageStream = liveStream({ activity: '1' }, function (type, e) { if (onItems && (type === 'history' || type === 'activity')) onItems(e.items || [], type === 'history', e.kinds); }, function (on) {
+        var d = $('#live-state'); if (d) { d.className = 'live-state ' + (on ? 'on' : 'off'); d.lastChild.textContent = on ? 'Live' : 'Reconnecting…'; }
+      });
+    };
+    var closeStream = function () { if (pageStream) { pageStream.close(); pageStream = null; } };
+    var vis = function () {
+      if (!document.getElementById('view') || location.hash.indexOf('#/activity') !== 0) { document.removeEventListener('visibilitychange', vis); return; }
+      clearTimeout(hiddenTimer);
+      if (document.visibilityState === 'hidden') hiddenTimer = setTimeout(function () { closeStream(); var d = $('#live-state'); if (d) { d.className = 'live-state off'; d.lastChild.textContent = 'Paused'; } }, 60000);
+      else open();
+    };
+    document.addEventListener('visibilitychange', vis);
+    pageLeave = function () { clearTimeout(hiddenTimer); document.removeEventListener('visibilitychange', vis); };
+
+    if (kind === 'live') return liveFeed(head, function (fn) { onItems = fn; open(); });
+
+    var cell = function (c, v) {
+      if (v == null || v === '') return '<span class="faint">—</span>';
+      if (c.type === 'user') return '<a href="#/users/' + esc(v.id) + '">' + esc(v.name || 'User') + '</a>';
+      if (c.type === 'money') return naira(v);
+      if (c.type === 'date') return '<span class="num" data-ago="' + esc(v) + '">' + ago(v) + '</span>';
+      if (c.type === 'status') return '<a href="#/activity' + qs({ kind: kind, status: v }) + '">' + statusBadge(v) + '</a>';
+      return esc(String(v));
+    };
+    var seen = null;
+    var load = function (quiet) {
+      return api('/admin/activity' + qs({ kind: kind, status: r.q.status, page: page })).then(function (j) {
+        var ids = (j.rows || []).map(function (x) { return x.id; });
+        var fresh = seen ? ids.filter(function (id) { return seen.indexOf(id) < 0; }) : [];
+        seen = ids;
+        var y = window.scrollY;
+        view(head + '<div class="row between" style="margin:-4px 0 10px"><span id="live-state" class="live-state"><i></i>Connecting…</span><span class="faint" id="live-note"></span></div>' + (j.unavailable ? '<div class="card empty">' + esc(j.unavailable) + '</div>' :
+          (r.q.status ? '<p>Showing status <b>' + esc(r.q.status.replace(/_/g, ' ')) + '</b> · <a href="#/activity?kind=' + esc(kind) + '">Show all</a></p>' : '') +
+          section(j.total + ' record' + (j.total === 1 ? '' : 's'), table((j.cols || []).map(function (c) { return c.label; }), j.rows || [], function (x) {
+            return '<tr' + (fresh.indexOf(x.id) >= 0 ? ' class="flash"' : '') + '>' + (j.cols || []).map(function (c) { return '<td>' + cell(c, x[c.key]) + '</td>'; }).join('') + '</tr>';
+          }, 'Nothing yet.')) +
+          '<div class="row" style="justify-content:center;gap:8px">' + (page > 1 ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page - 1 }) + '">Previous</a>' : '') + (page * (j.per || 50) < j.total ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page + 1 }) + '">Next</a>' : '') + '</div>'));
+        if (quiet) window.scrollTo(0, y);
+        if (pageStream) { var d = $('#live-state'); if (d) { d.className = 'live-state on'; d.lastChild.textContent = 'Live'; } }
+        if (fresh.length) { var n = $('#live-note'); if (n) n.textContent = fresh.length + ' new just now'; }
+      });
+    };
+    var soon = null;
+    return load(false).then(function () {
+      // Only page 1 of an unfiltered list changes when something new happens.
+      onItems = function (items, history) {
+        if (history || page !== 1) return;
+        if (!items.some(function (i) { return i.kind === kind; })) return;
+        clearTimeout(soon); soon = setTimeout(function () { load(true).catch(function () {}); }, 600);
       };
-      view(head + (j.unavailable ? '<div class="card empty">' + esc(j.unavailable) + '</div>' :
-        (r.q.status ? '<p>Showing status <b>' + esc(r.q.status.replace(/_/g, ' ')) + '</b> · <a href="#/activity?kind=' + esc(kind) + '">Show all</a></p>' : '') +
-        section(j.total + ' record' + (j.total === 1 ? '' : 's'), table((j.cols || []).map(function (c) { return c.label; }), j.rows || [], function (x) {
-          return '<tr>' + (j.cols || []).map(function (c) { return '<td>' + cell(c, x[c.key]) + '</td>'; }).join('') + '</tr>';
-        }, 'Nothing yet.')) +
-        '<div class="row" style="justify-content:center;gap:8px">' + (page > 1 ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page - 1 }) + '">Previous</a>' : '') + (page * (j.per || 50) < j.total ? '<a class="btn sm" href="#/activity' + qs({ kind: kind, status: r.q.status, page: page + 1 }) + '">Next</a>' : '') + '</div>'));
+      open();
     }).catch(fail);
   };
+
+  function liveFeed(head, subscribe) {
+    var MAX = 200; var filter = 'all'; var paused = false; var held = []; var count = 0; var known = {};
+    view(head +
+      '<div class="card live-card">' +
+      '<div class="live-bar"><span id="live-state" class="live-state"><i></i>Connecting…</span>' +
+      '<span class="faint" id="live-count"></span><span style="flex:1"></span>' +
+      '<select class="input sm" id="live-filter" aria-label="Show"><option value="all">Everything</option></select>' +
+      '<button class="btn sm" id="live-pause" type="button">Pause</button></div>' +
+      '<div id="live-held" class="live-held" hidden></div>' +
+      '<ul class="live-feed" id="live-feed"><li class="empty">Waiting for activity…</li></ul></div>');
+    var feed = $('#live-feed');
+    var row = function (i) {
+      var who = i.who ? '<a href="#/users/' + esc(i.who.id) + '">' + esc(i.who.name) + '</a>' : '<span class="faint">Someone</span>';
+      return '<li class="live-item k-' + esc(i.kind) + '" data-kind="' + esc(i.kind) + '"' + (filter !== 'all' && filter !== i.kind ? ' hidden' : '') + '>' +
+        '<span class="live-dot"></span><div class="live-main"><div>' + who + ' <span class="live-text">' + esc(i.text) + '</span></div>' +
+        '<div class="live-meta">' + badge(i.label) + (i.status ? ' ' + statusBadge(i.status) : '') + (i.amountKobo ? ' <b class="num">' + naira(i.amountKobo) + '</b>' : '') + ' · <span class="num" data-ago="' + esc(i.at) + '">' + ago(i.at) + '</span></div></div>' +
+        (i.link ? '<a class="btn sm ghost" href="' + esc(i.link) + '">Open</a>' : '') + '</li>';
+    };
+    var add = function (items, animate) {
+      items = items.filter(function (i) { var k = i.kind + ':' + i.id; if (known[k]) return false; known[k] = 1; return true; });
+      if (!items.length) return;
+      var empty = feed.querySelector('.empty'); if (empty) empty.remove();
+      // Oldest first, each inserted at the top, so the newest ends up first.
+      var html = items.slice().sort(function (a, b) { return String(a.at).localeCompare(String(b.at)); }).map(row).reverse().join('');
+      feed.insertAdjacentHTML('afterbegin', html);
+      if (animate) for (var n = 0, el = feed.firstElementChild; n < items.length && el; n++, el = el.nextElementSibling) el.classList.add('flash');
+      while (feed.children.length > MAX) feed.lastElementChild.remove();
+      count += animate ? items.length : 0;
+      var c = $('#live-count'); if (c && count) c.textContent = count + ' new since you opened this';
+    };
+    var showHeld = function () {
+      var h = $('#live-held'); if (!h) return;
+      h.hidden = !held.length; h.innerHTML = held.length ? '<button class="btn sm" type="button">Show ' + held.length + ' new</button>' : '';
+      if (held.length) h.firstChild.onclick = function () { var x = held; held = []; showHeld(); add(x, true); };
+    };
+    $('#live-pause').onclick = function () {
+      paused = !paused; this.textContent = paused ? 'Resume' : 'Pause';
+      if (!paused && held.length) { var x = held; held = []; add(x, true); } showHeld();
+    };
+    $('#live-filter').onchange = function () {
+      filter = this.value;
+      Array.prototype.forEach.call(feed.querySelectorAll('.live-item'), function (li) { li.hidden = filter !== 'all' && li.getAttribute('data-kind') !== filter; });
+    };
+    // Relative times stay right without re-rendering anything else.
+    pageTimer = setInterval(function () {
+      if (document.visibilityState !== 'visible') return;
+      Array.prototype.forEach.call(document.querySelectorAll('#view [data-ago]'), function (el) { el.textContent = ago(el.getAttribute('data-ago')); });
+    }, 30000);
+    subscribe(function (items, history, kinds) {
+      if (history && kinds) {
+        var sel = $('#live-filter'); if (sel && sel.options.length < 2) sel.insertAdjacentHTML('beforeend', kinds.map(function (k) { return '<option value="' + esc(k.key) + '">' + esc(k.label) + '</option>'; }).join(''));
+      }
+      if (history) { add(items, false); if (!feed.children.length || feed.querySelector('.empty')) feed.innerHTML = '<li class="empty">No activity yet. New activity appears here as it happens.</li>'; return; }
+      // Scrolled down or paused: hold new items behind a button instead of moving the page under you.
+      if (paused || window.scrollY > 240) { held = items.concat(held).slice(0, MAX); showHeld(); return; }
+      add(items, true);
+    });
+    return Promise.resolve();
+  }
 
   // ═════════ Maintenance tickets ═════════
   /** Tenants' repair requests (MR-… ticket numbers): watch response times, step in when a landlord doesn't act. */

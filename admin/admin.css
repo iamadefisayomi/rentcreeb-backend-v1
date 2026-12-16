@@ -937,3 +937,28 @@ tr.click:hover td:first-child { box-shadow: none; }
   .ph-stats > div:nth-child(even) { border-left: 1px solid var(--border); }
 }
 @media (min-width: 641px) { .ph-main, .ph-actions { padding-top: 56px; } .ph-body { align-items: flex-start; } }
+
+/* ── App activity: live feed ── */
+.live-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--soft)}
+.live-state i{width:8px;height:8px;border-radius:50%;background:var(--border-strong)}
+.live-state.on{color:var(--success)}.live-state.on i{background:var(--success);box-shadow:0 0 0 0 var(--success);animation:livePulse 2s infinite}
+.live-state.off{color:var(--warn)}.live-state.off i{background:var(--warn)}
+@keyframes livePulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.45)}70%{box-shadow:0 0 0 8px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+.live-card{padding:0;overflow:hidden}
+.live-bar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--card);z-index:2}
+.live-held{padding:8px 16px;border-bottom:1px solid var(--border);background:var(--primary-tint);text-align:center}
+.live-feed{list-style:none;margin:0;padding:0;contain:content}
+.live-feed>.empty{padding:28px 16px}
+.live-item{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border);content-visibility:auto;contain-intrinsic-size:auto 58px}
+.live-item:last-child{border-bottom:0}
+.live-item[hidden]{display:none}
+.live-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;font-size:13px}
+.live-main>div:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-text{color:var(--text)}
+.live-meta{font-size:11.5px;color:var(--soft);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.live-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--primary)}
+.k-signup .live-dot{background:var(--violet)}.k-payment .live-dot,.k-utilities .live-dot,.k-job_invoices .live-dot,.k-business_docs .live-dot{background:var(--success)}
+.k-ticket .live-dot,.k-maintenance .live-dot{background:var(--warn)}.k-verification .live-dot{background:var(--teal)}
+.flash{animation:liveFlash 2.4s ease-out}
+@keyframes liveFlash{0%{background:var(--primary-tint)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.flash,.live-state.on i{animation:none}}

@@ -1,3 +1,4 @@
+import { LIVE_KINDS, watchActivity } from '../../services/liveActivity';
 import type { Request, Router } from 'express';
 import { z } from 'zod';
 import { db, dbError, unwrap, unwrapMaybe } from '../../lib/supabase';
@@ -245,12 +246,13 @@ export function mountContent(r: Router) {
   });
   /**
    * Live updates as server-sent events (the dashboard reads them with fetch, so the admin token stays in a header).
-   * ?ticketId=… → new messages, read receipts and the user typing in that ticket's chat; ?inbox=1 → any ticket change.
+   * ?ticketId=… → new messages, read receipts and the user typing in that ticket's chat; ?inbox=1 → any ticket change;
+   * ?activity=1 → new app activity across the platform (services/liveActivity), starting with the recent history.
    * Streams end after 15 minutes so the token is re-checked; the dashboard reconnects on its own.
    */
   r.get('/live', async (req, res) => {
-    const f = z.object({ ticketId: uuid.optional(), inbox: z.enum(['1']).optional() }).parse(req.query);
-    if (!f.ticketId && !f.inbox) throw badRequest('Say what to watch');
+    const f = z.object({ ticketId: uuid.optional(), inbox: z.enum(['1']).optional(), activity: z.enum(['1']).optional() }).parse(req.query);
+    if (!f.ticketId && !f.inbox && !f.activity) throw badRequest('Say what to watch');
     let conversationId: string | null = null; let userId: string | null = null;
     if (f.ticketId) {
       const t = unwrapMaybe(await db.from('support_tickets').select('*').eq('id', f.ticketId).maybeSingle()) as Ticket | null;
@@ -263,6 +265,11 @@ export function mountContent(r: Router) {
     const offs: (() => void)[] = [];
     if (conversationId && userId) offs.push(watchConversation(conversationId, userId, (e) => send(e.type, e)));
     if (f.inbox) offs.push(watchTickets((e) => send('ticket', e)));
+    if (f.activity) {
+      const w = await watchActivity((items) => send('activity', { items }));
+      offs.push(w.off);
+      send('history', { items: w.recent, kinds: LIVE_KINDS });
+    }
     send('ready', { conversationId });
     const ping = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 25_000); // keeps proxies from closing an idle stream
     const max = setTimeout(() => res.end(), 15 * 60_000);
