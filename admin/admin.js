@@ -277,6 +277,10 @@
     assistant: 'M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9zM5 3l.6 1.4L7 5l-1.4.6L5 7l-.6-1.4L3 5l1.4-.6z',
     media: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21',
     upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
+    'chev-left': 'M15 18l-6-6 6-6', 'chev-down': 'M6 9l6 6 6-6', 'arrow-up': 'M12 19V5M5 12l7-7 7 7',
+    bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0', plus: 'M12 5v14M5 12h14',
+    refresh: 'M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5', star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+    density: 'M3 6h18M3 12h18M3 18h18', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
     search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
     light: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
     dark: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z',
@@ -292,7 +296,7 @@
   // Theme: follows the OS unless the admin picks light or dark (remembered in this browser).
   var THEME_KEY = 'rc_admin_theme';
   var THEMES = { auto: 'System', light: 'Light', dark: 'Dark' };
-  function getTheme() { try { return localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { return 'auto'; } }
+  function getTheme() { try { var t = localStorage.getItem(THEME_KEY); return THEMES[t] ? t : 'auto'; } catch (e) { return 'auto'; } }
   function applyTheme(t) {
     if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme');
     try { t === 'auto' ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, t); } catch (e) {}
@@ -301,38 +305,126 @@
 
   // "/" or Ctrl+K opens search & commands from anywhere (see openPalette).
 
+  // ═════════ Page frame: sidebar (find, pinned, folding groups, icon rail) and top bar ═════════
+  var PINS_KEY = 'rc_admin_pins', FOLD_KEY = 'rc_admin_folded', RAIL_KEY = 'rc_admin_rail', DENSITY_KEY = 'rc_admin_density';
+  var sideScroll = 0; // the menu keeps its scroll position from page to page
+  function pins() { return store(PINS_KEY, []).filter(function (s) { return canSee(s) && ALL_NAV.some(function (n) { return n[0] === s; }); }); }
+  function navItem(n, section, pinned) {
+    var c = n[2] && counts[n[2]] ? '<span class="badge" data-count="' + n[2] + '">' + counts[n[2]] + '</span>' : '';
+    var isPinned = pins().indexOf(n[0]) >= 0;
+    return '<a class="nav' + (section === n[0] ? ' on' : '') + '" href="#/' + n[0] + '" data-s="' + n[0] + '" data-find="' + esc((n[1] + ' ' + n[0]).toLowerCase()) + '" title="' + esc(n[1]) + '"' + (section === n[0] ? ' aria-current="page"' : '') + '>' +
+      icon(n[0]) + '<span class="txt">' + esc(n[1]) + '</span>' + c +
+      '<span class="pin' + (isPinned ? ' on' : '') + '" role="button" tabindex="-1" data-pin="' + n[0] + '" title="' + (isPinned ? 'Unpin' : 'Pin to the top') + '">' + icon('star', 'pin-ico') + '</span></a>';
+  }
+  function groupCount(items) { return items.reduce(function (t, n) { return t + (n[2] && counts[n[2]] ? Number(counts[n[2]]) || 0 : 0); }, 0); }
+  function attentionItems() { return ALL_NAV.filter(function (n) { return n[2] && counts[n[2]] && canSee(n[0]); }); }
+  var GROUP_ICONS = { Pinned: 'star', Dashboard: 'overview', 'Review queues': 'issues', People: 'users', Hiring: 'careers', Money: 'payments', Operations: 'activity', Mailing: 'mailing', Platform: 'system' };
+  var openGroup = null; // the area whose pages the panel shows (null: the current page's area)
   function shell(section, title, sub, actions) {
-    var group = '';
-    var nav = visibleNav().map(function (g) {
-      return '<div class="nav-group">' + esc(g[0]) + '</div>' + g[1].map(function (n) {
-        if (section === n[0]) group = g[0];
-        var c = n[2] && counts[n[2]] ? '<span class="badge">' + counts[n[2]] + '</span>' : '';
-        return '<a class="nav' + (section === n[0] ? ' on' : '') + '" href="#/' + n[0] + '"' + (section === n[0] ? ' aria-current="page"' : '') + '>' + icon(n[0]) + '<span class="txt">' + esc(n[1]) + '</span>' + c + '</a>';
-      }).join('');
+    var group = ''; var pinned = pins(); var groups = visibleNav();
+    groups.forEach(function (g) { g[1].forEach(function (n) { if (n[0] === section) group = g[0]; }); });
+    var shown = openGroup && (openGroup === 'Pinned' ? pinned.length : groups.some(function (g) { return g[0] === openGroup; })) ? openGroup : (group || (groups[0] && groups[0][0]));
+    var pinSec = pinned.length ? '<div class="nav-sec pinned' + (shown === 'Pinned' ? ' shown' : '') + '" data-g="Pinned"><div class="nav-group static"><span>Pinned</span></div><div class="nav-items"><div>' +
+      pinned.map(function (s) { return navItem(ALL_NAV.filter(function (n) { return n[0] === s; })[0], section, true); }).join('') + '</div></div></div>' : '';
+    var nav = pinSec + groups.map(function (g) {
+      var gc = groupCount(g[1]);
+      return '<div class="nav-sec' + (shown === g[0] ? ' shown' : '') + '" data-g="' + esc(g[0]) + '"><div class="nav-group static"><span>' + esc(g[0]) + '</span>' + (gc ? '<span class="gbadge">' + num(gc) + ' waiting</span>' : '') + '<span class="chev"></span></div>' +
+        '<div class="nav-items"><div>' + g[1].map(function (n) { return navItem(n, section); }).join('') + '</div></div></div>';
     }).join('');
-    var theme = getTheme();
-    $('#app').innerHTML = '<div class="shell"><aside class="side" id="side" aria-label="Sections"><div class="brand"><img src="logo-white.svg" alt="RentCreeb" height="22"> <span>Admin</span></div>' + nav +
-      '<div class="side-foot"><div class="side-user">' + avatar(me) + '<div style="min-width:0"><b>' + name(me) + '</b><small>Administrator</small></div></div>' +
-      '<button id="avail" class="avail' + (agent.available ? ' on' : '') + '" title="When on, chats handed over by the AI Assistant can be assigned to you"><span class="sw"></span><span>' + (agent.available ? 'Available for live chats' : 'Away from live chats') + '</span></button>' +
-      '<div class="side-actions"><button id="theme" title="Theme: ' + THEMES[theme] + ' (click to change)">' + icon(theme, '') + THEMES[theme] + '</button><button id="logout">' + icon('logout', '') + 'Sign out</button></div></div></aside>' +
+    var railBtns = (pinned.length ? [['Pinned', []]] : []).concat(groups).map(function (g) {
+      var gc = g[0] === 'Pinned' ? 0 : groupCount(g[1]);
+      return '<button type="button" class="rail-g' + (shown === g[0] ? ' on' : '') + (group === g[0] ? ' here' : '') + '" data-rg="' + esc(g[0]) + '" title="' + esc(g[0]) + '" aria-label="' + esc(g[0]) + '">' + icon(GROUP_ICONS[g[0]] || 'overview', '') + (gc ? '<i class="rail-dot" data-rg-count="' + esc(g[0]) + '"></i>' : '') + '<small>' + esc(g[0].replace('Review queues', 'Queues').replace('Operations', 'Ops').replace('Dashboard', 'Home')) + '</small></button>';
+    }).join('');
+    var theme = getTheme(); var rail = store(RAIL_KEY, false); var att = attentionItems(); var attTotal = groupCount(att);
+    var creates = paletteActions().filter(function (a) { return /^(New|Email|Send|Upload|Export)/.test(a[0]) && canSee(a[1]); });
+    $('#app').innerHTML = '<div class="shell v3' + (rail ? ' rail' : '') + '"><aside class="side" id="side" aria-label="Sections">' +
+      '<div class="rail-col"><a class="rail-logo" href="#/overview" title="RentCreeb admin: overview" aria-label="RentCreeb admin">R</a><div class="rail-groups">' + railBtns + '</div>' +
+      '<div class="rail-foot"><button id="theme" title="Theme: ' + THEMES[theme] + ' (click to change)" aria-label="Theme">' + icon(theme, '') + '</button><button id="density" title="Table spacing: ' + (getDensity() === 'compact' ? 'compact' : 'comfortable') + '" aria-label="Table spacing">' + icon('density', '') + '</button>' +
+      '<button id="logout" class="logout" title="Sign out" aria-label="Sign out">' + icon('logout', '') + '</button><a class="rail-me" href="#/users/' + esc(me.id) + '" title="' + esc(plainName(me)) + '">' + avatar(me) + '</a></div></div>' +
+      '<div class="panel-col"><div class="panel-head"><div><small>RentCreeb ' + (isManager() ? 'manager' : 'admin') + '</small><b id="panel-title">' + esc(shown) + '</b></div><button type="button" class="rail-btn" id="rail" title="Hide this panel ( [ )" aria-label="Hide the page list">' + icon('chev-left', '') + '</button></div>' +
+      '<label class="side-find">' + icon('search', '') + '<input id="side-q" placeholder="Find any page" autocomplete="off" aria-label="Find a page"><kbd>.</kbd></label>' +
+      '<nav class="side-nav" id="side-nav">' + nav + '<div class="side-none faint" hidden>No page matches.</div></nav>' +
+      '<div class="side-foot"><div class="side-user">' + avatar(me) + '<div style="min-width:0"><b>' + name(me) + '</b><small>' + (isManager() ? 'Admin manager' : 'Administrator') + '</small></div></div>' +
+      '<button id="avail" class="avail' + (agent.available ? ' on' : '') + '" title="When on, chats handed over by the AI Assistant can be assigned to you"><span class="sw"></span><span>' + (agent.available ? 'Available for live chats' : 'Away from live chats') + '</span></button></div></div></aside>' +
       '<div class="side-scrim" id="scrim"></div>' +
-      '<main class="main"><div class="head"><div>' + (group ? '<div class="crumb">' + esc(group) + '</div>' : '') +
-      '<div class="row"><button class="btn sm menu-btn" id="menu" aria-label="Open menu">' + icon('menu', '') + '</button><h1>' + esc(title) + '</h1></div>' +
-      (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div><div class="row">' + (actions || '') +
-      '<form class="head-search" id="gsearch" role="search">' + icon('search', '') + '<input class="input" name="q" placeholder="Search or jump to…" aria-label="Search and commands" autocomplete="off"><kbd>Ctrl K</kbd></form></div></div>' +
+      '<main class="main"><div class="topbar"><button class="btn sm menu-btn" id="menu" aria-label="Open menu">' + icon('menu', '') + '</button>' +
+      '<nav class="crumbs" aria-label="Breadcrumb"><a href="#/overview">Admin</a>' + (group ? '<span>/</span><span>' + esc(group) + '</span>' : '') + '<span>/</span><b>' + esc(title) + '</b></nav>' +
+      '<form class="head-search" id="gsearch" role="search">' + icon('search', '') + '<input class="input" name="q" placeholder="Search people, listings, payments…" aria-label="Search and commands" autocomplete="off"><kbd>Ctrl K</kbd></form>' +
+      '<div class="menu top-menu"><button type="button" class="btn icon-btn" title="Needs attention" aria-label="Needs attention">' + icon('bell', '') + (attTotal ? '<span class="dot-count" id="att-count">' + (attTotal > 99 ? '99+' : attTotal) + '</span>' : '') + '</button>' +
+      '<div class="menu-list att-list"><div class="menu-title">Needs attention</div>' + (att.length ? att.map(function (n) { return '<a href="#/' + n[0] + '">' + icon(n[0]) + '<span>' + esc(n[1]) + '</span><b>' + num(counts[n[2]]) + '</b></a>'; }).join('') : '<div class="faint" style="padding:10px 12px">All clear. Nothing is waiting.</div>') + '</div></div>' +
+      (creates.length ? '<div class="menu top-menu"><button type="button" class="btn primary sm create-btn">' + icon('plus', '') + '<span>Create</span></button><div class="menu-list">' + creates.map(function (a, i) { return '<button type="button" data-create="' + i + '">' + icon(a[1]) + esc(a[0]) + '</button>'; }).join('') + '</div></div>' : '') +
+      '<button type="button" class="btn icon-btn" id="reload" title="Refresh this page (r)" aria-label="Refresh this page">' + icon('refresh', '') + '</button></div>' +
+      '<div class="page">' +
+      '<div class="head"><div class="head-main"><span class="head-ico">' + icon(section) + '</span><div><h1>' + esc(title) + '</h1>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div></div><div class="row">' + (actions || '') + '</div></div>' +
       (counts.maintenanceMode ? '<div class="alert bad" style="margin-bottom:16px"><b>Maintenance mode is ON.</b> The app is blocked for everyone except admins. <a href="#/system">Turn it off</a></div>' : '') +
-      viewsBar(section) + '<div id="view"><div class="spinner" role="status" aria-label="Loading">Loading…</div></div></main></div>';
+      viewsBar(section) + '<div id="view"><div class="spinner" role="status" aria-label="Loading">Loading…</div></div></div></main>' +
+      '<button type="button" class="to-top" id="to-top" aria-label="Back to top" title="Back to top">' + icon('arrow-up', '') + '</button></div>';
     $('#logout').onclick = function () { setAvailable(false, true); api('/auth/logout', { method: 'POST' }).catch(function () {}); logout(); };
     $('#avail').onclick = function () { setAvailable(!agent.available); };
-    $('#theme').onclick = function () { var order = ['auto', 'light', 'dark']; applyTheme(order[(order.indexOf(getTheme()) + 1) % 3]); var b = $('#theme'); var t = getTheme(); b.innerHTML = icon(t, '') + THEMES[t]; b.title = 'Theme: ' + THEMES[t] + ' (click to change)'; };
+    $('#theme').onclick = function () { var order = ['auto', 'light', 'dark']; applyTheme(order[(order.indexOf(getTheme()) + 1) % 3]); var b = $('#theme'); var t = getTheme(); b.innerHTML = icon(t, ''); b.title = 'Theme: ' + THEMES[t] + ' (click to change)'; toast('Theme: ' + THEMES[t]); };
+    $('#density').onclick = function () { var d = getDensity() === 'compact' ? 'comfy' : 'compact'; keep(DENSITY_KEY, d); applyDensity(); $('#density').title = 'Table spacing: ' + (d === 'compact' ? 'compact' : 'comfortable'); toast(d === 'compact' ? 'Compact tables' : 'Comfortable tables'); };
+    $('#rail').onclick = toggleRail;
+    $('#reload').onclick = function () { getCache = {}; route(); };
+    $('#to-top').onclick = function () { window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    $$('[data-create]').forEach(function (b) { b.onclick = function () { var a = creates[Number(b.dataset.create)]; if (a) a[2](); }; });
+    $$('.top-menu > .btn').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); var m = b.parentElement; var open = m.classList.contains('open'); $$('.menu.open').forEach(function (x) { x.classList.remove('open'); }); if (!open) m.classList.add('open'); }; });
     var closeSide = function () { $('#side').classList.remove('open'); };
     $('#menu').onclick = function () { $('#side').classList.toggle('open'); };
     $('#scrim').onclick = closeSide;
-    $$('.side .nav').forEach(function (a) { a.addEventListener('click', closeSide); });
+    var sideNav = $('#side-nav');
+    var showGroup = function (g) {
+      openGroup = g; $('#panel-title').textContent = g;
+      $$('.rail-g').forEach(function (b) { b.classList.toggle('on', b.dataset.rg === g); });
+      $$('.nav-sec', sideNav).forEach(function (s) { s.classList.toggle('shown', s.dataset.g === g); });
+      sideNav.scrollTop = 0;
+    };
+    $$('.rail-g').forEach(function (b) { b.onclick = function () { if ($('.shell.rail')) toggleRail(); showGroup(b.dataset.rg); }; });
+    sideNav.addEventListener('click', function (e) {
+      var pin = e.target.closest('[data-pin]');
+      if (pin) { e.preventDefault(); e.stopPropagation(); var s = pin.dataset.pin; var list = pins(); var i = list.indexOf(s); if (i >= 0) list.splice(i, 1); else list.push(s); keep(PINS_KEY, list.slice(0, 12)); route(); return; }
+      if (e.target.closest('.nav')) { openGroup = null; closeSide(); }
+    });
+    var findQ = $('#side-q');
+    findQ.oninput = function () {
+      var t = findQ.value.trim().toLowerCase(); var any = false;
+      sideNav.classList.toggle('finding', !!t); $('#panel-title').textContent = t ? 'Search' : (openGroup || shown);
+      $$('.nav-sec', sideNav).forEach(function (sec) {
+        if (sec.dataset.g === 'Pinned' && t) { sec.hidden = true; return; }
+        var hit = 0;
+        $$('.nav', sec).forEach(function (a) { var ok = !t || a.dataset.find.indexOf(t) >= 0 || (sec.dataset.g || '').toLowerCase().indexOf(t) >= 0; a.hidden = !ok; if (ok) hit++; });
+        sec.hidden = !hit; if (hit && t) any = true;
+      });
+      $('.side-none', sideNav).hidden = !t || any;
+    };
+    findQ.onkeydown = function (e) {
+      if (e.key === 'Escape') { findQ.value = ''; findQ.oninput(); findQ.blur(); }
+      if (e.key === 'Enter') { var first = $$('.nav', sideNav).filter(function (a) { return !a.hidden && !a.closest('[hidden]'); })[0]; if (first) { openGroup = null; location.hash = first.getAttribute('href'); findQ.value = ''; closeSide(); } }
+    };
     $('#gsearch').onsubmit = function (e) { e.preventDefault(); var q = e.target.q.value.trim(); if (q.length >= 2) location.hash = '#/search' + qs({ q: q }); };
     $('#gsearch input').onfocus = function (e) { var v = e.target.value; e.target.value = ''; e.target.blur(); openPalette(v); };
     bindViewsBar(section); rememberPage(section, title);
     return $('#view');
+  }
+  function toggleRail() { var on = !store(RAIL_KEY, false); keep(RAIL_KEY, on); var s = $('.shell'); if (s) s.classList.toggle('rail', on); var b = $('#rail'); if (b) b.title = (on ? 'Expand menu' : 'Collapse menu') + ' ( [ )'; }
+  function getDensity() { return store(DENSITY_KEY, 'comfy'); }
+  function applyDensity() { document.documentElement.setAttribute('data-density', getDensity()); }
+  applyDensity();
+  /** Keeps every count in the menu, group headers and the "Needs attention" bell in step with `counts`. */
+  function paintCounts() {
+    $$('.side .nav[data-s]').forEach(function (a) {
+      var n = ALL_NAV.filter(function (x) { return x[0] === a.dataset.s; })[0]; if (!n || !n[2]) return;
+      var b = a.querySelector('.badge'); var c = counts[n[2]];
+      if (c && !b) a.querySelector('.pin').insertAdjacentHTML('beforebegin', '<span class="badge">' + c + '</span>'); else if (b) { if (c) b.textContent = c; else b.remove(); }
+    });
+    $$('.side .nav-sec[data-g]').forEach(function (sec) {
+      var g = visibleNav().filter(function (x) { return x[0] === sec.dataset.g; })[0]; if (!g) return;
+      var gc = groupCount(g[1]); var gb = sec.querySelector('.gbadge');
+      if (gc && !gb) sec.querySelector('.chev').insertAdjacentHTML('beforebegin', '<span class="gbadge">' + num(gc) + ' waiting</span>'); else if (gb) { if (gc) gb.textContent = num(gc) + ' waiting'; else gb.remove(); }
+      var rb = $('.rail-g[data-rg="' + sec.dataset.g.replace(/"/g, '') + '"]'); var dot = rb && rb.querySelector('.rail-dot');
+      if (rb && gc && !dot) rb.insertAdjacentHTML('afterbegin', '<i class="rail-dot"></i>'); else if (dot && !gc) dot.remove();
+    });
+    var t = groupCount(attentionItems()); var dc = $('#att-count');
+    if (dc) { if (t) dc.textContent = t > 99 ? '99+' : t; else dc.remove(); }
   }
   function view(html) { var v = $('#view'); if (v) v.innerHTML = html; return v; }
   function fail(e) { view('<div class="err">' + esc(e.message || 'Something went wrong') + '</div>'); }
@@ -340,7 +432,9 @@
   function pager(page, total, hash) {
     var pages = Math.max(1, Math.ceil((total || 0) / PAGE));
     if (pages <= 1) return total ? '<div class="pager"><span class="faint">' + total + ' total</span></div>' : '';
-    return '<div class="pager"><span class="faint">Page ' + page + ' of ' + pages + ' · ' + total + ' total</span>' +
+    var nums = []; for (var i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - page) <= 1) nums.push(i);
+    var pn = nums.map(function (n, k) { return (k && n - nums[k - 1] > 1 ? '<span class="gap">…</span>' : '') + (n === page ? '<span class="on" aria-current="page">' + n + '</span>' : '<a href="' + pageLink(hash, n) + '">' + n + '</a>'); }).join('');
+    return '<div class="pager"><span class="faint">Page ' + page + ' of ' + pages + ' · ' + num(total) + ' total</span><div class="pnums">' + pn + '</div>' +
       (page > 1 ? '<a class="btn sm" href="' + pageLink(hash, page - 1) + '">← Prev</a>' : '') + (page < pages ? '<a class="btn sm" href="' + pageLink(hash, page + 1) + '">Next →</a>' : '') + '</div>';
   }
   function tabs(items, current, hashFor) {
@@ -350,7 +444,28 @@
     if (!rows || !rows.length) return '<div class="empty">' + esc(emptyText || 'Nothing here.') + '</div>';
     return '<div class="table-wrap"><table><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.map(render).join('') + '</tbody></table></div>';
   }
-  function section(title, inner, right) { return '<div class="card stack"><div class="row between"><h3>' + esc(title) + '</h3>' + (right || '') + '</div>' + inner + '</div>'; }
+  /** Tabs inside a detail page, switched without reloading; the last tab used is remembered per kind of page. */
+  var pageTabMemory = {};
+  function pageTabs(kind, panes) {
+    panes = panes.filter(function (p) { return p && p[3]; });
+    var cur = pageTabMemory[kind] && panes.some(function (p) { return p[0] === pageTabMemory[kind]; }) ? pageTabMemory[kind] : panes[0][0];
+    return '<div class="tabs page-tabs" role="tablist">' + panes.map(function (p) { return '<button type="button" role="tab" class="tab' + (p[0] === cur ? ' on' : '') + '" data-ptab="' + p[0] + '" aria-selected="' + (p[0] === cur) + '">' + esc(p[1]) + (p[2] ? ' ' + p[2] : '') + '</button>'; }).join('') + '</div>' +
+      panes.map(function (p) { return '<div class="ptab-panel" data-panel="' + p[0] + '"' + (p[0] === cur ? '' : ' hidden') + '>' + p[3] + '</div>'; }).join('');
+  }
+  function bindPageTabs(kind) {
+    $$('[data-ptab]').forEach(function (b) { b.onclick = function () {
+      pageTabMemory[kind] = b.dataset.ptab;
+      $$('[data-ptab]').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)); });
+      $$('.ptab-panel').forEach(function (pn) { pn.hidden = pn.dataset.panel !== b.dataset.ptab; });
+    }; });
+  }
+  // Each section card gets a small icon picked from its title (Wallet, Listings, Payments…).
+  var SECTION_ICONS = [[/wallet|balance|payout|earning/i, 'rentsave'], [/payment|invoice|quote|fee|price|plan|subscription/i, 'payments'], [/withdraw/i, 'withdrawals'], [/escrow|held|protected/i, 'escrow'],
+    [/identity|verif|nin|kyc|document/i, 'verifications'], [/account|profile|person|tenant|landlord|owner|people|member/i, 'users'], [/listing|property|propert|unit|home/i, 'listings'], [/booking|inspection|schedule|visit/i, 'bookings'],
+    [/tenanc|lease|rent/i, 'tenancies'], [/job|work|artisan|quote/i, 'jobs'], [/support|ticket|help/i, 'support'], [/report|flag|scam|complaint/i, 'reports'], [/review|rating/i, 'reviews'],
+    [/conversation|chat|message|thread/i, 'feedback'], [/note|history|timeline|audit|log|activity/i, 'audit'], [/photo|image|media|evidence|file/i, 'media'], [/email|mail|campaign/i, 'mailing'], [/chart|stat|kpi|trend|revenue|money/i, 'finance']];
+  function sectionIcon(title) { for (var i = 0; i < SECTION_ICONS.length; i++) if (SECTION_ICONS[i][0].test(title)) return SECTION_ICONS[i][1]; return 'overview'; }
+  function section(title, inner, right) { return '<div class="card stack sec"><div class="row between"><h3><span class="sec-ico">' + icon(sectionIcon(title), '') + '</span>' + esc(title) + '</h3>' + (right || '') + '</div>' + inner + '</div>'; }
   function refreshCounts() {
     return api('/admin/overview').then(function (o) { counts = Object.assign({}, o.queues, { maintenanceMode: o.settings && o.settings.maintenanceMode }); return o; });
   }
@@ -481,7 +596,7 @@
     var r = parse(); var s = r.path[0] || 'overview';
     if (!canSee(s)) { shell('overview', 'Not available', ''); view('<div class="alert info">Your manager account can\'t open this section. Ask a full admin if you need something here.</div>'); return; }
     (PAGES[s] || PAGES.overview)(r);
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: 'instant' }); // the hashchange handler brings you back to where you were when you go back
   }
   window.addEventListener('hashchange', route);
   function logout(msg) { save(null); me = null; renderLogin(msg); }
@@ -598,7 +713,7 @@
     var row = function (k, d) { return '<tr><td>' + k + '</td><td>' + esc(d) + '</td></tr>'; };
     var goRows = Object.keys(GO_KEYS).filter(function (k) { return canSee(GO_KEYS[k]); }).map(function (k) { var n = ALL_NAV.filter(function (x) { return x[0] === GO_KEYS[k]; })[0]; return row('<kbd>g</kbd> <kbd>' + k + '</kbd>', n ? n[1] : GO_KEYS[k]); }).join('');
     form({ title: 'Keyboard shortcuts', wide: true, confirm: false, html: '<div class="grid cols-2"><table class="kbd-table"><tbody>' +
-      row('<kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd>', 'Search & commands') + row('<kbd>?</kbd>', 'This list') + row('<kbd>Ctrl</kbd> <kbd>S</kbd>', 'Save the open email or template') +
+      row('<kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>/</kbd>', 'Search & commands') + row('<kbd>?</kbd>', 'This list') + row('<kbd>[</kbd>', 'Fold or unfold the menu') + row('<kbd>.</kbd>', 'Find a page in the menu') + row('<kbd>r</kbd>', 'Refresh this page') + row('<kbd>Ctrl</kbd> <kbd>S</kbd>', 'Save the open email or template') +
       row('<kbd>Ctrl</kbd> <kbd>B</kbd> / <kbd>I</kbd> / <kbd>K</kbd>', 'Bold / italic / link in the email editor') + row('<kbd>Esc</kbd>', 'Close a dialog') +
       '</tbody></table><table class="kbd-table"><tbody>' + goRows + '</tbody></table></div>' });
   }
@@ -1628,17 +1743,15 @@
       ].join('');
       var banner = closed ? '<div class="alert grey" style="background:var(--bg)">This account was closed on ' + when(u.deleted_at) + '.</div>' : u.is_suspended ? '<div class="alert bad">Suspended' + (u.suspended_at ? ' ' + when(u.suspended_at) : '') + (u.suspended_reason ? ': ' + esc(u.suspended_reason) : '') + '</div>' : '';
       var w = j.wallet;
-      view('<div class="stack">' + banner + '<div class="card row between"><div class="row">' + avatar(u) + '<div><h2>' + name(u) + '</h2><div class="chips">' + (closed ? badge('Closed', 'grey') : u.is_suspended ? badge('Suspended', 'bad') : badge('Active', 'ok')) +
-        (u.nin_verified ? badge('NIN verified', 'ok') : badge('NIN not verified', 'warn')) + (u.phone_verified ? badge('Phone verified', 'ok') : '') + badge(label(u.role).replace(/&amp;/g, '&'), 'grey') + (j.presence && j.presence.online ? badge('Online now', 'ok') : '') + '</div></div></div>' +
-        (menuItems ? '<div class="menu"><button class="btn primary">Actions ▾</button><div class="menu-list">' + menuItems + '</div></div>' : '') + '</div>' +
-        '<div class="grid cols-2">' + section('Account', kv([['Email', esc(u.email || '') + (au.email ? (au.emailConfirmed ? ' ' + badge('confirmed', 'ok') : ' ' + badge('unconfirmed', 'warn')) : '')], ['Phone', esc(u.phone || '')], ['Username', esc(u.username || '')],
+      var S = {
+        account: section('Account', kv([['Email', esc(u.email || '') + (au.email ? (au.emailConfirmed ? ' ' + badge('confirmed', 'ok') : ' ' + badge('unconfirmed', 'warn')) : '')], ['Phone', esc(u.phone || '')], ['Username', esc(u.username || '')],
           ['Sign-in', esc((au.providers || []).join(', '))], ['Last sign-in', au.lastSignInAt ? when(au.lastSignInAt) + ' <span class="faint">' + ago(au.lastSignInAt) + '</span>' : ''], ['Last seen', j.presence && j.presence.lastSeen ? ago(j.presence.lastSeen) : ''],
           ['Push notifications', j.pushEnabled ? 'On' : 'Off'], ['Gender', label(u.gender || '')], ['Date of birth', u.date_of_birth ? day(u.date_of_birth) : ''], ['Location', esc(u.location || '')], ['Agency', esc(u.agency_name || '')], ['Licence no.', esc(u.license_number || '')],
-          ['Rating', u.rating_count ? Number(u.rating_avg).toFixed(1) + ' ★ from ' + u.rating_count : ''], ['Reports filed', esc(j.reportsFiled)], ['User ID', '<span class="faint">' + esc(u.id) + '</span>']])) +
-        '<div class="stack">' + section('Wallet', '<div class="stat"><span class="n">' + naira(w ? w.available_kobo : 0) + '</span><span class="l">Available balance</span></div>' +
+          ['Rating', u.rating_count ? Number(u.rating_avg).toFixed(1) + ' ★ from ' + u.rating_count : ''], ['Reports filed', esc(j.reportsFiled)], ['User ID', '<span class="faint">' + esc(u.id) + '</span>']])),
+        wallet: section('Wallet', '<div class="stat"><span class="n">' + naira(w ? w.available_kobo : 0) + '</span><span class="l">Available balance</span></div>' +
           (j.bankAccount ? '<div class="faint">Payout account: ' + esc(j.bankAccount.bank_name || '') + ' · ' + esc(j.bankAccount.account_number) + ' · ' + esc(j.bankAccount.account_name) + '</div>' : '<div class="faint">No payout account</div>') +
-          table(['When', 'Type', 'Amount', 'Description'], j.walletTransactions.slice(0, 8), function (t) { return '<tr><td class="num">' + when(t.created_at) + '</td><td>' + label(t.kind) + '</td><td class="num" style="color:var(' + (t.direction === 'credit' ? '--success' : '--danger') + ')">' + (t.direction === 'credit' ? '+' : '−') + naira(t.amount_kobo) + '</td><td class="faint">' + esc(t.description || '') + '</td></tr>'; }, 'No wallet activity')) +
-          section('Identity verification', '<div class="row">' + (u.nin_verified ? badge('Verified', 'ok') : badge('Not verified', 'warn')) + '<span class="faint">Attempts used: ' + j.attempts.used + ' of ' + j.attempts.max + '</span></div>' +
+          table(['When', 'Type', 'Amount', 'Description'], j.walletTransactions.slice(0, 8), function (t) { return '<tr><td class="num">' + when(t.created_at) + '</td><td>' + label(t.kind) + '</td><td class="num" style="color:var(' + (t.direction === 'credit' ? '--success' : '--danger') + ')">' + (t.direction === 'credit' ? '+' : '−') + naira(t.amount_kobo) + '</td><td class="faint">' + esc(t.description || '') + '</td></tr>'; }, 'No wallet activity')),
+        identity: section('Identity verification', '<div class="row">' + (u.nin_verified ? badge('Verified', 'ok') : badge('Not verified', 'warn')) + '<span class="faint">Attempts used: ' + j.attempts.used + ' of ' + j.attempts.max + '</span></div>' +
             (j.identityPhotos ? (function (ph) {
               var tile = function (url, label) {
                 return '<figure style="margin:0;text-align:center">' + (url
@@ -1649,22 +1762,45 @@
               return '<div class="row" style="gap:16px;align-items:flex-start;margin:12px 0">' + tile(ph.selfieUrl, 'Selfie') + tile(ph.ninPhotoUrl, 'NIN record photo') +
                 '<div class="faint" style="max-width:260px">From the ' + (ph.status === 'success' ? 'verified' : esc(ph.status)) + ' check of ' + when(ph.at) + '. <a href="#/verifications/' + esc(ph.verificationId) + '">Open the check</a>. Links expire after 10 minutes; reload to refresh.</div></div>';
             })(j.identityPhotos) : '') +
-            table(['Status', 'Reason', 'Score', 'When'], j.verifications, function (v) { return '<tr class="click" data-go="#/verifications/' + esc(v.id) + '"><td>' + statusBadge(v.status) + '</td><td>' + reasonBadge(v) + (v.hasSelfie || v.hasDocument ? ' 📎' : '') + '</td><td class="num">' + (v.confidence != null ? Math.round(v.confidence) + '%' : '—') + '</td><td class="num">' + when(v.created_at) + '</td></tr>'; }, 'No ID checks yet')) +
-          (a ? section('Artisan profile', kv([['Status', statusBadge(a.review_status)], ['Skill', esc(a.skill_category || '')], ['Other skills', esc((a.additional_skills || []).join(', '))], ['Areas', esc((a.service_areas || []).join(', '))], a.review_note ? ['Last note', esc(a.review_note)] : null]) + '<a class="btn sm" href="#/artisans?tab=' + esc(a.review_status) + '">Open in Artisans →</a>') : '') + '</div></div>' +
-        '<div class="grid cols-2">' +
-        section('Listings (' + j.properties.length + ')', table(['Title', 'Status', 'Price'], j.properties, function (p) { return '<tr class="click" data-go="#/listings/' + esc(p.id) + '"><td>' + esc(p.title) + '<div class="faint">' + esc(p.area || '') + '</div></td><td>' + statusBadge(p.status) + '</td><td class="num">' + naira(p.price_kobo) + '</td></tr>'; }, 'None')) +
-        section('Bookings (' + j.bookings.length + ')', table(['Property', 'As', 'Status', 'Date'], j.bookings, function (b) { return '<tr class="click" data-go="#/bookings/' + esc(b.id) + '"><td>' + esc(b.properties && b.properties.title || '—') + '</td><td>' + (b.tenant_id === u.id ? 'tenant' : 'host') + '</td><td>' + statusBadge(b.status) + '</td><td class="num">' + when(b.scheduled_at) + '</td></tr>'; }, 'None')) +
-        section('Payments (' + j.payments.length + ')', table(['Purpose', 'Amount', 'Status', 'When'], j.payments, function (p) { return '<tr class="click" data-pay="' + esc(p.id) + '"><td>' + label(p.purpose) + '</td><td class="num">' + naira(p.amount_kobo) + '</td><td>' + statusBadge(p.status) + '</td><td class="num">' + when(p.paid_at || p.created_at) + '</td></tr>'; }, 'None')) +
-        section('Withdrawals', table(['Amount', 'Status', 'When'], j.withdrawals, function (x) { return '<tr><td class="num">' + naira(x.amount_kobo) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + when(x.created_at) + '</td></tr>'; }, 'None')) +
-        (j.subscriptions.length ? section('Subscriptions', table(['Plan', 'Status', 'Expires'], j.subscriptions, function (s) { return '<tr><td>' + esc(s.subscription_plans && s.subscription_plans.name || '') + '</td><td>' + statusBadge(s.status) + '</td><td class="num">' + day(s.expires_at) + '</td></tr>'; })) : '') +
-        (j.tenancies.length ? section('Tenancies', table(['Property', 'As', 'Status', 'Rent'], j.tenancies, function (t) { return '<tr class="click" data-go="#/tenancies/' + esc(t.id) + '"><td>' + esc(t.properties && t.properties.title || '') + '</td><td>' + (t.landlord_id === u.id ? 'landlord' : 'tenant') + '</td><td>' + statusBadge(t.status) + '</td><td class="num">' + naira(t.rent_kobo) + '</td></tr>'; })) : '') +
-        (j.jobs.length ? section('Jobs', table(['Title', 'As', 'Status'], j.jobs, function (x) { return '<tr class="click" data-go="#/jobs/' + esc(x.id) + '"><td>' + esc(x.title) + '</td><td>' + (x.artisan_id === u.id ? 'artisan' : 'landlord') + '</td><td>' + statusBadge(x.status) + '</td></tr>'; })) : '') +
-        (j.tickets.length ? section('Support tickets', table(['Subject', 'Kind', 'Status', 'When'], j.tickets, function (t) { return '<tr><td>' + esc(t.subject) + '</td><td>' + label(t.kind) + '</td><td>' + statusBadge(t.status) + '</td><td class="num">' + ago(t.created_at) + '</td></tr>'; })) : '') +
-        section('Reports against them', table(['Reason', 'Status', 'When'], j.reportsAgainst, function (x) { return '<tr><td>' + esc(x.reason) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + when(x.created_at) + '</td></tr>'; }, 'None')) +
-        (j.reviewsAbout.length ? section('Reviews about them', table(['Rating', 'Comment', 'When'], j.reviewsAbout, function (x) { return '<tr><td>' + '★'.repeat(x.rating) + (x.hidden ? ' ' + badge('hidden', 'grey') : '') + '</td><td class="faint">' + esc(String(x.comment || '').slice(0, 100)) + '</td><td class="num">' + ago(x.created_at) + '</td></tr>'; })) : '') +
-        section('Conversations', '<div id="u-convs"><button class="btn sm" id="u-loadconv">Show their conversations</button></div>') +
-        '</div>' + notesBlock('user', u.id, j.notes) + '</div>');
-      bindGo(); bindMenus(); bindNotes(); bind('[data-pay]', paymentDialog);
+            table(['Status', 'Reason', 'Score', 'When'], j.verifications, function (v) { return '<tr class="click" data-go="#/verifications/' + esc(v.id) + '"><td>' + statusBadge(v.status) + '</td><td>' + reasonBadge(v) + (v.hasSelfie || v.hasDocument ? ' 📎' : '') + '</td><td class="num">' + (v.confidence != null ? Math.round(v.confidence) + '%' : '—') + '</td><td class="num">' + when(v.created_at) + '</td></tr>'; }, 'No ID checks yet')),
+        artisan: (a ? section('Artisan profile', kv([['Status', statusBadge(a.review_status)], ['Skill', esc(a.skill_category || '')], ['Other skills', esc((a.additional_skills || []).join(', '))], ['Areas', esc((a.service_areas || []).join(', '))], a.review_note ? ['Last note', esc(a.review_note)] : null]) + '<a class="btn sm" href="#/artisans?tab=' + esc(a.review_status) + '">Open in Artisans →</a>') : ''),
+        listings: section('Listings (' + j.properties.length + ')', table(['Title', 'Status', 'Price'], j.properties, function (p) { return '<tr class="click" data-go="#/listings/' + esc(p.id) + '"><td>' + esc(p.title) + '<div class="faint">' + esc(p.area || '') + '</div></td><td>' + statusBadge(p.status) + '</td><td class="num">' + naira(p.price_kobo) + '</td></tr>'; }, 'None')),
+        bookings: section('Bookings (' + j.bookings.length + ')', table(['Property', 'As', 'Status', 'Date'], j.bookings, function (b) { return '<tr class="click" data-go="#/bookings/' + esc(b.id) + '"><td>' + esc(b.properties && b.properties.title || '—') + '</td><td>' + (b.tenant_id === u.id ? 'tenant' : 'host') + '</td><td>' + statusBadge(b.status) + '</td><td class="num">' + when(b.scheduled_at) + '</td></tr>'; }, 'None')),
+        payments: section('Payments (' + j.payments.length + ')', table(['Purpose', 'Amount', 'Status', 'When'], j.payments, function (p) { return '<tr class="click" data-pay="' + esc(p.id) + '"><td>' + label(p.purpose) + '</td><td class="num">' + naira(p.amount_kobo) + '</td><td>' + statusBadge(p.status) + '</td><td class="num">' + when(p.paid_at || p.created_at) + '</td></tr>'; }, 'None')),
+        withdrawals: section('Withdrawals', table(['Amount', 'Status', 'When'], j.withdrawals, function (x) { return '<tr><td class="num">' + naira(x.amount_kobo) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + when(x.created_at) + '</td></tr>'; }, 'None')),
+        subs: (j.subscriptions.length ? section('Subscriptions', table(['Plan', 'Status', 'Expires'], j.subscriptions, function (s) { return '<tr><td>' + esc(s.subscription_plans && s.subscription_plans.name || '') + '</td><td>' + statusBadge(s.status) + '</td><td class="num">' + day(s.expires_at) + '</td></tr>'; })) : ''),
+        tenancies: (j.tenancies.length ? section('Tenancies', table(['Property', 'As', 'Status', 'Rent'], j.tenancies, function (t) { return '<tr class="click" data-go="#/tenancies/' + esc(t.id) + '"><td>' + esc(t.properties && t.properties.title || '') + '</td><td>' + (t.landlord_id === u.id ? 'landlord' : 'tenant') + '</td><td>' + statusBadge(t.status) + '</td><td class="num">' + naira(t.rent_kobo) + '</td></tr>'; })) : ''),
+        jobs: (j.jobs.length ? section('Jobs', table(['Title', 'As', 'Status'], j.jobs, function (x) { return '<tr class="click" data-go="#/jobs/' + esc(x.id) + '"><td>' + esc(x.title) + '</td><td>' + (x.artisan_id === u.id ? 'artisan' : 'landlord') + '</td><td>' + statusBadge(x.status) + '</td></tr>'; })) : ''),
+        tickets: (j.tickets.length ? section('Support tickets', table(['Subject', 'Kind', 'Status', 'When'], j.tickets, function (t) { return '<tr><td>' + esc(t.subject) + '</td><td>' + label(t.kind) + '</td><td>' + statusBadge(t.status) + '</td><td class="num">' + ago(t.created_at) + '</td></tr>'; })) : ''),
+        reports: section('Reports against them', table(['Reason', 'Status', 'When'], j.reportsAgainst, function (x) { return '<tr><td>' + esc(x.reason) + '</td><td>' + statusBadge(x.status) + '</td><td class="num">' + when(x.created_at) + '</td></tr>'; }, 'None')),
+        reviews: (j.reviewsAbout.length ? section('Reviews about them', table(['Rating', 'Comment', 'When'], j.reviewsAbout, function (x) { return '<tr><td>' + '★'.repeat(x.rating) + (x.hidden ? ' ' + badge('hidden', 'grey') : '') + '</td><td class="faint">' + esc(String(x.comment || '').slice(0, 100)) + '</td><td class="num">' + ago(x.created_at) + '</td></tr>'; })) : ''),
+        convs: section('Conversations', '<div id="u-convs"><button class="btn sm" id="u-loadconv">Show their conversations</button></div>'),
+      };
+      var menuHtml = menuItems ? '<div class="menu"><button class="btn sm">More ▾</button><div class="menu-list">' + menuItems + '</div></div>' : '';
+      var quick = closed ? '' : ['<button class="btn sm primary" data-ua="message">' + icon('mail-campaigns', '') + 'Message</button>',
+        full || !staff || self ? '<button class="btn sm" data-ua="edit">' + icon('mail-templates', '') + 'Edit</button>' : '',
+        u.nin_verified ? '' : '<button class="btn sm" data-ua="verify">' + icon('verifications', '') + 'Verify</button>',
+        full ? '<button class="btn sm" data-ua="credit">' + icon('payments', '') + 'Credit wallet</button>' : ''].join('');
+      var seen = j.presence && j.presence.online ? '<span style="color:var(--success)">Online now</span>' : j.presence && j.presence.lastSeen ? esc(ago(j.presence.lastSeen)) : '—';
+      var figures = [[naira(w ? w.available_kobo : 0), 'Wallet'], [num(j.properties.length), 'Listings'], [num(j.bookings.length), 'Bookings'], [num(j.payments.length), 'Payments'],
+        [u.rating_count ? Number(u.rating_avg).toFixed(1) + ' ★' : '—', u.rating_count ? u.rating_count + ' ratings' : 'Rating'], [seen, 'Last seen']];
+      var hero = '<div class="card profile-hero"><div class="ph-cover"><span class="ph-id" title="User ID">ID ' + esc(u.id.slice(0, 8)) + '</span></div><div class="ph-body">' +
+        '<div class="ph-avatar' + (u.nin_verified ? ' verified' : '') + '">' + avatar(u) + (u.nin_verified ? '<span class="ph-tick" title="NIN verified">✓</span>' : '') + '</div>' +
+        '<div class="ph-main"><h2>' + name(u) + '</h2><div class="ph-sub">' + label(u.role) + (u.email ? ' · ' + esc(u.email) : '') + (u.phone ? ' · ' + esc(u.phone) : '') + ' · joined ' + esc(day(u.created_at)) + '</div><div class="chips">' + (closed ? badge('Closed', 'grey') : u.is_suspended ? badge('Suspended', 'bad') : badge('Active', 'ok')) +
+        (u.nin_verified ? badge('NIN verified', 'ok') : badge('NIN not verified', 'warn')) + (u.phone_verified ? badge('Phone verified', 'ok') : '') + badge(label(u.role).replace(/&amp;/g, '&'), 'grey') + (j.presence && j.presence.online ? badge('Online now', 'ok') : '') + '</div></div>' +
+        '<div class="ph-actions">' + quick + menuHtml + '</div></div>' +
+        '<div class="ph-stats">' + figures.map(function (f) { return '<div><b>' + f[0] + '</b><span>' + esc(f[1]) + '</span></div>'; }).join('') + '</div></div>';
+      var count = function (n) { return n ? '<b>' + num(n) + '</b>' : ''; };
+      var panes = [
+        ['overview', 'Overview', '', '<div class="detail-grid"><div class="stack">' + S.account + S.identity + '</div><div class="stack">' + S.wallet + S.artisan + '</div></div>'],
+        ['activity', 'Activity', count(j.properties.length + j.bookings.length + j.tenancies.length + j.jobs.length), '<div class="grid cols-2">' + S.listings + S.bookings + S.tenancies + S.jobs + '</div>'],
+        ['money', 'Money', count(j.payments.length + j.withdrawals.length), '<div class="grid cols-2">' + S.payments + S.withdrawals + S.subs + '</div>'],
+        ['safety', 'Trust & safety', count(j.reportsAgainst.length), '<div class="grid cols-2">' + S.reports + S.reviews + '</div>'],
+        ['support', 'Support', count(j.tickets.length), '<div class="grid cols-2">' + S.tickets + S.convs + '</div>'],
+        ['notes', 'Notes', count((j.notes || []).length), notesBlock('user', u.id, j.notes)],
+      ];
+      view('<div class="stack">' + banner + hero + pageTabs('user', panes) + '</div>');
+      bindPageTabs('user');      bindGo(); bindMenus(); bindNotes(); bind('[data-pay]', paymentDialog);
       on('u-loadconv', function () {
         api('/admin/conversations' + qs({ userId: u.id })).then(function (c) {
           $('#u-convs').innerHTML = table(['With', 'About', 'Started', ''], c.conversations, function (x) {
@@ -4723,17 +4859,101 @@
     }).catch(function (e) { body('<div class="err">' + esc(e.message) + '</div>'); });
   }
 
-  // Keep nav badges fresh without reloading everything.
+  // Keep the menu counts fresh without reloading everything.
   setInterval(function () {
     if (!me || document.visibilityState !== 'visible') return;
-    refreshCounts().then(function () {
-      $$('.nav').forEach(function (a) {
-        var n = ALL_NAV.filter(function (x) { return a.getAttribute('href') === '#/' + x[0]; })[0]; if (!n || !n[2]) return;
-        var b = a.querySelector('.badge'); var c = counts[n[2]];
-        if (c && !b) a.insertAdjacentHTML('beforeend', '<span class="badge">' + c + '</span>'); else if (b) { if (c) b.textContent = c; else b.remove(); }
-      });
-    }).catch(function () {});
+    refreshCounts().then(paintCounts).catch(function () {});
   }, 60000);
+
+  // ═════════ Smooth scrolling, back-to-the-same-spot, back-to-top ═════════
+  var scrollSpots = {}; var hashTrail = [location.hash];
+  window.addEventListener('hashchange', function (e) {
+    var from = (e.oldURL.split('#')[1] || ''); scrollSpots['#' + from] = window.scrollY;
+    var back = hashTrail.length > 1 && hashTrail[hashTrail.length - 2] === location.hash;
+    if (back) hashTrail.pop(); else hashTrail.push(location.hash);
+    if (hashTrail.length > 50) hashTrail.shift();
+    var y = back ? scrollSpots[location.hash] : 0;
+    if (!y) return;
+    // the page fills in after its data arrives: wait for it to be tall enough, for up to 3 seconds
+    var tries = 0; var want = location.hash;
+    var wait = function () { if (location.hash !== want) return; if ((!$('#view .spinner') && document.documentElement.scrollHeight - window.innerHeight >= y - 4) || tries++ > 30) window.scrollTo({ top: y, behavior: 'instant' }); else setTimeout(wait, 100); };
+    setTimeout(wait, 60); // after the page has started drawing
+  }, true);
+  var topTick = false;
+  window.addEventListener('scroll', function () {
+    if (topTick) return; topTick = true;
+    requestAnimationFrame(function () { topTick = false; var b = $('#to-top'); if (b) b.classList.toggle('show', window.scrollY > 700); var t = $('.topbar'); if (t) t.classList.toggle('scrolled', window.scrollY > 8); });
+  }, { passive: true });
+
+  // ═════════ More shortcuts: [ folds the menu, . finds a page, r refreshes ═════════
+  document.addEventListener('keydown', function (e) {
+    var t = e.target; if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !me || $('#palette') || $('#modal-root').innerHTML) return;
+    if (e.key === '[') { e.preventDefault(); toggleRail(); }
+    else if (e.key === '.') { var q = $('#side-q'); if (q) { e.preventDefault(); if ($('.shell.rail')) toggleRail(); if (window.innerWidth <= 860) $('#side').classList.add('open'); q.focus(); } }
+    else if (e.key === 'r' && !gPending) { var b = $('#reload'); if (b) { e.preventDefault(); b.click(); } }
+  });
+
+  // ═════════ Table tools on every list: sort by any column, filter the rows, copy or download as CSV ═════════
+  var tableState = {}; // per page and table: { q, col, dir } so a 30-second refresh keeps your sort and filter
+  function cellText(td) { return (td ? td.innerText : '').replace(/\s+/g, ' ').trim(); }
+  function sortKey(v) {
+    var n = v.replace(/[₦,\s]/g, '').match(/^-?\d+(\.\d+)?(k|m)?%?$/i);
+    if (n) { var x = parseFloat(n[0]); if (/k$/i.test(n[0])) x *= 1e3; if (/m$/i.test(n[0])) x *= 1e6; return [0, x]; }
+    var d = Date.parse(v); if (!isNaN(d) && /\d{4}|\d{1,2} [A-Z][a-z]{2}/.test(v)) return [1, d];
+    return [2, v.toLowerCase()];
+  }
+  function toCsv(table) {
+    var q = function (v) { return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var rows = [Array.prototype.map.call(table.tHead.rows[0].cells, function (c) { return q(cellText(c)); }).join(',')];
+    Array.prototype.forEach.call(table.tBodies[0].rows, function (r) { if (!r.hidden) rows.push(Array.prototype.map.call(r.cells, function (c) { return q(cellText(c)); }).join(',')); });
+    return rows.join('\n');
+  }
+  function enhanceTables() {
+    var view = $('#view'); if (!view) return;
+    $$('.table-wrap > table', view).forEach(function (table, idx) {
+      if (table.dataset.enh || !table.tHead || !table.tBodies[0]) return;
+      table.dataset.enh = '1';
+      var body = table.tBodies[0]; var rows = Array.prototype.slice.call(body.rows); if (rows.length < 2) return;
+      if (rows.some(function (r) { return r.cells.length !== table.tHead.rows[0].cells.length; })) return; // rows with merged cells: leave as they are
+      var key = location.hash + '|' + idx; var st = tableState[key] || (tableState[key] = {});
+      var ths = Array.prototype.slice.call(table.tHead.rows[0].cells);
+      var sortBy = function (col, dir) {
+        st.col = col; st.dir = dir;
+        ths.forEach(function (th, i) { th.setAttribute('aria-sort', i === col ? (dir > 0 ? 'ascending' : 'descending') : 'none'); });
+        var keyed = Array.prototype.slice.call(body.rows).map(function (r, i) { return { r: r, k: sortKey(cellText(r.cells[col])), i: i }; });
+        keyed.sort(function (a, b) { if (a.k[0] !== b.k[0]) return a.k[0] - b.k[0]; if (a.k[1] < b.k[1]) return -dir; if (a.k[1] > b.k[1]) return dir; return a.i - b.i; });
+        var frag = document.createDocumentFragment(); keyed.forEach(function (x) { frag.appendChild(x.r); }); body.appendChild(frag);
+      };
+      ths.forEach(function (th, i) {
+        if (!cellText(th)) return;
+        th.classList.add('sortable'); th.setAttribute('aria-sort', 'none'); th.title = 'Sort this page by ' + cellText(th);
+        th.onclick = function () { sortBy(i, st.col === i ? -st.dir : 1); };
+      });
+      if (st.col != null) sortBy(st.col, st.dir);
+      if (rows.length < 6) return;
+      var tools = document.createElement('div'); tools.className = 'tbl-tools';
+      tools.innerHTML = '<label class="tbl-find">' + icon('search', '') + '<input placeholder="Filter rows on this page" aria-label="Filter rows on this page"></label><span class="faint tbl-count">' + rows.length + ' rows</span>' +
+        '<button type="button" class="btn sm" data-t="copy" title="Copy the rows shown as CSV">' + icon('copy', '') + 'Copy</button><button type="button" class="btn sm" data-t="csv" title="Download the rows shown as CSV">' + icon('download', '') + 'CSV</button>';
+      table.parentElement.parentElement.insertBefore(tools, table.parentElement);
+      var inp = tools.querySelector('input'); var count = tools.querySelector('.tbl-count');
+      var filter = function () {
+        var words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean); var shown = 0; st.q = inp.value;
+        rows.forEach(function (r) { var ok = !words.length || words.every(function (w) { return r.innerText.toLowerCase().indexOf(w) >= 0; }); r.hidden = !ok; if (ok) shown++; });
+        count.textContent = words.length ? shown + ' of ' + rows.length + ' rows' : rows.length + ' rows';
+      };
+      inp.oninput = filter; if (st.q) { inp.value = st.q; filter(); }
+      tools.querySelector('[data-t="copy"]').onclick = function () { navigator.clipboard.writeText(toCsv(table)).then(function () { toast('Copied as CSV'); }, function () { toast('Copy failed', true); }); };
+      tools.querySelector('[data-t="csv"]').onclick = function () {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + toCsv(table)], { type: 'text/csv' }));
+        a.download = 'rentcreeb-' + (parse().path[0] || 'admin') + '-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      };
+    });
+  }
+  var enhancePending = false;
+  new MutationObserver(function () { if (enhancePending) return; enhancePending = true; requestAnimationFrame(function () { enhancePending = false; enhanceTables(); }); })
+    .observe($('#app'), { childList: true, subtree: true });
 
   if (!finishGoogle()) route();
 })();

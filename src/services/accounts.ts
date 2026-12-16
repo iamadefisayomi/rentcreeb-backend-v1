@@ -1,5 +1,6 @@
 import { db } from '../lib/supabase';
 import { badRequest, conflict } from '../lib/errors';
+import { eraseOnClose } from './dataRights';
 
 /**
  * Deactivates and anonymises an account rather than hard-deleting it, so payments, tenancies, bookings and reviews
@@ -15,9 +16,12 @@ export async function closeAccount(uid: string, opts: { force?: boolean } = {}) 
   if (!opts.force && (bookings.count ?? 0) > 0) throw conflict('You have upcoming inspections. Complete or cancel them first.', 'ACTIVE_BOOKINGS');
 
   await db.from('properties').update({ status: 'archived' }).eq('owner_id', uid).neq('status', 'archived');
+  // NDPA s.34(1)(d) erasure: identity evidence, bank details, documents and saved items go now (services/dataRights).
+  await eraseOnClose(uid);
   await db.from('profiles').update({
     first_name: 'Deleted', last_name: 'User', email: null, phone: null, avatar_url: null, bio: null, username: null,
     gender: null, date_of_birth: null, agency_name: null, license_number: null, location: null, expo_push_token: null,
+    nin_verified: false, privacy_prefs: {}, notification_prefs: {},
     is_suspended: true, deleted_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   }).eq('id', uid);
   const { error } = await db.auth.admin.updateUserById(uid, { email: `deleted+${uid}@users.invalid`, ban_duration: '876000h', user_metadata: {} });

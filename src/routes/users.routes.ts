@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import rateLimit from 'express-rate-limit';
 import { closeAccount } from '../services/accounts';
+import { emailDataExport, exportUserData } from '../services/dataRights';
 import { responseTime } from '../services/responseTime';
 import { db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
@@ -91,6 +93,30 @@ r.delete('/me', authenticate, async (req, res) => {
   await closeAccount(req.user.id);
   await db.auth.admin.signOut(req.headers.authorization!.slice(7), 'global');
   res.status(204).end();
+});
+
+/** A data export reads every table about the person: a few per hour is plenty. */
+const exportLimit = rateLimit({
+  windowMs: 60 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req: any) => `export:${req.user?.id ?? req.ip}`,
+  message: { error: { code: 'TOO_MANY_REQUESTS', message: 'You have asked for your data several times already. Please try again in an hour.' } },
+});
+
+/**
+ * Right of access and data portability (NDPA 2023 s.34, s.38): a copy of everything we hold about the signed-in
+ * person, as a JSON file. GET downloads it (website); POST emails it to the account address (app).
+ */
+r.get('/me/export', authenticate, exportLimit, async (req, res) => {
+  const data = await exportUserData(req.user.id);
+  res.setHeader('Content-Disposition', `attachment; filename="rentcreeb-my-data-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('application/json').send(JSON.stringify(data, null, 2));
+});
+r.post('/me/export', authenticate, exportLimit, async (req, res) => {
+  if (!req.user.email) throw badRequest('Add an email address to your account first, or download your data on rentcreeb.com.', 'NO_EMAIL');
+  const sent = await emailDataExport(req.user);
+  if (!sent) throw badRequest('We could not email your data just now. Please try again shortly.', 'EMAIL_FAILED');
+  res.json({ sent: true });
 });
 
 /** Settings → Notification Settings. Returns the full resolved map (defaults + saved overrides). */

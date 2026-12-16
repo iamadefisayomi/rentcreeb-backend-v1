@@ -4,6 +4,7 @@ import { db, dbError, unwrap, unwrapMaybe } from '../lib/supabase';
 import { conflict } from '../lib/errors';
 import { sendEmail } from '../lib/email';
 import { logger } from '../lib/logger';
+import { emailDataExport } from '../services/dataRights';
 import { env } from '../config/env';
 import { authenticate } from '../middleware/auth';
 import { entitlements } from '../services/plans';
@@ -16,14 +17,20 @@ r.use(authenticate);
 /** Consent keys. `essential` is always on and cannot be changed (needed for sign-in, payments and security). */
 export const PRIVACY_DEFAULTS = {
   essential: true,
-  analytics: true,
-  personalisation: true,
+  // Optional uses start OFF: under the NDPA 2023 (s.26) consent must be a clear yes, never assumed.
+  analytics: false,
+  personalisation: false,
   marketing: false,
   /** Show when I'm online, typing or on a call. Turning it off also hides other people's status from me. */
   activity_status: true,
 } as const;
 export type PrivacyPrefKey = keyof typeof PRIVACY_DEFAULTS;
-const resolvePrivacy = (saved: unknown) => ({ ...PRIVACY_DEFAULTS, ...((saved as object) ?? {}), essential: true });
+const resolvePrivacy = (saved: unknown) => {
+  const s = (saved ?? {}) as Record<string, unknown>;
+  const pick = Object.fromEntries(Object.keys(PRIVACY_DEFAULTS).filter((k) => typeof s[k] === 'boolean').map((k) => [k, s[k]]));
+  // `decided`: the person has answered the consent question at least once (the app asks once, until they do).
+  return { ...PRIVACY_DEFAULTS, ...pick, essential: true, decided: !!s.decided_at, decidedAt: (s.decided_at as string) ?? null };
+};
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
@@ -61,6 +68,12 @@ r.post('/tickets', async (req, res) => {
        <pre>${esc(JSON.stringify(b.meta ?? {}, null, 2))}</pre>
        <p>Ticket ${ticket.id}</p>`).catch((err) => logger.error({ err }, 'support email failed'));
   }
+  // A data request is answered at once: the export is emailed to the account address and the ticket closed.
+  if (b.kind === 'data_request' && req.user.email) {
+    emailDataExport(req.user).then(async (sent) => {
+      if (sent) await db.from('support_tickets').update({ status: 'resolved' }).eq('id', ticket.id);
+    }).catch((err) => logger.error({ err, ticket: ticket.id }, 'data export email failed: answer the request by hand'));
+  }
   res.status(201).json({ ticket });
 });
 
@@ -97,7 +110,8 @@ r.get('/privacy-prefs', async (req, res) => {
 r.put('/privacy-prefs', async (req, res) => {
   const keys = Object.keys(PRIVACY_DEFAULTS).filter((k) => k !== 'essential') as [PrivacyPrefKey, ...PrivacyPrefKey[]];
   const b = z.record(z.enum(keys), z.boolean()).parse(req.body?.prefs ?? {});
-  const merged = { ...((req.user as any).privacy_prefs ?? {}), ...b };
+  // Every change is dated: a record of when consent was given or withdrawn (NDPA s.26(1)).
+  const merged = { ...((req.user as any).privacy_prefs ?? {}), ...b, decided_at: new Date().toISOString() };
   delete (merged as any).essential;
   const { error } = await db.from('profiles').update({ privacy_prefs: merged, updated_at: new Date().toISOString() }).eq('id', req.user.id);
   if (error) throw dbError(error);

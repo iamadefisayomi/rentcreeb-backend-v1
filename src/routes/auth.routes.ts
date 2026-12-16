@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { LEGAL_VERSION } from '../services/dataRights';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { anonClient, db, unwrap } from '../lib/supabase';
@@ -123,6 +124,9 @@ r.post('/register', async (req, res) => {
 
   // Send verification OTP to the international phone number.
   await sendPhoneOtp(data.user.id, b.phone);
+
+  // Record the Terms / Privacy Policy version accepted by signing up (NDPA s.26: consent must be provable).
+  await db.from('profiles').update({ privacy_prefs: { legal_version: LEGAL_VERSION, legal_accepted_at: new Date().toISOString() } }).eq('id', data.user.id);
 
   // Retrieve profile.
   const profile = unwrap(
@@ -289,7 +293,7 @@ r.post('/oauth/finish', async (req, res) => {
   let repaired = false;
   if (!existing) {
     const role = ['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor'].includes(meta.role) ? meta.role : 'tenant';
-    const ins = await db.from('profiles').insert({ id: u.id, email: u.email ?? null, first_name: first, last_name: last, role, avatar_url: meta.avatar_url ?? meta.picture ?? null }).select('*').single();
+    const ins = await db.from('profiles').insert({ id: u.id, email: u.email ?? null, first_name: first, last_name: last, role, avatar_url: meta.avatar_url ?? meta.picture ?? null, privacy_prefs: { legal_version: LEGAL_VERSION, legal_accepted_at: new Date().toISOString() } }).select('*').single();
     if (ins.error) {
       logger.error({ err: ins.error, userId: u.id }, 'oauth: could not recreate missing profile');
       throw unauthorized('Your account could not be created. Please try again.');

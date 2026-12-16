@@ -25,6 +25,8 @@ import { onPaymentForReferral } from './referrals';
 import { onCoTenancyPaid } from './coTenancy';
 
 type VerifiedTx = Awaited<ReturnType<typeof paystack.verify>>;
+/** Purposes whose late payment can still be used as intended (a prepaid credit, consumed later). */
+const LATE_OK = new Set(['nin_verification']);
 
 /** A late success on a row we had marked failed: credit the payer's wallet once (idempotent by reference) and tell them. */
 async function creditLatePayment(existing: any, tx: VerifiedTx) {
@@ -94,11 +96,20 @@ export async function confirmPayment(reference: string, verified?: VerifiedTx) {
   if (!existing) return { status: 'unknown' as const };
   // Paid after we had given up on it (e.g. a bank transfer that landed after the checkout was closed and marked failed):
   // the money arrived but the thing it was for may be gone or already paid another way, so don't settle it. Credit it.
+  // A verification credit has nothing that can go stale, so a late success simply becomes the usable credit it was meant to be.
+  if (existing.status === 'failed' && tx.status === 'success' && LATE_OK.has(existing.purpose) && tx.amount === Number(existing.amount_kobo) && (!tx.currency || tx.currency === 'NGN')) {
+    const { data: revived } = await db.from('payments').update({ status: 'success', paid_at: new Date().toISOString(), channel: tx.channel })
+      .eq('id', existing.id).eq('status', 'failed').select().maybeSingle();
+    if (revived) { logger.warn({ reference, purpose: existing.purpose }, 'late payment revived as a credit'); return { status: 'success' as string, payment: revived }; }
+  }
   if (existing.status === 'failed' && tx.status === 'success') return creditLatePayment(existing, tx);
   if (existing.status !== 'pending') return { status: existing.status as string, payment: existing };
 
   if (tx.status !== 'success') {
-    if (['failed', 'abandoned', 'reversed'].includes(tx.status))
+    // Paystack calls a checkout that is still open (not paid YET) "abandoned", so only give up on one after an hour;
+    // asking early (the app checks while its checkout is open) must never fail a payment the person is about to make.
+    const stale = Date.now() - new Date(existing.created_at).getTime() > 60 * 60_000;
+    if (['failed', 'reversed'].includes(tx.status) || (tx.status === 'abandoned' && stale))
       await db.from('payments').update({ status: 'failed' }).eq('id', existing.id).eq('status', 'pending');
     return { status: tx.status, payment: existing };
   }

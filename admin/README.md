@@ -100,3 +100,11 @@ Update the privacy policy to say that selfies and ID photos may be kept for up t
 - Reading a private conversation asks for a reason, which is saved in the audit log.
 - Every change an admin makes is written to `admin_actions` with who, what and when.
 - Maintenance mode blocks the app API but keeps `/admin`, sign-in and `/users/me` open so admins can keep working.
+
+## Navigation and speed (12-16)
+
+- Layout: a dark icon rail with one icon per area (red dot = items waiting) opens a light panel listing that area's pages; pages sit on a rounded canvas. "Find any page" (press `.`) searches every area; pin pages with the star (Pinned area); `[` hides the panel. Theme, table spacing and sign-out are at the bottom of the rail.
+- Top bar (sticky): breadcrumb, search (`Ctrl K`), a bell listing every queue with items waiting, a Create menu, and refresh (`r`).
+- Every list table: click a column to sort the page, filter the rows, copy or download the rows shown as CSV. Sort and filter survive the auto-refresh. "Comfy / Compact" in the sidebar sets table spacing.
+- Back returns you to where you were scrolled; a back-to-top button appears on long pages.
+- admin.js and admin.css are served Brotli/gzip-compressed from memory (src/middleware/packedStatic.ts): about 130 KB instead of 578 KB, and a 304 when unchanged.

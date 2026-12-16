@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { LEGAL_VERSION } from '../services/dataRights';
 import multer from 'multer';
 import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
@@ -233,7 +234,7 @@ r.post('/nin/start', async (req, res) => {
     row = await insertVerification({
       // nin_hash must be unique among verified checks: without a NIN each check gets its own placeholder.
       user_id: req.user.id, nin_hash: ninHash ?? `ninja:${randomUUID()}`, nin_last3: nin ? nin.slice(-3) : '---', status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
-      metadata: { provider: 'ninja', identity_key: identityKey, ...(await splitFor(paymentId)), typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
+      metadata: { consent_at: new Date().toISOString(), consent_version: LEGAL_VERSION, provider: 'ninja', identity_key: identityKey, ...(await splitFor(paymentId)), typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
     });
   } catch (err: any) {
     await releaseCredit(paymentId);
@@ -302,7 +303,7 @@ async function startBytid(req: any, res: any, nin: string | undefined, typed: { 
   try {
     row = await insertVerification({
       user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
-      metadata: { provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta },
+      metadata: { consent_at: new Date().toISOString(), consent_version: LEGAL_VERSION, provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta },
     });
   } catch (err: any) {
     await releaseCredit(paymentId);
@@ -311,7 +312,7 @@ async function startBytid(req: any, res: any, nin: string | undefined, typed: { 
   }
   try {
     const live = await createLivenessSession(row.id, redirectUrl ? `${redirectUrl}${redirectUrl.includes('?') ? '&' : '?'}check=${row.id}` : undefined);
-    await db.from('verifications').update({ metadata: { provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta,
+    await db.from('verifications').update({ metadata: { consent_at: new Date().toISOString(), consent_version: LEGAL_VERSION, provider: 'bytid', ...(await splitFor(paymentId)), ...typedMeta,
       liveness_id: live.id, link_url: live.url, expires_at: live.expiresAt, nin_enc: sealNin(nin) } }).eq('id', row.id);
     res.status(201).json({ check: view((await loadCheck(row.id))!) });
   } catch (err) {

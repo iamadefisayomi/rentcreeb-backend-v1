@@ -9,6 +9,8 @@ export type EmailMessage = {
   to: string; subject: string; html: string; text?: string;
   /** Display name to send as, keeping the address from EMAIL_FROM ("RentCreeb Deals" <no-reply@…>). */
   fromName?: string; replyTo?: string; headers?: Record<string, string>;
+  /** Files to attach: base64 content (used for data-access exports). */
+  attachments?: { filename: string; content: string }[];
 };
 
 /** EMAIL_FROM with a different display name. */
@@ -21,6 +23,7 @@ export function fromAddress(name?: string | null) {
 const payload = (m: EmailMessage) => ({
   from: fromAddress(m.fromName), to: m.to, subject: m.subject, html: m.html,
   ...(m.text ? { text: m.text } : {}), ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.headers ? { headers: m.headers } : {}),
+  ...(m.attachments?.length ? { attachments: m.attachments } : {}),
 });
 
 /** Reserved domains (RFC 2606 / 6761) used by demo and test accounts: mail to them can never be delivered. */
