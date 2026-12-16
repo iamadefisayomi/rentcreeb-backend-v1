@@ -111,9 +111,27 @@ r.get('/', async (req, res) => {
  * tenant talk to the artisan. Same shape as GET /:id.
  */
 r.post('/open', async (req, res) => {
-  const b = z.object({ contextType: z.enum(['booking', 'job', 'property']), contextId: z.string().uuid(), with: z.enum(['landlord', 'tenant', 'artisan', 'host']).optional() }).parse(req.body);
+  const b = z.object({ contextType: z.enum(['booking', 'job', 'property', 'agent']), contextId: z.string().uuid(), with: z.enum(['landlord', 'tenant', 'artisan', 'host']).optional() }).parse(req.body);
   const me = req.user.id;
   let other: string | null = null;
+  if (b.contextType === 'agent') {
+    // Straight from an agent's public profile (migration 064). Contact stays on RentCreeb: profiles show no phone or email.
+    const { data: ag } = await db.from('profiles').select('id, role, is_suspended, deleted_at').eq('id', b.contextId).maybeSingle();
+    if (!ag || !['agent', 'estate_manager', 'landlord'].includes(ag.role) || ag.is_suspended || ag.deleted_at) throw notFound('Agent not found');
+    if (ag.id === me) throw badRequest('This is your own profile', 'CHAT_LOCKED');
+    other = ag.id;
+    let conv0 = await ensureConversation('agent', ag.id, me, ag.id);
+    if (!conv0) {
+      // Before 064: fall back to a chat about one of their live listings, so people can still reach them.
+      const { data: lp } = await db.from('properties').select('id').eq('owner_id', ag.id).eq('status', 'approved').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (lp) { conv0 = await ensureConversation('property', lp.id, me, ag.id); if (conv0) { b.contextType = 'property'; b.contextId = lp.id; } }
+    }
+    if (!conv0) throw badRequest('Could not open this chat. Please try again shortly.', 'CHAT_UNAVAILABLE');
+    const { data: prof } = await db.from('profiles').select('id, first_name, last_name, avatar_url, nin_verified, role').eq('id', ag.id).maybeSingle();
+    const conv: any = { id: conv0.id, contextType: b.contextType, contextId: b.contextId, other: prof };
+    await attachContext([conv]);
+    return res.json({ conversation: conv });
+  }
   if (b.contextType === 'property') {
     // Enquiry about a live listing, with its owner. Phone numbers are removed from these messages.
     const { data: p } = await db.from('properties').select('owner_id, status').eq('id', b.contextId).maybeSingle();
@@ -201,7 +219,7 @@ r.post('/:id/messages', async (req, res) => {
     if (!data || data.conversation_id !== c.id) throw badRequest('You can only reply to a message in this chat', 'BAD_REPLY');
     quoted = { id: data.id, body: data.body, attachment_url: data.attachment_url, sender_id: data.sender_id };
   }
-  if (c.context_type === 'property' && b.body) b.body = removePhoneNumbers(b.body);
+  if ((c.context_type === 'property' || c.context_type === 'agent') && b.body) b.body = removePhoneNumbers(b.body); // contact stays on RentCreeb
   const row: Record<string, unknown> = { conversation_id: c.id, sender_id: req.user.id, body: b.body?.trim() || null, attachment_url: b.attachmentUrl };
   if (quoted) row.reply_to_id = quoted.id; // only touch the column when replying, so plain messages work before migration 010
   if (b.attachment) Object.assign(row, { attachment_path: b.attachment.path, attachment_name: b.attachment.name, attachment_type: b.attachment.type, attachment_size: b.attachment.size });

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { db } from '../lib/supabase';
@@ -18,6 +18,11 @@ import { createPayment } from '../services/payments';
 const r = Router();
 r.use(authenticate);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
+/** Who a check is for, without the NIN: normalised first + last name (any order) + date of birth, peppered and hashed. */
+const identityKeyOf = (first: string, last: string, dob: string) => {
+  const n = (x: string) => x.normalize('NFKD').replace(/[^a-z]/gi, '').toLowerCase();
+  return createHash('sha256').update(`${[n(first), n(last)].sort().join('|')}|${dob}|${env.OTP_PEPPER}`).digest('hex');
+};
 const hashNin = (nin: string) => createHash('sha256').update(nin + env.OTP_PEPPER).digest('hex');
 
 // ───────── Paid checks (migration 035): ninja.ng's price + RentCreeb's fee (services/verificationPricing.ts) ─────────
@@ -167,8 +172,10 @@ const view = (row: CheckRow & { failure_reason?: string | null }) => ({
 });
 
 /**
- * Start a NIN check on ninja.ng Hosted KYC. JSON (or form): nin, consent, firstName, middleName, lastName, dateOfBirth
- * (YYYY-MM-DD), gender. Returns { check: { id, url, … } }: open `url` (Ninja's page: NIN, selfie, liveness). Ninja
+ * Start a NIN check on ninja.ng Hosted KYC. JSON (or form): consent, firstName, middleName?, lastName, dateOfBirth
+ * (YYYY-MM-DD). Returns { check: { id, url, … } }: open `url`. The person types their NIN ONCE, on Ninja's page (Ninja
+ * cannot be pre-filled with it), then takes the selfie and liveness check; names and date of birth come from here.
+ * `nin` is still accepted from older apps (then it is also checked against other verified accounts). Ninja
  * compares the selfie with the NIMC photo and the NIMC record with these details, then reports back (webhook
  * /webhooks/ninja, or GET /nin/checks/:id). An open check is returned again instead of starting (and paying for) another.
  * When checks cost something (ninja.ng's price + RentCreeb's fee), each needs a paid check from POST /nin/pay (402 PAYMENT_REQUIRED otherwise);
@@ -177,7 +184,7 @@ const view = (row: CheckRow & { failure_reason?: string | null }) => ({
 r.post('/nin/start', async (req, res) => {
   const optText = z.string().trim().max(80).optional().transform((v) => v || undefined);
   const { nin, consent, ...typed } = z.object({
-    nin: z.string().regex(/^\d{11}$/, 'NIN must be 11 digits'), consent: boolish,
+    nin: z.union([z.string().regex(/^\d{11}$/, 'NIN must be 11 digits'), z.literal('')]).optional().transform((v) => v || undefined), consent: boolish,
     firstName: z.string().trim().min(1, 'First name is required').max(80), middleName: optText,
     lastName: z.string().trim().min(1, 'Last name is required').max(80),
     gender: z.union([z.enum(['male', 'female']), z.literal('')]).optional().transform((v) => v || undefined),
@@ -186,16 +193,20 @@ r.post('/nin/start', async (req, res) => {
   if (!consent) throw badRequest('Consent is required', 'CONSENT_REQUIRED');
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
 
-  const ninHash = hashNin(nin);
+  // Without the NIN (Ninja never gives it back), the record and duplicate checks use who the person is: the name and
+  // date of birth Ninja matched against NIMC (identity_key). A second account with the same identity goes to review.
+  const identityKey = identityKeyOf(typed.firstName, typed.lastName, typed.dateOfBirth);
+  const ninHash = nin ? hashNin(nin) : null;
   const open = await openCheck(req.user.id);
-  if (open && open.nin_hash === ninHash && open.metadata?.link_url) return res.json({ check: view(open), resumed: true });
+  // Same details as the open check: carry on with it (no second payment, no second link).
+  if (open && open.metadata?.link_url && (ninHash ? open.nin_hash === ninHash : open.metadata?.identity_key === identityKey)) return res.json({ check: view(open), resumed: true });
 
   const fee = await feeKobo();
   const used = await failedAttempts(req.user.id);
   if (!fee && used >= env.NIN_MAX_ATTEMPTS)
     throw new HttpError(429, 'Maximum attempts reached', 'VERIFICATION_LOCKED', { suggestions: ['fix_issue', 'contact_support', 'manual_verification'] });
   // Only a NIN held by another VERIFIED account is refused; unverified claims on it are overridden.
-  await assertNinAvailable(ninHash, req.user.id);
+  if (ninHash) await assertNinAvailable(ninHash, req.user.id);
 
   // A different NIN than the open check: close that one (unused, so its paid check is reused below).
   if (open) {
@@ -211,8 +222,9 @@ r.post('/nin/start', async (req, res) => {
   let row: { id: string };
   try {
     row = await insertVerification({
-      user_id: req.user.id, nin_hash: ninHash, nin_last3: nin.slice(-3), status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
-      metadata: { provider: 'ninja', ...(await splitFor(paymentId)), typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
+      // nin_hash must be unique among verified checks: without a NIN each check gets its own placeholder.
+      user_id: req.user.id, nin_hash: ninHash ?? `ninja:${randomUUID()}`, nin_last3: nin ? nin.slice(-3) : '---', status: 'pending', ...(paymentId ? { payment_id: paymentId } : {}),
+      metadata: { provider: 'ninja', identity_key: identityKey, ...(await splitFor(paymentId)), typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth },
     });
   } catch (err: any) {
     await releaseCredit(paymentId);
@@ -228,7 +240,7 @@ r.post('/nin/start', async (req, res) => {
       customerRef: row.id, name: [typed.firstName, typed.lastName].join(' '), email: req.user.email ?? undefined,
       values: { first_name: typed.firstName, middle_name: typed.middleName, last_name: typed.lastName, date_of_birth: typed.dateOfBirth, gender: typed.gender },
     });
-    const metadata = { provider: 'ninja', ...(await splitFor(paymentId)), session_id: link.id, link_url: link.url, expires_at: link.expiresAt, sandbox: link.sandbox || undefined,
+    const metadata = { provider: 'ninja', identity_key: identityKey, ...(await splitFor(paymentId)), session_id: link.id, link_url: link.url, expires_at: link.expiresAt, sandbox: link.sandbox || undefined,
       typed_name: [typed.firstName, typed.middleName, typed.lastName].filter(Boolean).join(' '), typed_gender: typed.gender, typed_dob: typed.dateOfBirth };
     await db.from('verifications').update({ metadata }).eq('id', row.id);
     const fresh = (await loadCheck(row.id))!;

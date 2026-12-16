@@ -127,7 +127,7 @@ r.get('/agents', async (req, res) => {
   }).parse(req.query);
   const clean = (v?: string) => (v ?? '').replace(/[%_,()]/g, ' ').trim();
   let q = db.from('profiles').select(PUBLIC_COLS, { count: 'exact' })
-    .in('role', f.role ? [f.role] : ['agent', 'estate_manager']).eq('onboarding_completed', true).eq('is_suspended', false).is('closed_at', null)
+    .in('role', f.role ? [f.role] : ['agent', 'estate_manager']).eq('onboarding_completed', true).eq('is_suspended', false).is('deleted_at', null)
     .order('nin_verified', { ascending: false }).order('rating_avg', { ascending: false, nullsFirst: false }).order('rating_count', { ascending: false })
     .range((f.page - 1) * f.limit, f.page * f.limit - 1);
   if (f.verified === 'true') q = q.eq('nin_verified', true);

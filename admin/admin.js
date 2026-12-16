@@ -903,7 +903,7 @@
   // ═════════ ID verification ═════════
   var REASON = { FACE_BORDERLINE: ['Close match', 'warn'], MANUAL_REQUEST: ['Asked for manual review', ''], FACE_MISMATCH: ['Face did not match', 'bad'], NIN_NOT_FOUND: ['NIN not found', 'bad'],
     PROVIDER_REVIEW: ['ninja.ng asked for review', 'warn'], PROVIDER_UNKNOWN_OUTCOME: ['Unclear result', 'warn'], DETAILS_MISMATCH: ['Details did not match', 'bad'], NIN_SUSPENDED: ['NIN suspended', 'bad'],
-    UNDERAGE: ['Under 18', 'bad'], LIVENESS_FAILED: ['Liveness failed', 'bad'], LINK_EXPIRED: ['Link expired unused', 'grey'], REPLACED: ['Replaced by a new check', 'grey'], NIN_IN_USE: ['NIN on another account', 'warn'],
+    UNDERAGE: ['Under 18', 'bad'], LIVENESS_FAILED: ['Liveness failed', 'bad'], LINK_EXPIRED: ['Link expired unused', 'grey'], REPLACED: ['Replaced by a new check', 'grey'], NIN_IN_USE: ['NIN on another account', 'warn'], POSSIBLE_DUPLICATE: ['Same person as another verified account?', 'warn'],
     REJECTED_BY_ADMIN: ['Rejected by admin', 'bad'], REVOKED: ['Revoked', 'bad'], SUPERSEDED: ['Superseded', 'grey'] };
   function reasonBadge(v) { var k = v.failure_reason || (v.nin_last3 === '---' && v.status === 'manual_review' ? 'MANUAL_REQUEST' : ''); var x = REASON[k]; return x ? badge(x[0], x[1]) : k ? badge(k.toLowerCase().replace(/_/g, ' '), 'grey') : ''; }
   var DOC = { nin_slip: 'NIN slip', national_id: 'National ID card', passport: 'International passport', drivers_licence: 'Driver’s licence', voters_card: 'Voter’s card', other: 'ID document' };

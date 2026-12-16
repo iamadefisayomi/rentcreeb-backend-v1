@@ -48,9 +48,15 @@ async function sendViaSendchamp(to: string, message: string): Promise<SmsResult>
     signal: AbortSignal.timeout(20_000),
   });
   const json: any = await res.json().catch(() => null);
-  if (res.ok && json?.status === 'success') {
-    logger.info({ to: msisdn.slice(-4), id: json?.data?.id, status: json?.data?.status }, 'sms sent (sendchamp)');
-    return { ok: true, provider: 'sendchamp', status: json?.data?.status ?? 'processing', detail: { id: json?.data?.id } };
+  // Sendchamp answers { status: "success", message: "sent", data: { total_contacts, valid_count, … } } (no per-message id).
+  // valid_count 0 = the number was rejected (not a valid Nigerian/international number).
+  if (res.ok && json?.status === 'success' && json?.data?.valid_count !== 0) {
+    logger.info({ to: msisdn.slice(-4), valid: json?.data?.valid_count }, 'sms sent (sendchamp)');
+    return { ok: true, provider: 'sendchamp', status: json?.message ?? 'sent', detail: { validCount: json?.data?.valid_count ?? null } };
+  }
+  if (res.ok && json?.data?.valid_count === 0) {
+    logger.warn({ to: msisdn.slice(-4) }, 'Sendchamp rejected the phone number');
+    return { ok: false, provider: 'sendchamp', status: 'INVALID_NUMBER', detail: json?.message };
   }
   const why = json?.message ?? json?.errors ?? json?.error;
   if (res.status === 401) logger.error({ why }, 'Sendchamp rejected SENDCHAMP_API_KEY: SMS will not send until it is fixed');
@@ -106,7 +112,9 @@ export async function smsHealth(): Promise<SmsHealth> {
     if (!res.ok || json?.status !== 'success') return { ok: false, state: 'unreachable', provider: 'sendchamp', detail: json?.message ?? `HTTP ${res.status}` };
     const d = json.data ?? {};
     // Shown in the business currency (naira) when Sendchamp gives it, else in the wallet currency.
-    const balance = d.details?.business_amount != null ? `${d.details.business_currency ?? d.business_currency ?? ''} ${d.details.business_amount}`.trim() : `${d.currency ?? ''} ${d.available_balance ?? ''}`.trim();
+    // Sendchamp answers { data: { business_name, wallet_balance: "19999.995" } } (naira); older docs show details.business_amount.
+    const raw = d.wallet_balance ?? d.details?.business_amount ?? d.available_balance;
+    const balance = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? `₦${Number(raw).toLocaleString('en-NG', { maximumFractionDigits: 2 })}` : '';
     return { ok: true, state: 'ok', provider: 'sendchamp', balance, detail: `Sender: ${env.SENDCHAMP_SENDER_NAME} · route: ${env.SENDCHAMP_ROUTE}` };
   } catch (err) { return { ok: false, state: 'unreachable', provider: 'sendchamp', detail: String((err as Error)?.message ?? err) }; }
 }

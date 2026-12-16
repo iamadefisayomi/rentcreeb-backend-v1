@@ -53,7 +53,8 @@ r.get('/by-slug/:slug', async (req, res) => {
   if (!data) throw notFound('Agent not found');
   res.json({ id: data.user_id });
 });
-/** Public profile (§18.1): never private customer data or transaction documents. */
+/** Public profile (§18.1): never private customer data or transaction documents, and no contact details (phone, email,
+ * website, social links): people reach agents only through RentCreeb chat and calls. */
 r.get('/:id/public', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const [{ data: p }, { data: a }, { data: specs }, listings, deals, { data: reviews }, { data: awards }, { data: creds }, { data: membership }] = await Promise.all([
@@ -73,7 +74,7 @@ r.get('/:id/public', async (req, res) => {
   const level = (a?.level ?? computeAgentLevel(stats)) as keyof typeof AGENT_LEVEL_LABEL;
   res.json({
     agent: { id, name: a?.display_name || name(p), avatarUrl: p.avatar_url, title: a?.title ?? null, bio: a?.bio ?? null, accountType: a?.account_type ?? 'independent', yearsExperience: a?.years_experience ?? null,
-      areas: a?.service_areas ?? [], languages: a?.languages ?? [], website: a?.website ?? null, socials: a?.socials ?? {}, slug: a?.public_slug ?? null, rating: Number(p.rating_avg ?? 0), reviews: Number(p.rating_count ?? 0),
+      areas: a?.service_areas ?? [], languages: a?.languages ?? [], slug: a?.public_slug ?? null, rating: Number(p.rating_avg ?? 0), reviews: Number(p.rating_count ?? 0),
       level, levelLabel: AGENT_LEVEL_LABEL[level], responseMinutes: a?.avg_response_minutes ?? null, attendanceRate: stats.attendanceRate, activeListings: listings.count ?? 0, completedDeals: deals.count ?? 0,
       agency: (membership as any)?.teams ? { id: (membership as any).teams.id, name: (membership as any).teams.name } : null },
     badges: [p.nin_verified ? { key: 'identity', label: 'Identity verified' } : null, a?.professional_status === 'verified' ? { key: 'professional', label: 'Professional profile verified' } : null,
