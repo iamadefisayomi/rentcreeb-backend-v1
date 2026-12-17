@@ -1,3 +1,5 @@
+import { MAILBOXES } from '../lib/mailboxes';
+import { allowOutsideSend } from '../lib/email';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -209,8 +211,8 @@ r.post('/waitlist', limiter, async (req, res) => {
   // Welcome email straight away: the "Waitlist welcome" automation (Admin → Mailing → Automations), or a plain fallback
   // if it's switched off or mailing isn't set up. And a note to the RentCreeb inbox.
   // Either way, a delivered welcome moves them from "pending" to "contacted" in Admin → Waitlist.
-  void sendWaitlistWelcome(row.id).then((done) => done ? undefined :
-    sendEmail(b.email, "🎉 You're on the RentCreeb waitlist!", emailHtml(first, "Thanks for joining the RentCreeb waitlist. We'll let you know as soon as it's ready for you.", env.WEB_BASE_URL, 'Visit RentCreeb'))
+  if (allowOutsideSend(b.email)) void sendWaitlistWelcome(row.id).then((done) => done ? undefined :
+    sendEmail(b.email, "🎉 You're on the RentCreeb waitlist!", emailHtml(first, "Thanks for joining the RentCreeb waitlist. We'll let you know as soon as it's ready for you.", env.WEB_BASE_URL, 'Visit RentCreeb'), { sender: 'hello' })
       .then((sent) => sent ? markWaitlistContacted([row.id]) : undefined))
     .catch((err) => logger.warn({ err: err?.message }, 'waitlist welcome email failed'));
   void sendEmail(env.WEB_CONTACT_EMAIL, `New Waitlist Signup • ${b.name}`, plainHtml([
@@ -230,13 +232,18 @@ r.post('/contact', limiter, async (req, res) => {
     name: z.string().trim().min(1).max(120), email: z.string().trim().email().toLowerCase(), message: z.string().trim().min(1).max(5000),
     phone: z.string().trim().max(30).optional(), subject: z.string().trim().max(200).optional(),
     desiredDate: z.string().max(40).optional(), desiredTime: z.string().max(40).optional(),
+    /** Which team: legal requests → legal@, partnerships → partners@, media → press@; otherwise the contact inbox. */
+    inbox: z.enum(['legal', 'partners', 'press']).optional(),
   }).parse(req.body);
   const first = b.name.split(/\s+/)[0];
-  await sendEmail(env.WEB_CONTACT_EMAIL, `New message from ${b.name}`, plainHtml([
+  await sendEmail(b.inbox ? MAILBOXES[b.inbox].address : env.WEB_CONTACT_EMAIL, `New message from ${b.name}`, plainHtml([
     ['Name', b.name], ['Email', b.email], ...(b.phone ? [['Phone', b.phone] as [string, string]] : []), ...(b.subject ? [['Subject', b.subject] as [string, string]] : []),
     ...(b.desiredDate || b.desiredTime ? [['Preferred time', `${b.desiredDate ?? ''} ${b.desiredTime ?? ''}`.trim()] as [string, string]] : []), ['Message', b.message],
   ]), { replyTo: b.email });
-  await sendEmail(b.email, `Dear ${first}, we got your message.`, emailHtml(first, `Thanks for contacting RentCreeb. We received your message and will reply soon.\n\nYour message: "${b.message.slice(0, 500)}"`, env.WEB_BASE_URL, 'Visit RentCreeb'));
+  // The confirmation goes to an address nobody has verified, so it never repeats what was typed (the form can't be
+  // used to send someone else a message "from RentCreeb"), and one address gets at most a few a day.
+  if (allowOutsideSend(b.email))
+    await sendEmail(b.email, 'We got your message', emailHtml(first, 'Thanks for contacting RentCreeb. We received your message and will reply soon. If you did not contact us, you can ignore this email.', env.WEB_BASE_URL, 'Visit RentCreeb'), { sender: b.inbox ?? 'hello' });
   res.json({ success: true });
 });
 

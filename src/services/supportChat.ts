@@ -106,6 +106,6 @@ async function emailUser(t: Ticket, subject: string, inner: string) {
     const { data: p } = await db.from('profiles').select('email, first_name').eq('id', t.user_id).maybeSingle();
     if (!p?.email) return;
     await sendEmail(p.email, `${subject}: ${t.subject}`,
-      `<p>Hi ${esc(p.first_name || 'there')},</p>${inner}<p style="color:#5b6680">Reply in the RentCreeb app (Messages → RentCreeb Support) to continue the conversation. Replies to this email are not monitored.</p>`);
+      `<p>Hi ${esc(p.first_name || 'there')},</p>${inner}<p style="color:#5b6680">Reply in the RentCreeb app (Messages → RentCreeb Support) to continue the conversation, or reply to this email.</p>`, { sender: 'support' });
   } catch (err) { logger.warn({ err }, 'support email to user failed'); }
 }

@@ -5,7 +5,7 @@ import { db } from '../lib/supabase';
 import { uuid } from '../lib/common';
 import { notFound } from '../lib/errors';
 import { authenticate } from '../middleware/auth';
-import { sendEmail } from '../lib/email';
+import { escapeHtml, sendEmail } from '../lib/email';
 import { MONTHLY_CAP, REWARD_CREDITS, claim, codeFor } from '../services/referrals';
 
 /** Referrals (§19) and partner services (§18), migration 050. */
@@ -58,7 +58,7 @@ partnersRouter.post('/:id/enquire', authenticate, async (req, res) => {
   await db.from('partner_leads').insert({ partner_id: id, user_id: req.user.id, note: note ?? null, status: p.email ? 'sent' : 'new' });
   if (p.email) {
     const who = [req.user.first_name, req.user.last_name].filter(Boolean).join(' ') || 'A RentCreeb user';
-    void sendEmail(p.email, `New enquiry from RentCreeb: ${who}`, `<p>${who} asked about your services on RentCreeb.</p>${note ? `<p><b>Their message:</b> ${note.replace(/</g, '&lt;')}</p>` : ''}<p>Phone: ${req.user.phone ?? '—'}<br>Email: ${req.user.email ?? '—'}</p>`).catch(() => {});
+    void sendEmail(p.email, `New enquiry from RentCreeb: ${who}`, `<p>${escapeHtml(who)} asked about your services on RentCreeb.</p>${note ? `<p><b>Their message:</b> ${escapeHtml(note)}</p>` : ''}<p>Phone: ${req.user.phone ?? '—'}<br>Email: ${req.user.email ?? '—'}</p>`).catch(() => {});
   }
   res.status(201).json({ message: `${p.name} will contact you. Your phone number and email were shared with them.` });
 });

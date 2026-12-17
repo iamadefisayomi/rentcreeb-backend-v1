@@ -4,6 +4,7 @@ import { logger } from '../lib/logger';
 import { sendEmail } from '../lib/email';
 import { sendSms } from '../lib/sms';
 import { layout } from './mailing';
+import { mailboxForType } from '../lib/mailboxes';
 
 const expo = new Expo();
 
@@ -102,7 +103,7 @@ async function sendOffPlatform(userId: string, p: any, type: string, title: stri
         <p style="margin:0 0 8px;font-size:17px;font-weight:bold">${esc(title)}</p>
         <p style="margin:0 0 16px">${esc(body).replace(/\n/g, '<br>')}</p>
         <p style="margin:0;font-size:12px;color:#6b7280">${security ? 'If this wasn\'t you, change your password now and contact RentCreeb Support.' : 'You get these emails because Email alerts are on in Settings → Notifications in the RentCreeb app.'}</p>`;
-      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }));
+      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }), mailboxForType(type) ? { sender: mailboxForType(type) } : {});
     }
     if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && (security || prefs.channel_sms)) {
       const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;

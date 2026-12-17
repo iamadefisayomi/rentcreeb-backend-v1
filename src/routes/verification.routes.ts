@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { sniff } from './uploads.routes';
 import { LEGAL_VERSION } from '../services/dataRights';
 import multer from 'multer';
 import { createHash, randomUUID } from 'crypto';
@@ -93,12 +94,15 @@ async function insertVerification(row: Record<string, unknown>) {
   throw error;
 }
 
-const IMAGE = /^image\/(jpeg|jpg|png|webp|heic|heif)$/i;
 /** Keep a copy for a human reviewer, in the private zone. Deleted after the admin decides, or after 30 days. Never blocks the user. */
 async function keepForReview(userId: string, file: Express.Multer.File | undefined, kind: 'selfie' | 'document') {
   if (!file) return null;
-  if (kind === 'selfie' && !IMAGE.test(file.mimetype)) return null;
-  try { return (await uploadToBunny(file.buffer, `verification/${userId}`, `${kind}-${file.originalname || 'image.jpg'}`, true, file.mimetype)).path; }
+  // What the bytes really are (the declared type and file name come from the client): a photo, or a PDF for documents.
+  const real = sniff(file.buffer);
+  const ok = real === 'image/jpeg' || real === 'image/png' || real === 'image/webp' || real === 'image/heic' || (kind === 'document' && real === 'application/pdf');
+  if (!ok) return null;
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' }[real as string];
+  try { return (await uploadToBunny(file.buffer, `verification/${userId}`, `${kind}.${ext}`, true, real!)).path; }
   catch (err) { logger.warn({ err, kind }, 'could not keep verification evidence for review'); return null; }
 }
 
@@ -345,9 +349,10 @@ r.post('/nin/checks/:id/selfie', upload.single('selfie'), async (req, res) => {
   if (v.selfie_path) return res.json({ saved: true, already: true });
   if (v.status !== 'pending' && Date.now() - Date.parse(v.created_at) > 2 * 3600_000) throw conflict('This check is closed', 'CHECK_CLOSED');
   const f = req.file;
-  if (!f || !IMAGE.test(f.mimetype) || f.size > 8 * 1024 * 1024) throw badRequest('Send a photo (JPEG, PNG or WEBP, under 8MB)', 'BAD_FILE');
-  const ext = /png/i.test(f.mimetype) ? 'png' : /webp/i.test(f.mimetype) ? 'webp' : 'jpg';
-  const { path } = await uploadToBunny(f.buffer, `verification/${req.user.id}`, `selfie-${v.id.slice(0, 8)}.${ext}`, true, f.mimetype);
+  const real = f ? sniff(f.buffer) : null; // the bytes, not the declared type
+  if (!f || f.size > 8 * 1024 * 1024 || !(real === 'image/jpeg' || real === 'image/png' || real === 'image/webp')) throw badRequest('Send a photo (JPEG, PNG or WEBP, under 8MB)', 'BAD_FILE');
+  const ext = real === 'image/png' ? 'png' : real === 'image/webp' ? 'webp' : 'jpg';
+  const { path } = await uploadToBunny(f.buffer, `verification/${req.user.id}`, `selfie-${v.id.slice(0, 8)}.${ext}`, true, real);
   await db.from('verifications').update({ selfie_path: path }).eq('id', v.id).is('selfie_path', null);
   res.status(201).json({ saved: true });
 });
@@ -391,7 +396,7 @@ r.post('/manual-request', upload.fields([{ name: 'selfie', maxCount: 1 }, { name
   if (req.user.nin_verified) throw conflict('Already verified', 'ALREADY_VERIFIED');
   const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
   const doc = files.document?.[0];
-  if (doc && !IMAGE.test(doc.mimetype) && doc.mimetype !== 'application/pdf') throw badRequest('The ID document must be a photo or PDF', 'BAD_FILE');
+  if (doc && !['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'].includes(sniff(doc.buffer) ?? '')) throw badRequest('The ID document must be a photo or PDF', 'BAD_FILE');
 
   if (b.nin) await assertNinAvailable(hashNin(b.nin), req.user.id);
   const [selfie_path, document_path] = await Promise.all([keepForReview(req.user.id, files.selfie?.[0], 'selfie'), keepForReview(req.user.id, doc, 'document')]);

@@ -5,7 +5,7 @@ import { uuid, normalizePhone } from '../lib/common';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { authenticate } from '../middleware/auth';
 import { notify } from '../services/notify';
-import { sendEmail } from '../lib/email';
+import { escapeHtml, sendEmail } from '../lib/email';
 import { entitlements, audienceFor } from '../services/plans';
 import { PERMISSIONS } from '../services/teams';
 
@@ -84,7 +84,7 @@ r.post('/members', async (req, res) => {
   const m = unwrap(await db.from('team_members').insert({ team_id: team.id, user_id: found?.id ?? null, invite_email: found ? null : b.email?.toLowerCase() ?? null, invite_phone: found ? null : phone, permissions: b.permissions, invited_by: req.user.id, ...(b.artisanRole ? { artisan_role: b.artisanRole, skills: b.skills ?? [] } : {}) }).select().single());
   if (found) void notify(found.id, 'announcement', 'Team invitation', `${name(req.user)} invited you to join ${team.name} on RentCreeb. Open Team to accept.`, { teamMemberId: m.id });
   else if (b.email) void sendEmail(b.email, `${name(req.user)} invited you to their RentCreeb team`,
-    `<p>${name(req.user)} invited you to help manage their properties on RentCreeb.</p><p>Download the RentCreeb app or visit rentcreeb.com, sign up with this email address, and open <b>Team</b> to accept.</p>`).catch(() => {});
+    `<p>${escapeHtml(name(req.user))} invited you to help manage their properties on RentCreeb.</p><p>Download the RentCreeb app or visit rentcreeb.com, sign up with this email address, and open <b>Team</b> to accept.</p>`).catch(() => {});
   res.status(201).json({ member: m, message: found ? 'Invitation sent' : 'Invitation saved. They will see it when they sign up with that email or phone.' });
 });
 

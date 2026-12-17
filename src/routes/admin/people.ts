@@ -1,3 +1,4 @@
+import type { Mailbox } from '../../lib/mailboxes';
 import type { Request, Router } from 'express';
 import { z } from 'zod';
 import { priceOf } from '../../services/verificationPricing';
@@ -73,10 +74,10 @@ async function purgeEvidence(userId: string) {
   await purgeVerificationEvidence((q) => q.eq('user_id', userId));
 }
 
-async function emailUser(userId: string, subject: string, text: string) {
+async function emailUser(userId: string, subject: string, text: string, sender: Mailbox = 'support') {
   const { data: p } = await db.from('profiles').select('email, first_name').eq('id', userId).maybeSingle();
   if (!p?.email) return;
-  await sendEmail(p.email, subject, `<p>Hi ${escHtml(p.first_name || 'there')},</p><p>${escHtml(text).replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`);
+  await sendEmail(p.email, subject, `<p>Hi ${escHtml(p.first_name || 'there')},</p><p>${escHtml(text).replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`, { sender });
 }
 
 /** Mark a user as NIN-verified, from a specific review (or none). Refuses if the NIN already belongs to another verified account. */
@@ -107,7 +108,7 @@ async function approveIdentity(req: Request, userId: string, verificationId: str
   if (realNin) await releaseOtherClaims(v.nin_hash, userId);
   await purgeEvidence(userId);
   await notify(userId, 'verified', 'Identity verified ✅', 'Your account is now fully verified.');
-  await emailUser(userId, 'Your RentCreeb identity is verified', 'Good news: our team has verified your identity. You now have full access to RentCreeb.');
+  await emailUser(userId, 'Your RentCreeb identity is verified', 'Good news: our team has verified your identity. You now have full access to RentCreeb.', 'verify');
   await audit(req, 'user.verify', 'user', userId, { verificationId: v?.id, note });
 }
 
@@ -230,7 +231,7 @@ export function mountPeople(r: Router) {
     // Block (or restore) sign-in and token refresh too, so the app is locked out within the hour, not just on the next API call.
     const ban = await db.auth.admin.updateUserById(id, { ban_duration: suspended ? '876000h' : 'none' });
     if (ban.error) logger.warn({ err: ban.error }, 'could not update auth ban');
-    if (notifyUser && suspended) await emailUser(id, 'Your RentCreeb account has been suspended', `Your account has been suspended${reason ? ': ' + reason : '.'}\nIf you think this is a mistake, reply to this email.`);
+    if (notifyUser && suspended) await emailUser(id, 'Your RentCreeb account has been suspended', `Your account has been suspended${reason ? ': ' + reason : '.'}\nIf you think this is a mistake, reply to this email.`, 'trust');
     if (!suspended) await notify(id, 'account_restored', 'Account restored', 'Your RentCreeb account is active again.');
     await audit(req, suspended ? 'user.suspend' : 'user.unsuspend', 'user', id, reason ? { reason } : {});
     res.status(204).end();
@@ -425,7 +426,7 @@ export function mountPeople(r: Router) {
     await purgeEvidence(v.user_id);
     const msg = b.allowRetry ? `${b.reason}\nYou can try again in the app.` : b.reason;
     await notify(v.user_id, 'verification_failed', 'Identity check unsuccessful', msg);
-    await emailUser(v.user_id, 'About your RentCreeb identity check', msg);
+    await emailUser(v.user_id, 'About your RentCreeb identity check', msg, 'verify');
     await audit(req, 'verification.reject', 'verification', id, { reason: b.reason, allowRetry: b.allowRetry, userId: v.user_id });
     res.status(204).end();
   });

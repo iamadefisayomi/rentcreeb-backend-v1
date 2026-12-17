@@ -9,6 +9,7 @@ import { issueOtp, verifyOtp } from '../lib/otp';
 import { sendSms } from '../lib/sms';
 import { authenticate, forgetToken } from '../middleware/auth';
 import { logger } from '../lib/logger';
+import { assertLoginAllowed, recordLoginFailure, recordLoginSuccess } from '../lib/loginGuard';
 import { isWebUrl, verifyBetterAuthHash } from '../lib/webAuth';
 import { finishSignInChallenge, methodAvailable, maskEmail, maskPhone, destinationOf, resendSignInCode, sendTwoFactorCode, startSignInChallenge } from '../services/twoFactor';
 import { securityAlert } from '../services/notify';
@@ -147,18 +148,21 @@ r.post('/register', async (req, res) => {
 
 /** identifier = email OR phone */
 r.post('/login', async (req, res) => {
-  const { identifier, password } = z.object({ identifier: z.string().min(3), password: z.string().min(1) }).parse(req.body);
+  const { identifier, password } = z.object({ identifier: z.string().min(3).max(320), password: z.string().min(1).max(200) }).parse(req.body);
   let email = identifier.toLowerCase();
   if (!identifier.includes('@')) {
     const phone = phoneSchema.parse(identifier);
     const { data } = await db.from('profiles').select('email').eq('phone', phone).maybeSingle();
-    if (!data?.email) throw unauthorized('Invalid credentials');
+    if (!data?.email) { recordLoginFailure(phone); throw unauthorized('Invalid credentials'); }
     email = data.email;
   }
+  // Many machines guessing one account's password: paused per account (lib/loginGuard), whichever identifier is used.
+  assertLoginAllowed(email);
   let { data, error } = await anonClient().auth.signInWithPassword({ email, password });
   if (error && /not confirmed/i.test(error.message)) throw unauthorized('Confirm your email first: open the link we emailed you, or request a new one.', 'EMAIL_NOT_CONFIRMED');
   if ((error || !data.session) && await tryLegacyPassword(email, password)) ({ data, error } = await anonClient().auth.signInWithPassword({ email, password }));
-  if (error || !data.session) throw unauthorized('Invalid credentials');
+  if (error || !data.session) { recordLoginFailure(email); throw unauthorized('Invalid credentials'); }
+  recordLoginSuccess(email);
   const profile = unwrap(await db.from('profiles').select('*').eq('id', data.user.id).single());
   // Two-factor on: no session yet, a code goes to the phone / email instead.
   await refuseNewAccountIfSignupsOff(data.user, !!profile.onboarding_completed);
@@ -350,8 +354,10 @@ r.post('/change-password', authenticate, async (req, res) => {
     .refine((d) => d.currentPassword !== d.newPassword, { path: ['newPassword'], message: 'New password must be different' })
     .parse(req.body);
   if (!req.user.email) throw badRequest('This account has no password sign-in');
+  assertLoginAllowed(req.user.email); // a stolen session can't be used to guess the current password either
   const { error: bad } = await anonClient().auth.signInWithPassword({ email: req.user.email, password: b.currentPassword });
-  if (bad) throw badRequest('Current password is incorrect', 'WRONG_PASSWORD');
+  if (bad) { recordLoginFailure(req.user.email); throw badRequest('Current password is incorrect', 'WRONG_PASSWORD'); }
+  recordLoginSuccess(req.user.email);
   const { error } = await db.auth.admin.updateUserById(req.user.id, { password: b.newPassword });
   if (error) throw badRequest(error.message);
   await db.auth.admin.signOut(req.headers.authorization!.slice(7), 'others');

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { env } from '../config/env';
+import { MAILBOXES } from '../lib/mailboxes';
 import { db } from '../lib/supabase';
 import { badRequest, HttpError } from '../lib/errors';
 import { sendEmail } from '../lib/email';
@@ -144,13 +145,13 @@ export async function emailApplicant(app: { name: string; email: string }, subje
   const inner = `<p style="margin:0 0 14px">Hi ${esc(first)},</p>${paras(message)}${o.details ? rows(o.details) : ''}` +
     (o.token ? button(statusUrl(o.token), o.buttonLabel ?? 'View your application') + `<p style="font-size:12px;color:#64748b;margin:0 0 14px">This link is private to you. Keep it to follow your application, reply to us and see any updates.</p>` : '') +
     `<p style="margin:0">The RentCreeb team</p>`;
-  return sendEmail(app.email, subject, layout(inner, { kind: 'service', preheader: message.slice(0, 120) }), { fromName: 'RentCreeb Careers', replyTo: env.WEB_CONTACT_EMAIL });
+  return sendEmail(app.email, subject, layout(inner, { kind: 'service', preheader: message.slice(0, 120) }), { sender: 'careers' });
 }
 
 /** Email to the hiring inbox, with a link to the application in the admin dashboard. */
 export async function emailTeam(appId: string, subject: string, message: string, details: [string, string | null | undefined][] = [], replyTo?: string) {
   const inner = `${paras(message)}${rows(details)}${env.API_PUBLIC_URL ? button(adminUrl(appId), 'Open in the dashboard') : ''}`;
-  return sendEmail(env.WEB_CONTACT_EMAIL, subject, layout(inner, { kind: 'service' }), { fromName: 'RentCreeb Careers', ...(replyTo ? { replyTo } : {}) });
+  return sendEmail(MAILBOXES.careers.address, subject, layout(inner, { kind: 'service' }), { sender: 'careers', ...(replyTo ? { replyTo } : {}) });
 }
 
 export const MODE_LABEL: Record<string, string> = { video: 'Video call', phone: 'Phone call', in_person: 'In person' };

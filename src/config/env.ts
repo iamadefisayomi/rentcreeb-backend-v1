@@ -96,10 +96,12 @@ const schema = z.object({
 
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('RentCreeb <no-reply@rentcreeb.com>'),
+  /** Sender (and reply-to) for everything about money: receipts, payments, rent, bills, plans, payouts, refunds, invoices. */
+  BILLING_EMAIL: z.string().email().default('billings@rentcreeb.com'),
   /** Inbox that receives Contact Support / Report a Bug submissions (optional; tickets are always stored). */
-  SUPPORT_EMAIL: z.string().email().optional(),
+  SUPPORT_EMAIL: z.string().email().default('support@rentcreeb.com'),
   // Monitoring (lib/monitor.ts): where alerts go. Comma-separated emails and/or a Slack/Discord-style webhook URL.
-  ALERT_EMAILS: z.string().optional(),
+  ALERT_EMAILS: z.string().default('alerts@rentcreeb.com'),
   ALERT_WEBHOOK_URL: z.string().url().optional(),
   ALERT_MEMORY_MB: z.coerce.number().int().min(64).default(450), // Render free/starter instances have 512 MB
   /** Public address of this API (links in emails: unsubscribe, tracking). Render sets RENDER_EXTERNAL_URL itself. */

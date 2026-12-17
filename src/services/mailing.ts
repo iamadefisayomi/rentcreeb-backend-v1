@@ -223,7 +223,8 @@ function message(content: Content, c: Contact, sendId: string): EmailMessage {
     headers['List-Unsubscribe'] = `<${links.oneClick(c.token, sendId)}>`;
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
   }
-  return { to: c.email, subject: r.subject, html: r.html, text: r.text, fromName: content.from_name ?? undefined, replyTo: content.reply_to ?? undefined, headers };
+  // Marketing comes from news@ (replies reach support); service messages from no-reply@.
+  return { to: c.email, subject: r.subject, html: r.html, text: r.text, fromName: content.from_name ?? undefined, replyTo: content.reply_to ?? undefined, headers, ...(content.kind === 'marketing' ? { sender: 'news' as const } : {}) };
 }
 
 // ───────── contacts ─────────
@@ -510,7 +511,7 @@ export async function sendTest(content: Content, to: string[]) {
   for (const addr of to) {
     const { data: c } = await db.from('mailing_contacts').select(CONTACT_COLS).eq('email', normalizeEmail(addr)).maybeSingle();
     const r = render(content, (c as Contact) ?? { ...sample, email: addr });
-    await sendEmail(addr, `[Test] ${r.subject}`, r.html, { text: r.text, fromName: content.from_name ?? undefined, replyTo: content.reply_to ?? undefined });
+    await sendEmail(addr, `[Test] ${r.subject}`, r.html, { text: r.text, fromName: content.from_name ?? undefined, replyTo: content.reply_to ?? undefined, ...(content.kind === 'marketing' ? { sender: 'news' as const } : {}) });
   }
 }
 

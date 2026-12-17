@@ -1,5 +1,6 @@
 import { Resend } from 'resend';
 import { env } from '../config/env';
+import { MAILBOXES, type Mailbox } from './mailboxes';
 import { logger } from './logger';
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
@@ -11,18 +12,43 @@ export type EmailMessage = {
   fromName?: string; replyTo?: string; headers?: Record<string, string>;
   /** Files to attach: base64 content (used for data-access exports). */
   attachments?: { filename: string; content: string }[];
+  /** Send from one of RentCreeb's mailboxes (lib/mailboxes) instead of EMAIL_FROM; replies go there too unless replyTo is set. */
+  sender?: Mailbox;
 };
+
+/** For user-supplied text put into an email's HTML: names, titles, notes. */
+export const escapeHtml = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+/** One line, no control characters (subjects and display names: no header tricks, no fake multi-line senders). */
+const oneLine = (v: string, max: number) => v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * Emails that someone who is not signed in can cause (contact form, waitlist): at most PER_DAY to one address a day,
+ * so the forms can't be used to flood a stranger's inbox. Per instance, in memory.
+ */
+const PER_DAY = 3;
+const outsideSends = new Map<string, { n: number; day: string }>();
+export function allowOutsideSend(to: string) {
+  const day = new Date().toISOString().slice(0, 10); const k = to.trim().toLowerCase();
+  const e = outsideSends.get(k);
+  if (!e || e.day !== day) { outsideSends.set(k, { n: 1, day }); if (outsideSends.size > 50_000) outsideSends.clear(); return true; }
+  if (e.n >= PER_DAY) return false;
+  e.n += 1; return true;
+}
 
 /** EMAIL_FROM with a different display name. */
 export function fromAddress(name?: string | null) {
   if (!name?.trim()) return env.EMAIL_FROM;
   const addr = /<([^>]+)>/.exec(env.EMAIL_FROM)?.[1] ?? env.EMAIL_FROM;
-  return `${name.trim().replace(/["<>]/g, '')} <${addr}>`;
+  return `${oneLine(name, 80).replace(/["<>]/g, '')} <${addr}>`;
 }
 
+/** A mailbox as a From address, with its own display name or the one given. */
+const mailboxFrom = (box: Mailbox, name?: string | null) => `${oneLine(name?.trim() || MAILBOXES[box].name, 80).replace(/["<>]/g, '')} <${box === 'billing' ? env.BILLING_EMAIL : MAILBOXES[box].address}>`;
+const mailboxAddress = (box: Mailbox) => (box === 'billing' ? env.BILLING_EMAIL : MAILBOXES[box].address);
+
 const payload = (m: EmailMessage) => ({
-  from: fromAddress(m.fromName), to: m.to, subject: m.subject, html: m.html,
-  ...(m.text ? { text: m.text } : {}), ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.headers ? { headers: m.headers } : {}),
+  from: m.sender ? mailboxFrom(m.sender, m.fromName) : fromAddress(m.fromName), to: m.to, subject: oneLine(m.subject, 200), html: m.html,
+  ...(m.text ? { text: m.text } : {}), ...(m.replyTo ? { replyTo: m.replyTo } : m.sender ? { replyTo: mailboxAddress(m.sender) } : {}), ...(m.headers ? { headers: m.headers } : {}),
   ...(m.attachments?.length ? { attachments: m.attachments } : {}),
 });
 

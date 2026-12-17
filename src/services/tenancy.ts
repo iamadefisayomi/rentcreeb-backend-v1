@@ -82,7 +82,7 @@ export async function sendRentReminder(t: any, landlordId: string, template: str
   for (const ch of channels) {
     if (ch === 'in_app' && v.tenant) { await notify(v.tenant.id, 'rent_reminder', 'Rent reminder', msg, { tenancyId: t.id }); used.push(ch); }
     if (ch === 'sms' && phone) { await sendSms(phone, `RentCreeb: ${msg}`); used.push(ch); }
-    if (ch === 'email' && email) { await sendEmail(email, 'Rent reminder', `<p>${msg.replace(/</g, '&lt;')}</p><p>— Sent via RentCreeb</p>`); used.push(ch); }
+    if (ch === 'email' && email) { await sendEmail(email, 'Rent reminder', `<p>${msg.replace(/</g, '&lt;')}</p><p>— Sent via RentCreeb</p>`, { sender: 'billing' }); used.push(ch); }
   }
   if (used.length) await db.from('rent_reminders').insert(used.map((channel) => ({ tenancy_id: t.id, landlord_id: landlordId, channel, message: msg })));
   return used;
