@@ -8,6 +8,7 @@ import { signPrivateUrl } from '../lib/bunny';
 import { authenticate, requireRole } from '../middleware/auth';
 import { notify } from '../services/notify';
 import { contentHash, defaultClauses, type Clause, type LeaseFields } from '../services/leaseTemplate';
+import { fillClauses, savedTemplate, tenancyValues } from '../services/agreementTemplates';
 import QRCode from 'qrcode';
 import { issueCertificate, verifyUrl } from './rentRules.routes';
 
@@ -296,7 +297,10 @@ r.post('/:id/leases', requireRole(...MANAGERS), async (req, res) => {
     rentNaira: naira(t.rent_kobo), frequency: t.frequency, startDate: t.lease_start, endDate: t.lease_end,
     cautionNaira: t.properties?.caution_fee_kobo ? naira(t.properties.caution_fee_kobo) : null, state: t.properties?.state ?? 'Lagos',
   };
-  const lease = unwrap(await db.from('lease_agreements').insert({ tenancy_id: t.id, landlord_id: t.landlord_id, tenant_id: t.tenant_id, fields, clauses: defaultClauses(fields) }).select().single());
+  // The landlord's own edited template (Agreement templates) when they have one, else the standard.
+  const mine = await savedTemplate(req.user.id, 'tenancy_agreement');
+  const clauses = mine ? fillClauses(mine.clauses, tenancyValues(t)) : defaultClauses(fields);
+  const lease = unwrap(await db.from('lease_agreements').insert({ tenancy_id: t.id, landlord_id: t.landlord_id, tenant_id: t.tenant_id, fields, clauses, ...(mine?.title ? { title: mine.title } : {}) }).select().single());
   res.status(201).json({ lease });
 });
 r.get('/leases/:lid', async (req, res) => {

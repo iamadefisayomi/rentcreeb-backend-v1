@@ -10,6 +10,8 @@ import { escapeHtml, sendEmail } from '../lib/email';
 import { authenticate, requireRole, requireVerified } from '../middleware/auth';
 import { createPayment } from '../services/payments';
 import { notify } from '../services/notify';
+import { REASON_TEXT, serveNotice } from '../services/tenancyNotices';
+import { longDate } from '../services/agreementTemplates';
 import { settleRent } from '../services/rent';
 import { propertyAccess } from '../services/propertyOS';
 import { DEFAULT_REMINDER, sendRentReminder, TENANCY_SELECT, tenancyView, type TenancyState } from '../services/tenancy';
@@ -248,20 +250,25 @@ r.post('/:id/terminate', requireRole(...MANAGERS), async (req, res) => {
   if (t.status !== 'active') throw badRequest('This lease has already ended', 'BAD_STATE');
   if (t.terminates_on) throw conflict('Notice has already been given on this lease', 'NOTICE_GIVEN');
   const b = z.object({
-    noticeDays: z.union([z.literal(30), z.literal(60), z.literal(90)]),
+    // Lagos Tenancy Law 2011 s.13: monthly 1 month, quarterly 3 months, yearly 6 months; the app suggests the right one.
+    noticeDays: z.number().int().min(7).max(365),
     reason: z.enum(['non_payment', 'lease_violation', 'property_sold', 'end_of_term', 'mutual_agreement']),
+    note: z.string().trim().max(1000).optional(),
   }).parse(req.body);
   const terminatesOn = new Date(Date.now() + b.noticeDays * 864e5).toISOString().slice(0, 10);
   await db.from('tenancies').update({ notice_given_at: new Date().toISOString(), notice_days: b.noticeDays, terminates_on: terminatesOn, termination_reason: b.reason }).eq('id', t.id);
   await db.from('lease_renewals').update({ status: 'cancelled', responded_at: new Date().toISOString() }).eq('tenancy_id', t.id).eq('status', 'pending');
   // Instalments due after the move-out date no longer apply.
   await db.from('rent_payments').delete().eq('tenancy_id', t.id).eq('status', 'due').gt('due_date', terminatesOn);
+  // The formal notice to quit (from the landlord's own template or the standard), downloadable by both sides.
+  const notice = await serveNotice({ tenancyId: t.id, kind: 'notice_to_quit', issuerId: req.user.id, reason: b.reason, noticeDays: b.noticeDays, effectiveOn: terminatesOn,
+    values: { quit_date: longDate(terminatesOn), reason: [REASON_TEXT[b.reason], b.note].filter(Boolean).join(' ') } });
   const reasonText = { non_payment: 'non-payment of rent', lease_violation: 'violation of lease terms', property_sold: 'the property being sold', end_of_term: 'the end of the fixed term', mutual_agreement: 'mutual agreement' }[b.reason];
   if (t.tenant_id) await notify(t.tenant_id, 'lease_terminated', 'Notice to end your lease',
-    `Your landlord has given ${b.noticeDays} days’ notice due to ${reasonText}. Your lease ends on ${terminatesOn}.`, { tenancyId: t.id });
+    `Your landlord has given ${b.noticeDays} days’ notice due to ${reasonText}. Your lease ends on ${terminatesOn}. Read the notice to quit in the app.`, { tenancyId: t.id, noticeId: notice?.id ?? null });
   const phone = t.tenant?.phone ?? t.invite_phone;
   if (phone) await sendSms(phone, `RentCreeb: your landlord has given ${b.noticeDays} days' notice to end your lease (${reasonText}). Lease ends ${terminatesOn}.`);
-  res.json({ terminatesOn });
+  res.json({ terminatesOn, noticeId: notice?.id ?? null });
 });
 
 /** Tenant pays the currently due rent via Paystack; landlord wallet is credited on success. */

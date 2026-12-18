@@ -6,6 +6,8 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { uuid, fullName } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { notify } from '../services/notify';
+import { serveNotice } from '../services/tenancyNotices';
+import { longDate } from '../services/agreementTemplates';
 import { teamAccess } from '../services/teams';
 import { signPrivateUrl } from '../lib/bunny';
 import { CHECKLISTS, MEMBER_PERMS, reconcile, tenancyAccess } from '../services/tenantOS';
@@ -89,6 +91,9 @@ r.post('/tenancies/:id/notice', ...U, async (req, res) => {
   const { error } = await db.from('tenancies').update({ ...patch, vacate_notice_at: now, vacate_on: b.vacateOn, move_out_status: 'notice_given', forwarding_address: b.forwardingAddress ?? null }).eq('id', t.id);
   if (error) await db.from('tenancies').update(patch).eq('id', t.id);
   await db.from('lease_renewals').update({ status: 'cancelled', responded_at: now }).eq('tenancy_id', t.id).eq('status', 'pending');
+  // The written notice (from the tenant's own template or the standard), downloadable by both sides.
+  void serveNotice({ tenancyId: t.id, kind: 'tenant_notice', issuerId: req.user.id, reason: b.reason ?? null, noticeDays: days, effectiveOn: b.vacateOn,
+    values: { vacate_date: longDate(b.vacateOn), forwarding_address: b.forwardingAddress ?? '' } });
   void notify(t.landlord_id, 'tenancy', 'Notice to vacate', `${nm(req.user)} will move out on ${b.vacateOn}${b.reason ? `: ${b.reason.slice(0, 100)}` : ''}.`, { tenancyId: t.id });
   res.json({ ok: true, shorterThanAgreed: required > 0 && days < required, requiredDays: required || null,
     note: required > 0 && days < required ? `Your agreement asks for ${required} days’ notice. Talk to your landlord about the shorter period.` : 'Notice recorded. Book the move-out inspection next.' });
