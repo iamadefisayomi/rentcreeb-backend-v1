@@ -11,8 +11,11 @@ import { createPayment } from '../services/payments';
 import { env } from '../config/env';
 import { notify, SECURITY_TYPE } from '../services/notify';
 import { logger } from '../lib/logger';
+import { withdrawalsOnRiskHold } from '../services/paymentRisk';
 
 const DAY = 864e5;
+/** Wallet credits that are card money coming back: held like top-ups. */
+const CARD_ORIGIN_KINDS = ['topup', 'late_payment', 'utility_refund', 'shortlet_deposit_return'];
 /** Payout account changes and fresh card top-ups wait this long before they can be withdrawn (stolen-card / takeover guard). */
 const HOLD_MS = DAY;
 
@@ -89,15 +92,20 @@ r.post('/withdraw', payoutLimit, requireVerified, async (req, res) => {
     const until = new Date(Date.parse(bank.changed_at) + HOLD_MS);
     throw forbidden(`Your payout account was changed recently. Withdrawals resume ${until.toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.`, 'PAYOUT_ACCOUNT_HOLD');
   }
-  // Money added by card in the last 24 h can be spent in the app but not withdrawn yet (card-fraud cash-out guard).
+  // A payment flagged for fraud review (or confirmed as fraud) pauses withdrawals until staff clear it (migration 066).
+  if (await withdrawalsOnRiskHold(req.user.id)) {
+    throw forbidden('Withdrawals are paused while we check a recent payment on your account. This usually takes less than a day. Contact support if you have questions.', 'PAYMENT_REVIEW_HOLD');
+  }
+  // Money that came in by card in the last 24 h can be spent in the app but not withdrawn yet (card-fraud cash-out guard).
+  // That is top-ups, and card money that reaches the wallet another way: late payments, failed utility purchases, short-let deposits.
   const [{ data: w0 }, { data: recent }] = await Promise.all([
     db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle(),
-    db.from('payments').select('amount_kobo').eq('user_id', req.user.id).eq('purpose', 'wallet_topup').eq('status', 'success').gte('paid_at', new Date(Date.now() - HOLD_MS).toISOString()),
+    db.from('wallet_transactions').select('amount_kobo').eq('user_id', req.user.id).eq('direction', 'credit').in('kind', CARD_ORIGIN_KINDS).gte('created_at', new Date(Date.now() - HOLD_MS).toISOString()),
   ]);
   const available = Number(w0?.available_kobo ?? 0);
   const onHold = Math.min(available, (recent ?? []).reduce((s, p) => s + Number(p.amount_kobo), 0));
   if (amountKobo > available - onHold) {
-    throw forbidden(onHold ? `₦${(onHold / 100).toLocaleString('en-NG')} you added by card in the last 24 hours can't be withdrawn yet. You can withdraw up to ₦${(Math.max(0, available - onHold) / 100).toLocaleString('en-NG')} now.` : 'Insufficient balance', onHold ? 'TOPUP_HOLD' : 'INSUFFICIENT_FUNDS');
+    throw forbidden(onHold ? `₦${(onHold / 100).toLocaleString('en-NG')} that came in by card in the last 24 hours can't be withdrawn yet. You can withdraw up to ₦${(Math.max(0, available - onHold) / 100).toLocaleString('en-NG')} now.` : 'Insufficient balance', onHold ? 'TOPUP_HOLD' : 'INSUFFICIENT_FUNDS');
   }
   const reference = `RC_WD_${randomUUID().replace(/-/g, '').slice(0, 18)}`;
   const { error } = await db.rpc('wallet_debit', { p_user: req.user.id, p_amount: amountKobo, p_kind: 'withdrawal', p_desc: 'Withdrawal', p_ref: reference });

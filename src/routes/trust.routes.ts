@@ -42,7 +42,9 @@ r.post('/listings/:id/authority', authenticate, requireRole('agent', 'landlord',
   const { data: p } = await db.from('properties').select('id, owner_id, authority_status').eq('id', id).maybeSingle();
   if (!p || p.owner_id !== req.user.id) throw notFound('Listing not found');
   const { count } = await db.from('property_documents').select('id', { count: 'exact', head: true }).eq('property_id', id).in('doc_type', ['title', 'authority', 'agreement']);
-  if (!count) throw badRequest(b.basis === 'owner' ? 'Upload a title document (C of O, deed, survey…) for this property first' : 'Upload the owner’s written authority (mandate / letter) for this property first', 'NO_DOCUMENTS');
+  // A mandate the owner signed on RentCreeb (Agreement → owner's authority) counts as the written authority.
+  const { count: signed } = b.basis === 'owner' ? { count: 0 } : await db.from('agreement_documents').select('id', { count: 'exact', head: true }).eq('subject_type', 'listing_authority').eq('subject_id', id).eq('status', 'signed').then((x) => x, () => ({ count: 0 }));
+  if (!count && !signed) throw badRequest(b.basis === 'owner' ? 'Upload a title document (C of O, deed, survey…) for this property first' : 'Upload the owner’s written authority (mandate / letter), or have the owner sign one on RentCreeb, first', 'NO_DOCUMENTS');
   await db.from('properties').update({ authority_status: 'submitted', authority_basis: b.basis, authority_note: b.note ?? null }).eq('id', id);
   res.json({ status: 'submitted', message: 'Thanks. RentCreeb will review your authority documents.' });
 });

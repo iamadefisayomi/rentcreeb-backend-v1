@@ -64,3 +64,29 @@ test('notice periods follow the Lagos Tenancy Law, and tenancy values fill the t
   const lease = fillClauses(templateByKey('tenancy_agreement')!.clauses, v).map((c) => c.body).join(' ');
   assert.ok(lease.includes('Ada Obi') && lease.includes('Tunde Bello') && lease.includes('1 January 2026'), lease.slice(0, 300));
 });
+
+import { readFileSync } from 'node:fs';
+import { coTenancyValues } from '../src/services/coTenancy.ts';
+
+test('every flow that writes an agreement points at a template that exists', () => {
+  const src = readFileSync(new URL('../src/services/agreementDocs.ts', import.meta.url), 'utf8');
+  const keys = [...src.matchAll(/templateKey: '(\w+)'/g)].map((m) => m[1]);
+  assert.ok(keys.length >= 9, `found ${keys.length}`);
+  for (const k of keys) assert.ok(templateByKey(k), `missing template ${k}`);
+  for (const k of ['joint_tenancy', 'approved_occupancy', 'room_licence', 'tenancy_agreement', 'guarantor_undertaking', 'notice_to_quit', 'notice_recover_possession', 'tenant_notice']) assert.ok(templateByKey(k), k);
+});
+
+test('co-tenancy values fill every blank in the co-tenancy templates', () => {
+  const v = coTenancyValues({
+    propertyAddress: '12 Bode Thomas, Surulere', state: 'Lagos', structure: 'approved_occupancy', startDate: '2027-01-01', endDate: null, frequency: 'monthly', totalRentKobo: 30_000_000, noticeDays: 30,
+    landlord: { name: 'Ada Obi', onPlatform: true, consent: 'signs' },
+    parties: [{ userId: 'a', name: 'Tunde', role: 'primary_tenant', room: 'Room 1', shareKobo: 15_000_000, depositKobo: 0 }, { userId: 'b', name: 'Kemi', role: 'occupant', room: 'Room 2', shareKobo: 15_000_000, depositKobo: 5_000_000 }],
+    utilities: null, maintenance: null, sharedSpaces: ['kitchen'], houseRules: 'No smoking', visitors: null,
+  } as any);
+  for (const k of ['joint_tenancy', 'approved_occupancy', 'room_licence']) {
+    for (const f of placeholders(templateByKey(k)!.clauses)) assert.ok(v[f.key] !== undefined, `${k}: no value for ${f.key}`);
+  }
+  assert.equal(v.occupant_name, 'Kemi');
+  assert.equal(v.share_amount, '150,000');
+  assert.equal(v.deposit_amount, '50,000');
+});

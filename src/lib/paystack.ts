@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { env } from '../config/env';
 import { HttpError } from './errors';
+import type { PaystackTx } from '../services/paymentRisk';
 
 const BASE = 'https://api.paystack.co';
 
@@ -27,7 +28,7 @@ export const paystack = {
               callback_url: p.callbackUrl ?? env.PAYSTACK_CALLBACK_URL, metadata: p.metadata },
     }),
   verify: (reference: string) =>
-    ps<{ status: string; amount: number; reference: string; channel: string; currency: string }>(`/transaction/verify/${encodeURIComponent(reference)}`),
+    ps<PaystackTx>(`/transaction/verify/${encodeURIComponent(reference)}`),
   refund: (reference: string, amountKobo: number) =>
     ps('/refund', { method: 'POST', body: { transaction: reference, amount: amountKobo } }),
   balance: () => ps<{ currency: string; balance: number }[]>('/balance'),

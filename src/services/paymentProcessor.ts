@@ -23,6 +23,7 @@ import { onCommissionPaid } from './agentCommission';
 import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
 import { onCoTenancyPaid } from './coTenancy';
+import { recordPaymentRisk } from './paymentRisk';
 
 type VerifiedTx = Awaited<ReturnType<typeof paystack.verify>>;
 /** Purposes whose late payment can still be used as intended (a prepaid credit, consumed later). */
@@ -118,6 +119,8 @@ export async function confirmPayment(reference: string, verified?: VerifiedTx) {
     logger.error({ reference, paid: tx.amount, currency: tx.currency, txRef: tx.reference, expected: existing.amount_kobo }, 'PAYMENT MISMATCH');
     recordEvent('payment_mismatch', { reference });
     await db.from('payments').update({ status: 'failed' }).eq('id', existing.id).eq('status', 'pending');
+    void recordPaymentRisk(existing, tx);
+    await raiseSettlementIssue(existing, new Error(`Paid ${tx.amount} ${tx.currency ?? ''} but expected ${existing.amount_kobo} NGN: not settled`));
     return { status: 'failed', payment: existing };
   }
 
@@ -145,6 +148,7 @@ export async function confirmPayment(reference: string, verified?: VerifiedTx) {
     await raiseSettlementIssue(payment, err);
   }
   void onPaymentForReferral(payment.user_id, payment.purpose); // referral credits (migration 050)
+  void recordPaymentRisk(payment, tx); // card/bank/IP details + fraud score for admin (migration 066)
   return { status: 'success', payment };
 }
 

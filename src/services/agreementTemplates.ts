@@ -168,7 +168,7 @@ export const TEMPLATES: TemplateDef[] = [
     ],
   },
   {
-    key: 'agent_mandate', title: 'Letter of Authority (Agent Mandate)', category: 'Agency', roles: ['landlord', 'agent', 'investor'], signatories: ['Owner', 'Agent'],
+    key: 'agent_mandate', title: 'Letter of Authority (Agent Mandate)', category: 'Agency', roles: ['landlord', 'estate_manager', 'agent', 'investor'], signatories: ['Owner', 'Agent'],
     summary: 'The owner authorises an agent to market and let or sell a property.',
     clauses: [
       { heading: 'Authority', body: 'I, {{owner_name}}, the owner of {{property_address}} ("the Property"), authorise {{agent_name}} ("the Agent") to market the Property and introduce prospective {{deal_type}} on my behalf.' },

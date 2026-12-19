@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { recordShortletTerms } from '../services/agreementDocs';
 import { arrayValues, db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { kobo, paginate, uuid } from '../lib/common';
@@ -121,6 +122,8 @@ r.post('/bookings', authenticate, requireVerified, moneyLimit, async (req, res) 
   const { p, s } = await bookable(b.propertyId);
   if (p.owner_id === req.user.id) throw badRequest('You cannot book your own place', 'OWN_LISTING');
   const booking = await reserve({ property: p, settings: s, guestId: req.user.id, checkIn: b.checkIn, checkOut: b.checkOut, guests: b.guests, note: b.note });
+  // The host's house rules and booking terms, accepted by booking (shown to the guest before they book).
+  void recordShortletTerms(booking.id, req.user.id, { ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '').slice(0, 200) });
   if (booking.status === 'awaiting_payment') {
     const payment = await createPayment(req.user, 'shortlet', Number(booking.total_kobo), { shortlet_booking_id: booking.id }, { callbackUrl: b.callbackUrl });
     return res.status(201).json({ booking: slimBooking(booking), payment });

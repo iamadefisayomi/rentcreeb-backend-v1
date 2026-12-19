@@ -259,6 +259,23 @@ export function agreementClauses(f: AgreementFields) {
   c.push({ heading: 'Electronic signatures', body: 'Everyone signs electronically in RentCreeb. Each signature is recorded with the time and a fingerprint of this document’s contents and is as binding as a handwritten signature.' });
   return c;
 }
+/** Placeholder values for a user's own co-tenancy template (Agreement templates: joint_tenancy, approved_occupancy, room_licence). */
+export function coTenancyValues(f: AgreementFields): Record<string, string> {
+  const primary = f.parties.find((p) => p.role === 'primary_tenant');
+  const others = f.parties.filter((p) => p.role !== 'primary_tenant');
+  const shares = f.parties.map((p) => `${p.name}${p.room ? ` (${p.room})` : ''}: ${naira(p.shareKobo)} ${per[f.frequency]}${p.depositKobo ? `, deposit ${naira(p.depositKobo)}` : ''}`).join('; ');
+  const plain = (k: number) => (k / 100).toLocaleString('en-NG');
+  return {
+    date: fmt(new Date().toISOString().slice(0, 10)), landlord_name: f.landlord?.name ?? 'the Landlord', tenant_names: f.parties.map((p) => p.name).join(', '),
+    tenant_name: primary?.name ?? f.parties[0]?.name ?? '', occupant_name: (others.length ? others : f.parties).map((p) => p.name).join(', '),
+    property_address: f.propertyAddress, state: f.state, shared_areas: f.sharedSpaces.join(', ') || 'the kitchen, living room and other common areas',
+    start_date: fmt(f.startDate), end_date: fmt(f.endDate), rent_amount: f.totalRentKobo ? plain(f.totalRentKobo) : plain(f.parties.reduce((t, p) => t + p.shareKobo, 0)),
+    rent_frequency: per[f.frequency], shares, house_rules: f.houseRules ?? '', notice_days: String(f.noticeDays),
+    room: (others.length ? others : f.parties).map((p) => p.room).filter(Boolean).join(', '),
+    share_amount: plain((others.length ? others : f.parties).reduce((t, p) => t + p.shareKobo, 0)), deposit_amount: plain((others.length ? others : f.parties).reduce((t, p) => t + p.depositKobo, 0)),
+    bills_split: f.utilities ?? 'equally between everyone in the household', included_services: f.utilities ?? '',
+  };
+}
 /** Key-order-independent JSON: Postgres jsonb reorders object keys, so a plain JSON.stringify of the stored copy never matches. */
 const canonical = (v: unknown): string => {
   if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';

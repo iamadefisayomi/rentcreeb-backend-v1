@@ -53,6 +53,7 @@ import importsRoutes from './routes/imports.routes';
 import copilotRoutes from './routes/copilot.routes';
 import bizDocsRoutes from './routes/bizDocs.routes';
 import agreementsRoutes from './routes/agreements.routes';
+import agreementDocsRoutes from './routes/agreementDocs.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
 import webRoutes from './routes/web.routes';
@@ -201,6 +202,7 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/campaigns', campaignsRoutes); // Business tools (055): email/SMS campaigns to people with a relationship, opt-outs, SMS from wallet
   v1.use('/accounting', accountingRoutes); // journal, P&L, exports, QuickBooks/Xero sync (off until keys)
   v1.use('/imports', importsRoutes); // bulk CSV/xlsx import with preview and undo
+  v1.use('/agreements/docs', agreementDocsRoutes); // signed agreements on other flows' records; signing link /s/<token> (065)
   v1.use('/agreements', agreementsRoutes); // templates by role, guarantor undertakings (signing link /g/<token>), tenancy notices (065)
   v1.use('/docs', bizDocsRoutes); // quotes and invoices for business roles (057); client view by token
   v1.use('/copilot', copilotRoutes); // role work assistant: answers, drafts, confirm-to-run actions

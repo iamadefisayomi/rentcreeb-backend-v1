@@ -1,4 +1,5 @@
-import { recordEvent } from '../lib/monitor';
+import { raise, recordEvent } from '../lib/monitor';
+import { logPaymentEvent } from '../services/paymentRisk';
 import { env } from '../config/env';
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
@@ -15,20 +16,43 @@ export const webhookRouter = Router();
 const r = Router();
 
 /** Paystack webhook. Mounted BEFORE auth; verified by HMAC signature over the raw body. */
+/** Paystack's published webhook addresses: logged for the admin (not enforced, the signature is what proves it). */
+const PAYSTACK_IPS = new Set(['52.31.139.75', '52.49.173.169', '52.214.14.220']);
 webhookRouter.post('/paystack', async (req, res) => {
-  if (!paystack.validWebhook(req.rawBody, req.headers['x-paystack-signature'] as string | undefined)) { recordEvent('webhook_bad_signature'); return res.status(401).end(); }
+  const ip = req.ip ?? null; const body = req.body ?? {};
+  const signatureOk = paystack.validWebhook(req.rawBody, req.headers['x-paystack-signature'] as string | undefined);
+  if (!signatureOk) {
+    recordEvent('webhook_bad_signature');
+    logger.warn({ ip, event: typeof body.event === 'string' ? body.event.slice(0, 60) : undefined }, 'Paystack webhook with a bad signature rejected');
+    void logPaymentEvent({ event: typeof body.event === 'string' ? body.event : 'unknown', signatureOk: false, ip, outcome: 'rejected' });
+    return res.status(401).end();
+  }
   res.sendStatus(200); // ack fast, process after
-  const { event, data } = req.body ?? {};
+  const { event, data } = body;
+  const reference: string | undefined = typeof data?.reference === 'string' ? data.reference : undefined;
+  let outcome = 'ignored'; let error: string | undefined;
   try {
-    if (event === 'charge.success') await confirmPayment(data.reference);
+    // The webhook body is never trusted for amounts: confirmPayment asks Paystack again and checks it against our row.
+    if (event === 'charge.success' && reference) outcome = `payment:${(await confirmPayment(reference)).status}`;
     // Only a pending withdrawal can succeed: a late/replayed event must not flip one that was already reversed and refunded.
-    if (event === 'transfer.success') await db.from('withdrawals').update({ status: 'success' }).eq('reference', data.reference).eq('status', 'pending');
-    if (event === 'transfer.failed' || event === 'transfer.reversed') {
-      const { data: w } = await db.from('withdrawals').update({ status: event === 'transfer.failed' ? 'failed' : 'reversed' })
-        .eq('reference', data.reference).eq('status', 'pending').select().maybeSingle();
-      if (w) await db.rpc('wallet_credit', { p_user: w.user_id, p_amount: w.amount_kobo, p_kind: 'withdrawal_reversal', p_desc: 'Withdrawal reversed', p_ref: `wd-rev:${w.id}` });
+    if (event === 'transfer.success' && reference) {
+      const { data: w } = await db.from('withdrawals').update({ status: 'success' }).eq('reference', reference).eq('status', 'pending').select('id').maybeSingle();
+      outcome = w ? 'withdrawal:success' : 'withdrawal:no_change';
     }
-  } catch (err) { logger.error({ err, event }, 'webhook processing failed'); }
+    if ((event === 'transfer.failed' || event === 'transfer.reversed') && reference) {
+      const { data: w } = await db.from('withdrawals').update({ status: event === 'transfer.failed' ? 'failed' : 'reversed' })
+        .eq('reference', reference).eq('status', 'pending').select().maybeSingle();
+      if (w) await db.rpc('wallet_credit', { p_user: w.user_id, p_amount: w.amount_kobo, p_kind: 'withdrawal_reversal', p_desc: 'Withdrawal reversed', p_ref: `wd-rev:${w.id}` });
+      outcome = w ? `withdrawal:${event === 'transfer.failed' ? 'failed' : 'reversed'}_refunded` : 'withdrawal:no_change';
+    }
+    if (event === 'refund.processed' || event === 'refund.failed' || event === 'charge.dispute.create' || event === 'charge.dispute.remind') {
+      outcome = 'needs_staff';
+      if (event.startsWith('charge.dispute') || event === 'refund.failed') {
+        void raise(`paystack_${event}`, 'critical', `Paystack ${event.replace(/[._]/g, ' ')} for ${reference ?? 'a payment'}`, { reference });
+      }
+    }
+  } catch (err) { error = String((err as Error)?.message ?? err); outcome = 'error'; logger.error({ err, event }, 'webhook processing failed'); }
+  void logPaymentEvent({ event: String(event ?? 'unknown'), reference, signatureOk: true, ip: ip ? `${ip}${PAYSTACK_IPS.has(ip) ? '' : ' (not a listed Paystack IP)'}` : null, payload: body, outcome, error });
 });
 
 r.use(authenticate, moneyLimit);

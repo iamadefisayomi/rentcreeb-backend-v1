@@ -1879,34 +1879,81 @@
   };
 
   // ═════════ Payments ═════════
-  var PURPOSES = ['inspection', 'subscription', 'rent', 'rentsave', 'job_escrow', 'job_topup'];
+  var PURPOSES = ['inspection', 'subscription', 'rent', 'rentsave', 'job_escrow', 'job_topup', 'shortlet', 'bill', 'utility', 'wallet_topup', 'commission', 'promotion', 'dev_reservation', 'dev_installment', 'cotenancy', 'nin_verification'];
+  var FLAG_TEXT = { card_issued_abroad: 'Card issued abroad', very_high_value: 'Very high amount', high_value: 'High amount', new_account_high_value: 'New account, high amount', brand_new_account: 'Account under an hour old',
+    failed_attempts_24h: 'Failed attempts in 24 h', cards_used_7d: 'Cards used in 7 days', card_on_other_accounts: 'Same card on other accounts', payments_last_hour: 'Payments in the last hour', paystack_email_differs: 'Paystack email differs' };
+  function flagText(f) { var parts = String(f).split(':'); return (FLAG_TEXT[parts[0]] || label(parts[0])) + (parts[1] ? ': ' + parts[1] : ''); }
+  function riskBadge(p) {
+    if (p.risk_score == null) return '';
+    if (p.review_outcome === 'fraud') return badge('Fraud', 'bad');
+    if (p.review_outcome === 'cleared') return badge('Cleared', 'ok');
+    return p.risk_score >= 50 ? badge('Risk ' + p.risk_score, 'bad') : p.risk_score > 0 ? badge('Risk ' + p.risk_score, 'warn') : '';
+  }
   PAGES.payments = function (r) {
     var page = Number(r.q.page || 1);
-    var f = { q: r.q.q, status: r.q.status, purpose: r.q.purpose, from: r.q.from, to: r.q.to };
-    shell('payments', 'Payments', 'Every Paystack payment. Re-check stuck ones with Paystack.', '<button class="btn sm" id="p-export">Export CSV</button>');
+    var f = { q: r.q.q, status: r.q.status, purpose: r.q.purpose, from: r.q.from, to: r.q.to, review: r.q.review };
+    shell('payments', 'Payments', 'Every Paystack payment, with card, bank, payer IP and a fraud score. Re-check stuck ones with Paystack.', '<a class="btn sm" href="#/payment-events">Webhook log</a> <button class="btn sm" id="p-export">Export CSV</button>');
     var filters = '<form class="row" id="pfilter" style="margin-bottom:14px"><input class="input" name="q" placeholder="Reference, payment or user ID" value="' + esc(r.q.q || '') + '">' +
+      '<select class="input" name="review"><option value="">All payments</option>' + [['open', 'Needs review'], ['flagged', 'Any risk flag'], ['fraud', 'Marked fraud']].map(function (x) { return '<option value="' + x[0] + '"' + (r.q.review === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' +
       '<select class="input" name="status"><option value="">Any status</option>' + ['success', 'pending', 'failed', 'refunded'].map(function (x) { return '<option' + (r.q.status === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
       '<select class="input" name="purpose"><option value="">Any purpose</option>' + PURPOSES.map(function (x) { return '<option value="' + x + '"' + (r.q.purpose === x ? ' selected' : '') + '>' + label(x) + '</option>'; }).join('') + '</select>' +
       '<input class="input" type="date" name="from" value="' + esc(r.q.from || '') + '" aria-label="From"><input class="input" type="date" name="to" value="' + esc(r.q.to || '') + '" aria-label="To"><button class="btn primary">Filter</button></form>';
-    api('/admin/payments' + qs(Object.assign({ page: page, limit: PAGE }, f))).then(function (j) {
-      view(filters + '<div class="card">' + table(['When', 'Payer', 'Purpose', 'Amount', 'Status', 'Channel', 'Reference'], j.payments, function (p) {
-        return '<tr class="click" data-pay="' + esc(p.id) + '"><td class="num">' + when(p.paid_at || p.created_at) + '</td><td>' + name(p.user) + '</td><td>' + label(p.purpose) + '</td><td class="num"><b>' + naira(p.amount_kobo) + '</b></td><td>' + statusBadge(p.status) + '</td><td>' + esc(p.channel || '—') + '</td><td class="faint">' + esc(p.reference) + '</td></tr>';
+    Promise.all([api('/admin/payments' + qs(Object.assign({ page: page, limit: PAGE }, f))), api('/admin/payments/watch').catch(function () { return null; })]).then(function (res) {
+      var j = res[0], w = res[1];
+      var tiles = w ? '<div class="grid cols-4" style="margin-bottom:14px">' + [
+        ['Needs review', w.needsReview, w.needsReview ? 'bad' : 'ok', '#/payments?review=open'],
+        ['Pending over 30 min', w.stuckPending, w.stuckPending ? 'warn' : 'ok', '#/payments?status=pending'],
+        ['Settlement issues open', w.openSettlementIssues, w.openSettlementIssues ? 'bad' : 'ok', '#/issues'],
+        ['Forged webhooks (24 h)', w.badSignatures24h, w.badSignatures24h ? 'bad' : 'ok', '#/payment-events?bad=1'],
+        ['Webhooks received (24 h)', Object.keys(w.webhooks24h || {}).reduce(function (t, k) { return t + w.webhooks24h[k]; }, 0) + (w.webhookErrors24h ? ' · ' + w.webhookErrors24h + ' errors' : ''), w.webhookErrors24h ? 'bad' : 'grey', '#/payment-events'],
+      ].map(function (t) { return '<a class="card stat' + (t[2] === 'bad' ? ' hot' : '') + '" href="' + t[3] + '"><div class="l">' + esc(t[0]) + '</div><div class="n">' + esc(String(t[1])) + '</div><div>' + badge(t[2] === 'ok' ? 'OK' : t[2] === 'grey' ? (w.lastWebhookAt ? 'last ' + ago(w.lastWebhookAt) : 'none yet') : 'Check', t[2]) + '</div></a>'; }).join('') + '</div>' +
+        (w.monitoring ? '' : '<div class="alert warn">Run migration 066 to record card, bank, payer IP, fraud scores and the webhook log.</div>') : '';
+      view(tiles + filters + '<div class="card">' + table(['When', 'Payer', 'Purpose', 'Amount', 'Status', 'Card / bank', 'Risk', 'Reference'], j.payments, function (p) {
+        var g = p.gateway || {};
+        return '<tr class="click" data-pay="' + esc(p.id) + '"><td class="num">' + when(p.paid_at || p.created_at) + '</td><td>' + name(p.user) + '</td><td>' + label(p.purpose) + '</td><td class="num"><b>' + naira(p.amount_kobo) + '</b></td><td>' + statusBadge(p.status) + '</td><td>' +
+          esc([g.cardType || p.channel, g.last4 ? '••' + g.last4 : '', g.bank, g.country && g.country !== 'NG' ? g.country : ''].filter(Boolean).join(' · ') || '—') + '</td><td>' + riskBadge(p) + '</td><td class="faint">' + esc(p.reference) + '</td></tr>';
       }, 'No payments match.') + '</div>' + pager(page, j.total, r.raw));
-      $('#pfilter').onsubmit = function (e) { e.preventDefault(); var x = e.target; location.hash = '#/payments' + qs({ q: x.q.value.trim(), status: x.status.value, purpose: x.purpose.value, from: x.from.value, to: x.to.value }); };
+      $('#pfilter').onsubmit = function (e) { e.preventDefault(); var x = e.target; location.hash = '#/payments' + qs({ q: x.q.value.trim(), review: x.review.value, status: x.status.value, purpose: x.purpose.value, from: x.from.value, to: x.to.value }); };
       bind('[data-pay]', paymentDialog);
     }).catch(fail);
     on('p-export', function () { download('/admin/payments/export' + qs(f), 'rentcreeb-payments.csv'); });
   };
+  PAGES['payment-events'] = function (r) {
+    var page = Number(r.q.page || 1);
+    shell('payments', 'Paystack webhook log', 'Every call to the webhook. Rejected = the signature did not match: someone other than Paystack tried to fake a payment. Card codes are never stored.', '<a class="btn sm" href="#/payments">← Payments</a>');
+    api('/admin/payment-events' + qs({ page: page, limit: PAGE, bad: r.q.bad, reference: r.q.reference })).then(function (j) {
+      view(tabs([['all', 'All'], ['bad', 'Rejected only']], r.q.bad ? 'bad' : 'all', function (t) { return '/payment-events' + (t === 'bad' ? '?bad=1' : ''); }) +
+        (j.monitoring ? '' : '<div class="alert warn">Run migration 066 to keep the webhook log.</div>') +
+        '<div class="card">' + table(['Received', 'Event', 'Signature', 'Result', 'Reference', 'From'], j.events, function (e) {
+          return '<tr><td class="num">' + when(e.received_at) + '</td><td>' + esc(e.event) + '</td><td>' + (e.signature_ok ? badge('Valid', 'ok') : badge('Rejected', 'bad')) + '</td><td>' + esc(e.outcome || '') + (e.error ? '<div class="faint">' + esc(e.error) + '</div>' : '') + '</td><td>' + (e.reference ? '<a href="#/payments?q=' + encodeURIComponent(e.reference) + '">' + esc(e.reference) + '</a>' : '—') + '</td><td class="faint">' + esc(e.ip || '') + '</td></tr>';
+        }, 'No webhook calls yet.') + '</div>' + pager(page, j.total, r.raw));
+    }).catch(fail);
+  };
   function paymentDialog(id) {
     api('/admin/payments/' + id).then(function (j) {
-      var p = j.payment;
+      var p = j.payment; var g = p.gateway || {}; var s30 = j.payer30d || {};
       var links = [p.booking_id ? '<a href="#/bookings/' + esc(p.booking_id) + '">Booking</a>' : '', p.job_id ? '<a href="#/jobs/' + esc(p.job_id) + '">Job</a>' : '', p.tenancy_id ? '<a href="#/tenancies/' + esc(p.tenancy_id) + '">Tenancy</a>' : ''].filter(Boolean).join(' · ');
-      var html = kv([['Amount', '<b>' + naira(p.amount_kobo) + '</b>'], ['Status', statusBadge(p.status)], ['Purpose', label(p.purpose)], ['Payer', userLink(p.user) + ' <span class="faint">' + esc(p.user && (p.user.email || p.user.phone) || '') + '</span>'],
-        ['Reference', '<span class="faint">' + esc(p.reference) + '</span>'], ['Channel', esc(p.channel || '')], ['Created', when(p.created_at)], ['Paid', when(p.paid_at)], ['Linked to', links]]) +
+      var flagged = p.risk_score >= 50 && !p.reviewed_at;
+      var html = (flagged ? '<div class="alert bad">Needs review (risk ' + p.risk_score + '/100). The payer cannot withdraw from their wallet until you clear it.</div>' : '') +
+        kv([['Amount', '<b>' + naira(p.amount_kobo) + '</b>' + (p.fees_kobo != null ? ' <span class="faint">Paystack fee ' + naira(p.fees_kobo) + '</span>' : '')], ['Status', statusBadge(p.status)], ['Purpose', label(p.purpose)],
+          ['Payer', userLink(p.user) + ' <span class="faint">' + esc(p.user && (p.user.email || p.user.phone) || '') + '</span>'],
+          ['Reference', '<span class="faint">' + esc(p.reference) + '</span>' + (g.paystackId ? ' <span class="faint">Paystack #' + esc(g.paystackId) + '</span>' : '')], ['Channel', esc(p.channel || '')],
+          g.cardType || g.bank ? ['Card', esc([g.brand || g.cardType, g.bin ? g.bin + '•••' : '', g.last4 ? '••' + g.last4 : '', g.expiry ? 'exp ' + g.expiry : ''].filter(Boolean).join(' '))] : null,
+          g.bank ? ['Bank', esc(g.bank) + (g.country ? ' · ' + esc(g.country) : '') + (g.accountName ? ' · ' + esc(g.accountName) : '')] : null,
+          g.ip ? ['Payer IP', esc(g.ip)] : null, g.customerEmail ? ['Paystack email', esc(g.customerEmail)] : null, g.gatewayResponse ? ['Gateway said', esc(g.gatewayResponse)] : null,
+          ['Created', when(p.created_at)], ['Paid', when(p.paid_at)], ['Linked to', links],
+          p.risk_score != null ? ['Risk', riskBadge(p) + ' ' + ((p.risk_flags || []).map(flagText).map(esc).join(', ') || '<span class="faint">No flags</span>')] : null,
+          p.reviewed_at ? ['Reviewed', label(p.review_outcome) + ' · ' + when(p.reviewed_at) + (p.review_note ? '<div class="faint">' + esc(p.review_note) + '</div>' : '')] : null,
+          ['Payer, last 30 days', num(s30.payments || 0) + ' payments · ' + num(s30.succeeded || 0) + ' paid · ' + num(s30.failed || 0) + ' failed · ' + naira(s30.paidKobo || 0) + ' in total']]) +
         (j.escrows.length ? '<h3>Escrow</h3>' + table(['Kind', 'Amount', 'Fee', 'Status'], j.escrows, function (e) { return '<tr><td>' + label(e.kind) + '</td><td class="num">' + naira(e.amount_kobo) + '</td><td class="num">' + naira(e.fee_kobo) + '</td><td>' + statusBadge(e.status) + '</td></tr>'; }) : '') +
+        ((j.events || []).length ? '<h3>Paystack webhooks</h3>' + table(['Received', 'Event', 'Signature', 'Result'], j.events, function (e) { return '<tr><td class="num">' + when(e.received_at) + '</td><td>' + esc(e.event) + '</td><td>' + (e.signature_ok ? badge('Valid', 'ok') : badge('Rejected', 'bad')) + '</td><td>' + esc(e.outcome || '') + '</td></tr>'; }) : '') +
+        ((j.walletRecent || []).length ? '<h3>Payer\'s recent wallet activity</h3>' + table(['When', 'In / out', 'Amount', 'What'], j.walletRecent, function (t) { return '<tr><td class="num">' + when(t.created_at) + '</td><td>' + (t.direction === 'credit' ? 'In' : 'Out') + '</td><td class="num">' + naira(t.amount_kobo) + '</td><td>' + esc(t.description || label(t.kind)) + '</td></tr>'; }) : '') +
         (p.status === 'pending' ? '<div class="alert warn">Still pending. If the person says they paid, re-check with Paystack: it is safe to do more than once.</div>' : '');
-      form({ title: 'Payment', html: html, wide: true, confirm: p.status === 'pending' ? 'Re-check with Paystack' : false }).then(function (v) {
-        if (v) act(post('/admin/payments/' + p.id + '/recheck'), null).then(function (x) { toast('Paystack says: ' + x.status + (x.before !== x.status ? ' (was ' + x.before + ')' : ' (no change)')); });
+      var fields = flagged ? [{ name: 'outcome', label: 'Decision', type: 'select', value: 'cleared', options: [['cleared', 'Genuine: clear it (withdrawals resume)'], ['fraud', 'Fraud: keep withdrawals paused']] }, { name: 'note', label: 'What you checked', type: 'textarea', required: true, min: 5, placeholder: 'e.g. Called the payer, card matches their name' }] : undefined;
+      form({ title: 'Payment', html: html, wide: true, fields: fields, confirm: flagged ? 'Save decision' : p.status === 'pending' ? 'Re-check with Paystack' : false }).then(function (v) {
+        if (!v) return;
+        if (flagged) return act(post('/admin/payments/' + p.id + '/review', { outcome: v.outcome, note: v.note }), v.outcome === 'fraud' ? 'Marked as fraud. Refund it from the Paystack dashboard and consider suspending the account.' : 'Cleared');
+        act(post('/admin/payments/' + p.id + '/recheck'), null).then(function (x) { toast('Paystack says: ' + x.status + (x.before !== x.status ? ' (was ' + x.before + ')' : ' (no change)')); });
       });
     }).catch(function (e) { toast(e.message, true); });
   }

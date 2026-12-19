@@ -81,7 +81,7 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
 // ── business events ───────────────────────────────────────────────────────────────────────────────────────────────
 export type EventKind =
   | 'payment_settlement_failed' | 'payment_mismatch' | 'payment_late_credited' | 'payment_requery_settled'
-  | 'webhook_bad_signature' | 'sms_failed' | 'sms_fallback_used' | 'job_failed' | 'unhandled_error';
+  | 'webhook_bad_signature' | 'payment_risk' | 'sms_failed' | 'sms_fallback_used' | 'job_failed' | 'unhandled_error';
 
 const CRITICAL: EventKind[] = ['payment_settlement_failed', 'payment_mismatch'];
 export function recordEvent(kind: EventKind, detail: Record<string, unknown> = {}) {

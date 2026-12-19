@@ -71,3 +71,45 @@ create table if not exists tenancy_notices (
 );
 create index if not exists tenancy_notices_tenancy_idx on tenancy_notices (tenancy_id, served_at desc);
 alter table tenancy_notices enable row level security;
+
+-- ───────── Agreement documents for other records ─────────
+-- One signed agreement, written from a template, attached to a record of another flow: a management agreement, a
+-- rental application (letter of offer), a developer reservation or sale, a commission agreement, an agent collaboration,
+-- a maintenance contract, a listing's owner mandate, a short-let booking (house rules accepted at booking).
+-- Signers with an account sign in the app; anyone else signs through a private link (rentcreeb.com/s/<token>).
+create table if not exists agreement_documents (
+  id uuid primary key default gen_random_uuid(),
+  subject_type text not null check (subject_type in ('management_agreement', 'rental_application', 'dev_reservation', 'dev_sale',
+    'commission_agreement', 'agent_collaboration', 'maintenance_contract', 'listing_authority', 'shortlet_booking')),
+  subject_id uuid not null,
+  template_key text not null,
+  issuer_id uuid not null references profiles(id),
+  title text not null,
+  fields jsonb not null default '{}',
+  clauses jsonb not null,
+  status text not null default 'draft' check (status in ('draft', 'sent', 'signed', 'declined', 'void')),
+  content_hash text,
+  version int not null default 1,
+  sent_at timestamptz, signed_at timestamptz,
+  declined_reason text, declined_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists agreement_documents_subject_idx on agreement_documents (subject_type, subject_id, created_at desc);
+alter table agreement_documents enable row level security;
+
+create table if not exists agreement_signers (
+  id uuid primary key default gen_random_uuid(),
+  document_id uuid not null references agreement_documents(id) on delete cascade,
+  position int not null default 0,
+  label text not null,
+  user_id uuid references profiles(id) on delete set null,
+  name text not null,
+  phone text, email text,
+  public_token text unique,
+  signature text, signed_at timestamptz, sign_meta jsonb, viewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists agreement_signers_doc_idx on agreement_signers (document_id, position);
+create index if not exists agreement_signers_user_idx on agreement_signers (user_id) where user_id is not null;
+alter table agreement_signers enable row level security;

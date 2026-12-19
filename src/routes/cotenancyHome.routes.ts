@@ -1,5 +1,6 @@
 import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
+import { fillClauses, savedTemplate } from '../services/agreementTemplates';
 import PDFDocument from 'pdfkit';
 import { randomBytes } from 'node:crypto';
 import { db, unwrap } from '../lib/supabase';
@@ -8,7 +9,7 @@ import { fullName, uuid } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { createPayment } from '../services/payments';
 import {
-  AGREEMENT_TITLE, addPeriod, agreementClauses, agreementHash, dayBefore, exitSettlement, iso, logActivity, noticeDaysFor, placementFeeKobo,
+  AGREEMENT_TITLE, addPeriod, agreementClauses, coTenancyValues, agreementHash, dayBefore, exitSettlement, iso, logActivity, noticeDaysFor, placementFeeKobo,
   refreshGroup, refreshListing, soft, tell, type AgreementFields,
 } from '../services/coTenancy';
 
@@ -155,11 +156,13 @@ r.post('/groups/:id/agreement', ...U, async (req, res) => {
     houseRules: b.houseRules ?? g.house_rules ?? null, visitors: b.visitors ?? listing?.household?.visitorPolicy ?? null,
   };
   if (g.structure === 'approved_occupancy' && !fields.parties.some((p) => p.role === 'primary_tenant')) throw badRequest('An occupancy agreement needs the primary tenant as a party');
-  const clauses = agreementClauses(fields);
+  // The listing creator's own edited template (Agreement templates) when they have one, else the standard.
+  const mine = await savedTemplate(listing?.creator_id ?? req.user.id, g.structure);
+  const clauses = mine ? fillClauses(mine.clauses, coTenancyValues(fields)) : agreementClauses(fields);
   const hash = agreementHash(fields, clauses);
   const { data: last } = await db.from('co_tenancy_agreements').select('version').eq('group_id', g.id).order('version', { ascending: false }).limit(1).maybeSingle();
   await db.from('co_tenancy_agreements').update({ status: 'void' }).eq('group_id', g.id).eq('status', 'sent');
-  const ag = unwrap(await db.from('co_tenancy_agreements').insert({ group_id: g.id, version: Number(last?.version ?? 0) + 1, structure: g.structure, title: AGREEMENT_TITLE[g.structure as keyof typeof AGREEMENT_TITLE], fields, clauses, content_hash: hash, created_by: req.user.id }).select().single());
+  const ag = unwrap(await db.from('co_tenancy_agreements').insert({ group_id: g.id, version: Number(last?.version ?? 0) + 1, structure: g.structure, title: mine?.title ?? AGREEMENT_TITLE[g.structure as keyof typeof AGREEMENT_TITLE], fields, clauses, content_hash: hash, created_by: req.user.id }).select().single());
   const sigs = [...fields.parties.map((p) => ({ agreement_id: ag.id, user_id: p.userId, party_role: p.role })), ...(g.landlord_id ? [{ agreement_id: ag.id, user_id: g.landlord_id, party_role: 'landlord' }] : [])];
   await db.from('co_tenancy_signatures').insert(sigs);
   await db.from('co_tenancy_groups').update({ house_rules: fields.houseRules, start_date: g.start_date ?? b.startDate, end_date: endDate, status: g.status === 'active' ? g.status : 'pending_agreement', updated_at: new Date().toISOString() }).eq('id', g.id);

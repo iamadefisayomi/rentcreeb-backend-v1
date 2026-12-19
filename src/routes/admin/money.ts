@@ -11,14 +11,21 @@ import { rentKeepaInsights } from '../../services/rentkeepa';
 import { PERSON, audit, dailySeries, isUuid, like, notesFor, sendCsv, sumKobo } from './shared';
 import { clearPlanCache } from '../../services/plans';
 import { returnRentKeepaFunds } from '../../services/rentkeepaFunds';
+import { REVIEW_AT } from '../../services/paymentRisk';
 
 const PAY_COLS = `id, purpose, reference, amount_kobo, status, channel, paid_at, created_at, booking_id, subscription_id, job_id, tenancy_id, rentsave_plan_id, user:profiles!payments_user_id_fkey(${PERSON})`;
 const BOOKING_COLS = `id, status, scheduled_at, amount_kobo, fee_kobo, refund_kobo, cancelled_reason, confirmed_at, completed_at, created_at,
   properties(id, title, area), tenant:profiles!bookings_tenant_id_fkey(id, first_name, last_name, phone), host:profiles!bookings_host_id_fkey(id, first_name, last_name, phone)`;
 const naira = (k: number) => `₦${(k / 100).toLocaleString()}`;
 
-function paymentQuery(f: { status?: string; purpose?: string; q?: string; from?: string; to?: string }, cols = PAY_COLS, countIt = true) {
+/** Monitoring columns (migration 066): asked for when present, so the pages keep working before it runs. */
+const RISK_COLS = 'risk_score, risk_flags, reviewed_at, review_outcome, fees_kobo, gateway';
+const missingColumn = (e: any) => e && (e.code === '42703' || e.code === 'PGRST204' || /column .* does not exist/i.test(String(e.message)));
+function paymentQuery(f: { status?: string; purpose?: string; q?: string; from?: string; to?: string; review?: string }, cols = PAY_COLS, countIt = true) {
   let q: any = db.from('payments').select(cols, countIt ? { count: 'exact' } : undefined).order('created_at', { ascending: false });
+  if (f.review === 'open') q = q.gte('risk_score', REVIEW_AT).is('reviewed_at', null);
+  if (f.review === 'flagged') q = q.gt('risk_score', 0);
+  if (f.review === 'fraud') q = q.eq('review_outcome', 'fraud');
   if (f.status) q = q.eq('status', f.status);
   if (f.purpose) q = q.eq('purpose', f.purpose);
   if (f.from) q = q.gte('created_at', f.from);
@@ -26,7 +33,7 @@ function paymentQuery(f: { status?: string; purpose?: string; q?: string; from?:
   if (f.q?.trim()) q = isUuid(f.q.trim()) ? q.or(`id.eq.${f.q.trim()},user_id.eq.${f.q.trim()}`) : q.ilike('reference', like(f.q));
   return q;
 }
-const payFilters = (query: unknown) => z.object({ status: z.string().optional(), purpose: z.string().optional(), q: z.string().optional(),
+const payFilters = (query: unknown) => z.object({ status: z.string().optional(), purpose: z.string().optional(), q: z.string().optional(), review: z.enum(['open', 'flagged', 'fraud']).optional().or(z.literal('').transform(() => undefined)),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('').transform(() => undefined)), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('').transform(() => undefined)) }).parse(query);
 
 export function mountMoney(r: Router) {
@@ -56,26 +63,91 @@ export function mountMoney(r: Router) {
   // ───────── Payments ─────────
   r.get('/payments', async (req, res) => {
     const { from, to } = paginate(req.query);
-    const { data, count: total, error } = await paymentQuery(payFilters(req.query)).range(from, to);
+    const f = payFilters(req.query);
+    let { data, count: total, error } = await paymentQuery(f, `${PAY_COLS}, ${RISK_COLS}`).range(from, to);
+    if (missingColumn(error)) {
+      if (f.review) return res.json({ payments: [], total: 0, monitoring: false });
+      ({ data, count: total, error } = await paymentQuery(f).range(from, to));
+    }
     if (error) throw dbError(error);
-    res.json({ payments: data, total: total ?? 0 });
+    res.json({ payments: data, total: total ?? 0, monitoring: !missingColumn(error) });
+  });
+  /** What needs attention now: payments to review, stuck ones, webhook problems and disputes. */
+  r.get('/payments/watch', async (_req, res) => {
+    const d1 = new Date(Date.now() - 864e5).toISOString();
+    const [review, stuck, badSig, events, mismatch] = await Promise.all([
+      db.from('payments').select('id', { count: 'exact', head: true }).gte('risk_score', REVIEW_AT).is('reviewed_at', null),
+      db.from('payments').select('id', { count: 'exact', head: true }).eq('status', 'pending').lt('created_at', new Date(Date.now() - 30 * 60_000).toISOString()).gt('created_at', new Date(Date.now() - 3 * 864e5).toISOString()),
+      db.from('payment_events').select('id', { count: 'exact', head: true }).eq('signature_ok', false).gte('received_at', d1),
+      db.from('payment_events').select('event, outcome, received_at').gte('received_at', d1).limit(5000),
+      db.from('support_tickets').select('id', { count: 'exact', head: true }).eq('category', 'payment_settlement').neq('status', 'closed'),
+    ]);
+    const byEvent: Record<string, number> = {};
+    for (const e of events.data ?? []) byEvent[e.event] = (byEvent[e.event] ?? 0) + 1;
+    res.json({
+      monitoring: !review.error && !events.error,
+      needsReview: review.count ?? 0, stuckPending: stuck.count ?? 0, badSignatures24h: badSig.count ?? 0, openSettlementIssues: mismatch.count ?? 0,
+      webhooks24h: byEvent, webhookErrors24h: (events.data ?? []).filter((e: any) => e.outcome === 'error').length,
+      lastWebhookAt: (events.data ?? []).map((e: any) => e.received_at).sort().pop() ?? null,
+    });
+  });
+  /** Every call to the Paystack webhook, newest first. ?bad=1 for rejected (bad signature) calls; ?reference= for one payment. */
+  r.get('/payment-events', async (req, res) => {
+    const { from, to } = paginate(req.query);
+    const f = z.object({ bad: z.string().optional(), reference: z.string().max(100).optional(), event: z.string().max(80).optional() }).parse(req.query);
+    let q = db.from('payment_events').select('id, event, reference, signature_ok, ip, outcome, error, received_at', { count: 'exact' }).order('received_at', { ascending: false }).range(from, to);
+    if (f.bad) q = q.eq('signature_ok', false);
+    if (f.reference) q = q.eq('reference', f.reference);
+    if (f.event) q = q.eq('event', f.event);
+    const { data, count, error } = await q;
+    if (error) return res.json({ events: [], total: 0, monitoring: false });
+    res.json({ events: data, total: count ?? 0, monitoring: true });
+  });
+  /** Staff decision on a flagged payment. Cleared: withdrawals resume. Fraud: withdrawals stay paused; refund it from Paystack. */
+  r.post('/payments/:id/review', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const b = z.object({ outcome: z.enum(['cleared', 'fraud']), note: z.string().trim().min(5).max(1000) }).parse(req.body);
+    const { data, error } = await db.from('payments').update({ reviewed_at: new Date().toISOString(), reviewed_by: req.user.id, review_outcome: b.outcome, review_note: b.note })
+      .eq('id', id).select('id, user_id, reference, amount_kobo, risk_score').maybeSingle();
+    if (missingColumn(error)) throw badRequest('Run migration 066 first', 'NOT_READY');
+    if (error) throw dbError(error);
+    if (!data) throw notFound('Payment not found');
+    await audit(req, `payment.review.${b.outcome}`, 'payment', id, { note: b.note, reference: data.reference, riskScore: data.risk_score });
+    await db.from('support_tickets').update({ status: 'resolved' }).eq('category', 'payment_risk').contains('meta', { reference: data.reference }).neq('status', 'closed');
+    res.json({ ok: true });
   });
   r.get('/payments/export', async (req, res) => {
     const f = payFilters(req.query);
-    const { data, error } = await paymentQuery(f, PAY_COLS, false).limit(20000);
+    let { data, error } = await paymentQuery(f, `${PAY_COLS}, ${RISK_COLS}`, false).limit(20000);
+    if (missingColumn(error)) ({ data, error } = await paymentQuery({ ...f, review: undefined }, PAY_COLS, false).limit(20000));
     if (error) throw dbError(error);
     await audit(req, 'export.payments', 'export', null, { filters: f, rows: data?.length ?? 0 });
     sendCsv(res, `rentcreeb-payments-${new Date().toISOString().slice(0, 10)}.csv`, data ?? [], [
       ['created_at', 'Created'], ['paid_at', 'Paid'], ['reference', 'Reference'], ['purpose', 'Purpose'], ['status', 'Status'], ['channel', 'Channel'],
-      ['amount_kobo', 'Amount (kobo)'], ['user.first_name', 'First name'], ['user.last_name', 'Last name'], ['user.email', 'Email'], ['user.phone', 'Phone'], ['id', 'Payment ID'],
+      ['amount_kobo', 'Amount (kobo)'], ['fees_kobo', 'Paystack fee (kobo)'], ['risk_score', 'Risk score'], ['risk_flags', 'Risk flags'], ['review_outcome', 'Review'],
+      ['gateway.cardType', 'Card'], ['gateway.bank', 'Bank'], ['gateway.country', 'Card country'], ['gateway.last4', 'Last 4'], ['gateway.ip', 'Payer IP'],
+      ['user.first_name', 'First name'], ['user.last_name', 'Last name'], ['user.email', 'Email'], ['user.phone', 'Phone'], ['id', 'Payment ID'],
     ]);
   });
   r.get('/payments/:id', async (req, res) => {
     const id = uuid.parse(req.params.id);
-    const { data: p } = await db.from('payments').select(PAY_COLS).eq('id', id).maybeSingle();
+    let { data: p, error } = await db.from('payments').select(`${PAY_COLS}, ${RISK_COLS}, reviewed_by, review_note, user_id`).eq('id', id).maybeSingle();
+    if (missingColumn(error)) ({ data: p } = await db.from('payments').select(`${PAY_COLS}, user_id`).eq('id', id).maybeSingle());
     if (!p) throw notFound('Payment not found');
-    const [escrows, notes] = await Promise.all([db.from('escrows').select('*').eq('payment_id', id), notesFor('payment', id)]);
-    res.json({ payment: p, escrows: escrows.data ?? [], notes });
+    const pay: any = p;
+    const [escrows, notes, events, history, wallet] = await Promise.all([
+      db.from('escrows').select('*').eq('payment_id', id), notesFor('payment', id),
+      db.from('payment_events').select('event, signature_ok, ip, outcome, error, received_at').eq('reference', pay.reference).order('received_at', { ascending: true }).limit(50),
+      // The payer's last 30 days: how often they pay, fail, and how much.
+      db.from('payments').select('status, amount_kobo').eq('user_id', pay.user_id).gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()).limit(2000),
+      db.from('wallet_transactions').select('direction, amount_kobo, kind, description, created_at').eq('user_id', pay.user_id).order('created_at', { ascending: false }).limit(10),
+    ]);
+    const h = history.data ?? [];
+    res.json({
+      payment: p, escrows: escrows.data ?? [], notes, events: events.data ?? [], walletRecent: wallet.data ?? [],
+      payer30d: { payments: h.length, succeeded: h.filter((x: any) => x.status === 'success').length, failed: h.filter((x: any) => x.status === 'failed').length,
+        paidKobo: h.filter((x: any) => x.status === 'success').reduce((t: number, x: any) => t + Number(x.amount_kobo), 0) },
+    });
   });
   /** Ask Paystack again (safe and idempotent): fixes payments stuck at "pending" when a webhook was missed. */
   r.post('/payments/:id/recheck', async (req, res) => {
