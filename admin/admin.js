@@ -795,8 +795,8 @@
   /** Not an admin: no dashboard at all — clear any session and send them to the main website. */
   function toSite(url, who) {
     save(null); me = null;
-    $('#app').innerHTML = '<div class="login"><div class="login-pane" style="grid-column:1/-1"><div class="card"><img src="logo.svg" alt="RentCreeb" height="28" class="login-logo">' +
-      '<h1 style="margin-top:8px">Admins only</h1><p class="muted" style="margin:0">' + esc((who ? who + ' is' : 'This account is') + ' not a RentCreeb admin. Taking you to rentcreeb.com…') + '</p></div></div></div>';
+    $('#app').innerHTML = '<div class="login"><img src="logo-white.svg" alt="RentCreeb" height="28" class="login-brand"><div class="card">' +
+      '<div><h1>Admins only</h1><p class="muted">' + esc((who ? who + ' is' : 'This account is') + ' not a RentCreeb admin. Taking you to rentcreeb.com…') + '</p></div></div></div>';
     setTimeout(function () { location.replace(/^https:\/\//.test(url || '') ? url : SITE); }, 1500);
   }
   function b64url(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -832,15 +832,11 @@
   }
   var GOOGLE_G = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
   function renderLogin(msg, busy) {
-    var point = function (t) { return '<li>' + icon('check', '') + esc(t) + '</li>'; };
-    $('#app').innerHTML = '<div class="login"><section class="login-art" aria-hidden="true"><img src="logo-white.svg" alt="" height="26" style="position:relative;z-index:1">' +
-      '<div><h2>Run RentCreeb from one place.</h2><p>Review listings and ID checks, answer support, move money safely and talk to your users.</p>' +
-      '<ul>' + point('Review queues with everything you need to decide') + point('Support conversations in real time') + point('Finance, escrow and payouts at a glance') + point('Campaigns, automations and mailing lists') + '</ul></div>' +
-      '<div class="foot">Admins only · every action is recorded in the audit log</div></section>' +
-      '<div class="login-pane"><div class="card" id="login"><div><img src="logo.svg" alt="RentCreeb" height="28" class="login-logo"><h1 style="margin-top:18px">Welcome back</h1><p class="muted" style="margin:6px 0 0">Sign in with the Google account that uses your admin email.</p></div>' +
+    $('#app').innerHTML = '<div class="login"><img src="logo-white.svg" alt="RentCreeb" height="28" class="login-brand">' +
+      '<div class="card" id="login"><div><h1>Sign in to Admin</h1><p class="muted">Use your RentCreeb admin Google account.</p></div>' +
       (msg ? '<div class="err">' + esc(msg) + '</div>' : '') +
       '<button class="btn google" type="button" id="g-login"' + (busy ? ' disabled' : '') + '>' + GOOGLE_G + '<span>' + (busy ? 'Signing you in…' : 'Continue with Google') + '</span></button>' +
-      '<p class="faint" style="margin:0;font-size:12.5px">Only RentCreeb admin accounts can sign in. Other Google accounts are turned away and nothing is created for them.</p></div></div></div>';
+      '</div><p class="login-note">Admins only · every action is recorded</p></div>';
     $('#g-login').onclick = function () {
       var btn = this; btn.disabled = true; btn.querySelector('span').textContent = 'Opening Google…';
       startGoogle().catch(function (err) { renderLogin(err.message || 'Could not start Google sign-in.'); });
