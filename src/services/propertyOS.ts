@@ -1,6 +1,7 @@
 import { db } from '../lib/supabase';
 import { forbidden, notFound } from '../lib/errors';
 import { notify } from './notify';
+import { getFees } from './fees';
 
 /**
  * Property OS (migration 054): the authorisation engine shared by landlords, managers and agents, plus the money maths
@@ -77,6 +78,7 @@ export function managementFee(ag: { fee_type: string; fee_value: number | string
  * Rent paid through RentCreeb: credited to the property's OWNER. When a manager with an active agreement collects rent
  * for that owner, the percentage-based fee is credited to the manager and the rest to the owner, each under its own
  * idempotent reference. Fixed / per-unit fees are settled through the monthly owner statement instead.
+ * RentCreeb's own rent collection fee, when set above 0%, comes off the gross before the owner is credited.
  */
 export async function remitRent(rp: { id: string }, t: { landlord_id: string; property_id: string; id: string }, paidKobo: number) {
   const { data: p } = await db.from('properties').select('owner_id, title').eq('id', t.property_id).maybeSingle();
@@ -88,12 +90,16 @@ export async function remitRent(rp: { id: string }, t: { landlord_id: string; pr
   if (auth && live(auth) && (auth.permissions ?? []).includes('rent_collect') && ag?.status === 'active' && ag.rent_collection && ['pct_collected', 'pct_due'].includes(ag.fee_type)) {
     managerId = auth.grantee_id; fee = Math.min(paidKobo, managementFee(ag, { collectedKobo: paidKobo }));
   }
-  const ownerNet = paidKobo - fee;
+  // RentCreeb's rent collection fee (Admin → Fees & commissions; 0% unless switched on). Recorded as
+  // amount − owner_credit − manager_fee on the rent payment, so no extra column is needed.
+  const rcPct = (await getFees()).rentCollectionPct;
+  const rcFee = rcPct > 0 ? Math.min(paidKobo - fee, Math.round((paidKobo * rcPct) / 100)) : 0;
+  const ownerNet = paidKobo - fee - rcFee;
   if (ownerNet > 0) await db.rpc('wallet_credit', { p_user: ownerId, p_amount: ownerNet, p_kind: 'rent', p_desc: `Rent payment${p?.title ? `: ${p.title}` : ''}`, p_ref: `rent:${rp.id}` });
   if (managerId && fee > 0) await db.rpc('wallet_credit', { p_user: managerId, p_amount: fee, p_kind: 'management_fee', p_desc: `Management fee${p?.title ? `: ${p.title}` : ''}`, p_ref: `rentfee:${rp.id}` });
   await db.from('rent_payments').update({ owner_credit_kobo: ownerNet, manager_fee_kobo: fee || null }).eq('id', rp.id).then(() => null, () => null);
   if (managerId && ownerId !== t.landlord_id) void notify(ownerId, 'rent_paid', 'Rent received', `₦${(ownerNet / 100).toLocaleString('en-NG')} credited after your manager’s fee.`, { tenancyId: t.id });
-  return { ownerId, ownerNet, managerId, fee };
+  return { ownerId, ownerNet, managerId, fee, rentcreebFee: rcFee };
 }
 
 // ───────── Owner statements, NOI and KPIs ─────────

@@ -3,6 +3,7 @@ import { logger } from '../lib/logger';
 import { env } from '../config/env';
 import { vtpass, vtpassReady, type VtPayResult } from '../lib/vtpass';
 import { notify } from './notify';
+import { feesNow } from './fees';
 
 /**
  * Utility payments: airtime, data, electricity, cable TV, internet and exam PINs, delivered through VTpass.
@@ -74,8 +75,8 @@ export const CATEGORIES: { id: Category; label: string; icon: string; blurb: str
   { id: 'education', label: 'Exam PINs', icon: 'school-outline', blurb: 'WAEC & JAMB' },
 ];
 export const provider = (serviceId: string) => PROVIDERS.find((p) => p.serviceId === serviceId);
-export const feeFor = (c: Category) => (c === 'airtime' || c === 'data' ? 0 : env.UTILITY_FEE_KOBO);
-export const catalog = () => ({ enabled: vtpassReady(), feeKobo: env.UTILITY_FEE_KOBO, categories: CATEGORIES.map((c) => ({ ...c, feeKobo: feeFor(c.id), providers: PROVIDERS.filter((p) => p.category === c.id) })) });
+export const feeFor = (c: Category, base = feesNow().utilityFeeKobo) => (c === 'airtime' || c === 'data' ? 0 : base);
+export const catalog = () => ({ enabled: vtpassReady(), feeKobo: feesNow().utilityFeeKobo, categories: CATEGORIES.map((c) => ({ ...c, feeKobo: feeFor(c.id), providers: PROVIDERS.filter((p) => p.category === c.id) })) });
 
 /** Nigerian phone → 080XXXXXXXX (VTpass format). Null when it isn't one. */
 export function normalizePhone(v: string) {

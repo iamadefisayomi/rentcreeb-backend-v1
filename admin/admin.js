@@ -213,7 +213,7 @@
       ['reports', 'Reports', 'openReports'], ['scam', 'Scam alerts', 'scamAlerts'], ['reviews', 'Reviews', 'flaggedReviews'], ['support', 'Support', 'openTickets'], ['feedback', 'App feedback']]],
     ['People', [['users', 'Users'], ['trust', 'Trust reviews'], ['waitlist', 'Waitlist']]],
     ['Hiring', [['career-applications', 'Applications'], ['careers', 'Open roles']]],
-    ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
+    ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['fees', 'Fees & commissions'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
     ['Operations', [['tenancies', 'Tenancies'], ['maintenance', 'Maintenance tickets'], ['activity', 'App activity'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
     ['Platform', [['web-analytics', 'Website analytics'], ['seo', 'SEO'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
@@ -257,6 +257,7 @@
     waitlist: 'M9 3h6v3H9zM6 4H5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-1M8 12h8M8 16h5',
     users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
     finance: 'M3 3v18h18M7 15v2M11 11v6M15 7v10M19 12v5',
+    fees: 'M19 5 5 19M6.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
     payments: 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20M6 15h4',
     bookings: 'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM16 2v4M8 2v4M3 10h18',
     escrow: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
@@ -2330,6 +2331,63 @@
   };
 
   // ═════════ Trust reviews (migration 048) ═════════
+  // ═════════ Fees & commissions ═════════
+  // Every way RentCreeb earns: the rates edited here, plus plans, ads and the ID check fee, which have their own pages.
+  PAGES.fees = function () {
+    shell('fees', 'Fees & commissions', 'RentCreeb\u2019s share of every income source. Changes apply to new transactions only.');
+    api('/admin/fees').then(function (j) {
+      var val = function (f) { return f.unit === '%' ? f.value + '%' : naira(Math.round(f.value * 100)); };
+      var def = function (f) { return f.unit === '%' ? f.renderDefault + '%' : naira(Math.round(f.renderDefault * 100)); };
+      var row = function (f) {
+        return '<tr><td><b>' + esc(f.label) + '</b><br><span class="faint">' + esc(f.about) + '</span></td>' +
+          '<td class="num"><b>' + esc(val(f)) + '</b>' + (f.value ? '' : ' ' + badge('Off', 'grey')) + '</td>' +
+          '<td>' + (f.custom ? badge('Set here', 'ok') + '<br><span class="faint">Render: ' + esc(def(f)) + '</span>' : '<span class="faint">Render setting</span>') + '</td>' +
+          '<td class="num"><button class="btn sm" data-fee="' + esc(f.key) + '">Edit</button>' + (f.custom ? ' <button class="btn sm ghost" data-reset="' + esc(f.key) + '">Reset</button>' : '') + '</td></tr>';
+      };
+      var pct = j.fees.filter(function (f) { return f.unit === '%'; }), flat = j.fees.filter(function (f) { return f.unit !== '%'; });
+      var cols = ['Income source', 'RentCreeb takes', 'Source', ''];
+      var hostPlans = j.plans.filter(function (p) { return p.audience === 'host'; });
+      var byAud = {}; j.plans.filter(function (p) { return p.active; }).forEach(function (p) { (byAud[p.audience] = byAud[p.audience] || []).push(p); });
+      var range = function (ps) {
+        var paid = ps.filter(function (p) { return Number(p.price_kobo) > 0; }).map(function (p) { return Number(p.price_kobo); });
+        return paid.length ? naira(Math.min.apply(null, paid)) + (paid.length > 1 ? ' – ' + naira(Math.max.apply(null, paid)) : '') + ' / month' : 'Free only';
+      };
+      view('<div class="stack">' +
+        '<div class="alert info">A new rate applies from the next payment. Bookings, jobs and deals already paid keep the rate they started with. Every change is recorded in the audit log.</div>' +
+        section('Commissions', table(cols, pct, row)) +
+        section('Flat fees', table(cols, flat, row)) +
+        '<h2 class="section-title">Set on other pages</h2><div class="grid cols-2">' +
+        section('ID check fee', kv([['RentCreeb fee per check', j.idCheckFeeKobo == null ? '<span class="faint">unavailable</span>' : '<b>' + esc(naira(j.idCheckFeeKobo)) + '</b> on top of the provider\u2019s price']]) +
+          '<div class="row" style="justify-content:flex-end"><a class="btn" href="#/controls?tab=pricing">Edit in Control centre</a></div>') +
+        section('Shortlet host plans', table(['Host plan', 'Commission', 'Price'], hostPlans, function (p) {
+          return '<tr><td>' + esc(p.name) + (p.active ? '' : ' ' + badge('Inactive', 'grey')) + '</td><td class="num">' + (p.commission_pct == null ? '<span class="faint">default</span>' : '<b>' + esc(p.commission_pct) + '%</b>') + '</td><td class="num">' + (Number(p.price_kobo) ? esc(naira(p.price_kobo)) : 'Free') + '</td></tr>';
+        }, 'No host plans') + '<div class="row" style="justify-content:flex-end"><a class="btn" href="#/subscriptions">Edit host plans</a></div>') +
+        section('Subscription plans', table(['Audience', 'Active plans', 'Price'], Object.keys(byAud), function (a) {
+          return '<tr><td>' + esc(label(a)) + '</td><td class="num">' + byAud[a].length + '</td><td class="num">' + esc(range(byAud[a])) + '</td></tr>';
+        }, 'No plans') + '<div class="row" style="justify-content:flex-end"><a class="btn" href="#/subscriptions">Edit plans</a></div>') +
+        section('Ads & promotions', table(['Product', 'Price', 'Length'], j.products, function (p) {
+          return '<tr><td>' + esc(p.name) + ' <span class="faint">' + esc(label(p.target)) + '</span>' + (p.active ? '' : ' ' + badge('Inactive', 'grey')) + '</td><td class="num">' + (p.contact_sales ? 'Contact sales' : '<b>' + esc(naira(p.price_kobo)) + '</b>') + '</td><td class="num">' + (p.credits ? p.credits + ' credits' : p.duration_days ? p.duration_days + ' days' : '—') + '</td></tr>';
+        }, 'No products') + '<div class="row" style="justify-content:flex-end"><a class="btn" href="#/promotions">Edit ads</a></div>') +
+        '</div></div>');
+      var byKey = {}; j.fees.forEach(function (f) { byKey[f.key] = f; });
+      var save = function (values, msg) { return act(api('/admin/fees', { method: 'PUT', body: { values: values } }), msg).then(function () { PAGES.fees(); }).catch(function () {}); };
+      bind('[data-fee]', function (k) {
+        var f = byKey[k];
+        form({ title: f.label, body: f.about, fields: [{ name: 'v', label: f.unit === '%' ? 'Rate (%), 0 to ' + f.max : 'Amount (₦), 0 to ' + Number(f.max).toLocaleString('en-NG'), type: 'number', value: String(f.value), required: true,
+          hint: 'Render setting: ' + def(f) + '. Enter 0 to switch it off.' }], confirm: 'Save' }).then(function (v) {
+          if (!v) return;
+          var n = Number(v.v);
+          if (!isFinite(n) || n < 0 || n > f.max) return toast('Enter a number from 0 to ' + f.max, true);
+          var o = {}; o[k] = n; save(o, f.label + ' saved');
+        });
+      });
+      bind('[data-reset]', function (k) {
+        var f = byKey[k]; var o = {}; o[k] = null;
+        save(o, f.label + ' back to the Render setting (' + def(f) + ')');
+      });
+    }).catch(fail);
+  };
+
   PAGES.trust = function () {
     shell('trust', 'Trust reviews', 'Business verification and listing authority waiting for a decision, and recording property inspections. Badges say only what was checked.', '<button class="btn sm primary" id="inspect-new">Record an inspection</button>');
     api('/admin/trust/queue').then(function (j) {

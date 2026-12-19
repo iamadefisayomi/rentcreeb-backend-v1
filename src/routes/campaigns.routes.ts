@@ -6,6 +6,7 @@ import { uuid } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { heldRoles } from '../services/teams';
 import { channelReady, MAX_RECIPIENTS, normContact, optedOut, resolveAudience, resolveOptout, senderLabel, smsParts, SMS_PRICE_KOBO, smsCost, SOURCES, type Source } from '../services/campaigns';
+import { getFees } from '../services/fees';
 
 /**
  * Email / SMS campaigns from users (migration 055). Only to people the sender has a relationship with; opt-outs are
@@ -31,11 +32,13 @@ async function audienceFor(user: any, channel: 'email' | 'sms', audience: z.infe
 
 r.get('/sources', ...U, async (req, res) => {
   const { data: w } = await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle();
+  await getFees();
   res.json({ sources: allowedSources(req.user), smsPriceKobo: SMS_PRICE_KOBO(), walletKobo: Number(w?.available_kobo ?? 0), emailReady: channelReady('email'), smsReady: channelReady('sms'), maxRecipients: MAX_RECIPIENTS });
 });
 r.post('/preview', ...U, async (req, res) => {
   const b = z.object({ channel: z.enum(['email', 'sms']), audience: AUDIENCE, body: z.string().max(20000).default('') }).parse(req.body);
   const a = await audienceFor(req.user, b.channel, b.audience);
+  await getFees();
   res.json({ total: a.total, reachable: a.reachable.length, noContact: a.noContact, optedOut: a.optedOut, sample: a.reachable.slice(0, 5).map((x) => x.name),
     segments: b.channel === 'sms' ? smsParts(b.body, senderLabel(req.user)) : null, costKobo: b.channel === 'sms' ? smsCost(b.body, a.reachable.length, senderLabel(req.user)) : 0 });
 });
@@ -81,6 +84,7 @@ r.post('/:id/send', ...U, async (req, res) => {
   const a = await audienceFor(req.user, c.channel, c.audience);
   if (!a.reachable.length) throw badRequest('Nobody in this group can receive it (no contact details, or they opted out)', 'EMPTY');
   if (a.reachable.length > MAX_RECIPIENTS) throw badRequest(`Up to ${MAX_RECIPIENTS} people per campaign. Narrow the group.`, 'TOO_MANY');
+  await getFees(); // the price charged and stored below is the current one
   const cost = c.channel === 'sms' ? smsCost(c.body, a.reachable.length, senderLabel(req.user)) : 0;
   if (cost > 0) {
     const { error } = await db.rpc('wallet_debit', { p_user: req.user.id, p_amount: cost, p_kind: 'sms_campaign', p_desc: `SMS campaign to ${a.reachable.length}`, p_ref: `campaign:${c.id}:${Date.now()}` });

@@ -23,6 +23,7 @@ import { mountCareers } from './admin/careers';
 import { mountCareerApplications } from './admin/careerApplications';
 import { mountMonitoring } from './admin/monitoring';
 import { mountSeo } from './admin/seo';
+import { mountFees } from './admin/fees';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 
 /**
@@ -48,6 +49,7 @@ mountPlatform(r);
 mountPeople(r);
 mountContent(r);
 mountMoney(r);
+mountFees(r); // Fees & commissions: RentCreeb's rates for every income source
 mountKpis(r); // KPI dashboard (master plan §23)
 mountArtisanMarket(r); // artisan marketplace (migration 051)
 mountAgentOS(r); // Agent OS (migration 052)

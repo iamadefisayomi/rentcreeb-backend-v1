@@ -9,6 +9,7 @@ import { env } from '../config/env';
 import { createPayment } from '../services/payments';
 import { requestId, vtpassReady } from '../lib/vtpass';
 import { catalog, feeFor, normalizePhone, plans, provider, requeryOrder, startDelivery, verifyCustomer } from '../services/utilities';
+import { getFees } from '../services/fees';
 
 /**
  * Utility payments for tenants (and any signed-in user): airtime, data, electricity, cable TV, internet, exam PINs.
@@ -24,6 +25,7 @@ const prov = (serviceId: string) => { const p = provider(serviceId); if (!p) thr
 /** What can be bought, plus the buyer's wallet balance (to offer "Pay from wallet"). */
 r.get('/catalog', async (req, res) => {
   const { data: w } = await db.from('wallets').select('available_kobo').eq('user_id', req.user.id).maybeSingle();
+  await getFees();
   res.json({ ...catalog(), walletKobo: Number(w?.available_kobo ?? 0) });
 });
 
@@ -90,7 +92,7 @@ r.post('/orders', async (req, res) => {
     customerName = v.customerName;
   }
 
-  const fee = feeFor(p.category);
+  const fee = feeFor(p.category, (await getFees()).utilityFeeKobo);
   // Unverified accounts can buy small amounts only (stolen cards are typically burnt on airtime / tokens).
   if (req.user.verification_status !== 'verified') {
     const { data: today } = await db.from('utility_orders').select('total_kobo').eq('user_id', req.user.id).in('status', ['awaiting_payment', 'processing', 'delivered'])

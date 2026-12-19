@@ -6,6 +6,7 @@ import { HttpError, badRequest, conflict } from '../lib/errors';
 import { paystack } from '../lib/paystack';
 import { notify } from './notify';
 import { hostCommissionPct } from './plans';
+import { getFees } from './fees';
 
 /**
  * Shortlet booking engine (migration 045). Pricing, availability, reservations, payment confirmation, cancellations
@@ -66,7 +67,7 @@ export type Quote = {
 /** The host's booking commission for a listing (their host plan; 12% without one). */
 async function commissionFor(propertyId: string) {
   const { data } = await db.from('properties').select('owner_id').eq('id', propertyId).maybeSingle();
-  return data?.owner_id ? hostCommissionPct(data.owner_id) : env.SHORTLET_COMMISSION_PCT;
+  return data?.owner_id ? hostCommissionPct(data.owner_id) : (await getFees()).shortletHostPct;
 }
 
 export async function quote(s: Settings, checkIn: string, checkOut: string, guests: number, commissionPct?: number): Promise<Quote> {
@@ -92,9 +93,9 @@ export async function quote(s: Settings, checkIn: string, checkOut: string, gues
   const accommodationKobo = before - discountKobo;
   const extraGuestKobo = Math.max(0, guests - s.guests_included) * Number(s.extra_guest_fee_kobo) * nights;
   const cleaningKobo = Number(s.cleaning_fee_kobo);
-  // Guest service fee (off by default: SHORTLET_GUEST_FEE_PCT=0) and host commission are both a % of the stay
+  // Guest service fee (off by default; Admin → Fees & commissions) and host commission are both a % of the stay
   // (accommodation + extra guests), never cleaning or the deposit. The commission rate comes from the host's plan.
-  const serviceFeeKobo = pct(accommodationKobo + extraGuestKobo, env.SHORTLET_GUEST_FEE_PCT);
+  const serviceFeeKobo = pct(accommodationKobo + extraGuestKobo, (await getFees()).shortletGuestPct);
   const rate = commissionPct ?? (await commissionFor(s.property_id));
   const depositKobo = Number(s.deposit_kobo);
   const commissionKobo = pct(accommodationKobo + extraGuestKobo, rate);
@@ -269,6 +270,8 @@ export async function cancelBooking(b: any, by: 'guest' | 'host' | 'admin' | 'sy
   }).eq('id', b.id).eq('status', b.status).select().maybeSingle();
   if (!claimed) throw conflict('This booking just changed. Refresh and try again.', 'CONFLICT');
 
+  // Bookings priced before commissions were stored on them use today's default rate.
+  const fallbackPct = (await getFees()).shortletHostPct;
   if (b.payment_status === 'paid') {
     // 1. Refund the guest (one Paystack refund for the whole amount due).
     if (pv.refundKobo > 0) {
@@ -284,7 +287,7 @@ export async function cancelBooking(b: any, by: 'guest' | 'host' | 'admin' | 'sy
     // 2. Settle the escrow: the host keeps the non-refunded stay, minus commission; the rest of the escrow is refunded.
     if (b.escrow_id) {
       if (pv.keptByHostKobo > 0) {
-        const commission = pct(pv.keptByHostKobo, Number(b.pricing?.commissionPct ?? env.SHORTLET_COMMISSION_PCT));
+        const commission = pct(pv.keptByHostKobo, Number(b.pricing?.commissionPct ?? fallbackPct));
         const { data: e } = await db.from('escrows').update({ status: 'released', released_at: new Date().toISOString(), amount_kobo: pv.keptByHostKobo, fee_kobo: commission })
           .eq('id', b.escrow_id).eq('status', 'held').select().maybeSingle();
         if (e && b.host_id) {
@@ -300,7 +303,7 @@ export async function cancelBooking(b: any, by: 'guest' | 'host' | 'admin' | 'sy
   const title = p?.title ?? 'the stay';
   const money = pv.refundKobo > 0 ? ` ${naira(pv.refundKobo)} is being refunded to your payment method.` : '';
   if (b.guest_id) void notify(b.guest_id, 'shortlet_cancelled', by === 'guest' ? 'Booking cancelled' : 'Your booking was cancelled', `${title} (${b.code}) is cancelled.${money}`, { shortletBookingId: b.id });
-  if (b.host_id && by !== 'host') void notify(b.host_id, 'shortlet_cancelled', 'Booking cancelled', `${title} (${b.code}) was cancelled${by === 'guest' ? ' by the guest' : ''}. The dates are open again.${pv.keptByHostKobo ? ` You keep ${naira(pv.keptByHostKobo - pct(pv.keptByHostKobo, Number(b.pricing?.commissionPct ?? env.SHORTLET_COMMISSION_PCT)))} under the cancellation policy.` : ''}`, { shortletBookingId: b.id });
+  if (b.host_id && by !== 'host') void notify(b.host_id, 'shortlet_cancelled', 'Booking cancelled', `${title} (${b.code}) was cancelled${by === 'guest' ? ' by the guest' : ''}. The dates are open again.${pv.keptByHostKobo ? ` You keep ${naira(pv.keptByHostKobo - pct(pv.keptByHostKobo, Number(b.pricing?.commissionPct ?? fallbackPct)))} under the cancellation policy.` : ''}`, { shortletBookingId: b.id });
   return { ...pv, status: 'cancelled' };
 }
 

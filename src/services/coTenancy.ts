@@ -3,6 +3,7 @@ import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { env } from '../config/env';
 import { notify } from './notify';
+import { feesNow } from './fees';
 
 /**
  * Co-Tenancy (migration 058). Pure rules first (tested in tests/co-tenancy.test.ts), then the database helpers that
@@ -22,7 +23,8 @@ export const LIVE_LISTING = ['published', 'application_in_progress', 'reserved',
 export const OPEN_APPLICATION = ['submitted', 'pending_verification', 'under_review', 'viewing_requested', 'viewing_completed', 'pending_landlord_approval'] as const;
 export const MAX_OPEN_APPLICATIONS = 10;
 
-export const placementFeeKobo = () => Math.round(Number(env.COTENANCY_PLACEMENT_FEE ?? 0) * 100);
+/** Read after `await getFees()` wherever it is charged (Admin → Fees & commissions). */
+export const placementFeeKobo = () => feesNow().cotenancyPlacementKobo;
 
 // ───────── Compatibility (illustrative, from disclosed preferences only) ─────────
 export type Prefs = {

@@ -1,3 +1,4 @@
+import { getFees } from '../services/fees';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { db, unwrap } from '../lib/supabase';
@@ -149,6 +150,7 @@ r.get('/listings/:id', optionalAuth, async (req, res) => {
   const prefs = req.user ? await soft(db.from('co_tenancy_preferences').select('*').eq('user_id', req.user.id).maybeSingle(), null as any) : null;
   const mine = req.user ? await soft(db.from('co_tenancy_applications').select('id, status, room_id, created_at').eq('listing_id', l.id).eq('applicant_id', req.user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(), null as any) : null;
   const rooms = [...(l.co_tenancy_rooms ?? [])].sort((a: any, b: any) => a.position - b.position);
+  await getFees();
   const fee = placementFeeKobo();
   const costs = rooms.map((x: any) => ({ roomId: x.id, ...moveInLines({ roomRentKobo: Number(x.rent_kobo), depositKobo: Number(x.deposit_kobo), agencyFeeKobo: Number(l.agency_fee_kobo), agreementFeeKobo: Number(l.agreement_fee_kobo), frequency: l.frequency, placementFeeKobo: fee }) }));
   const out: any = { ...l, co_tenancy_rooms: undefined, rooms, occupants, costs,

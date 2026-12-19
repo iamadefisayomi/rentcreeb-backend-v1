@@ -57,6 +57,7 @@ import seoRoutes from './routes/seo.routes';
 import agreementDocsRoutes from './routes/agreementDocs.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
+import { publicFees } from './routes/admin/fees';
 import webRoutes from './routes/web.routes';
 import supportRoutes from './routes/support.routes';
 import documentsRoutes from './routes/documents.routes';
@@ -173,6 +174,7 @@ export function createApp() {
   v1.use('/reports', reportsRoutes);
   v1.use('/conversations', chatRoutes);
   v1.use('/calls', callsRoutes);
+  v1.use('/fees', publicFees); // RentCreeb's current rates, shown next to prices (public, read-only)
   v1.use('/payments', paymentsRoutes);
   v1.use('/subscriptions', subscriptionsRoutes);
   v1.use('/wallet', walletRoutes);

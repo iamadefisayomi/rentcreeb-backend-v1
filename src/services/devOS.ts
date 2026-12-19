@@ -3,6 +3,7 @@ import { forbidden, notFound } from '../lib/errors';
 import { logger } from '../lib/logger';
 import { notify } from './notify';
 import { releaseEscrow } from './escrow';
+import { getFees } from './fees';
 
 /**
  * Developer OS (migration 054): project access (developer + organisation members limited to their projects), the
@@ -118,7 +119,7 @@ export async function onDevInstallmentPaid(p: { id: string; user_id: string; amo
   if (error) return; // duplicate webhook (unique payment_id)
   await applyToInstalments(sale.id, Number(p.amount_kobo), i.id);
   // Collect and remit: credited to the developer's wallet under a reference that can only be credited once.
-  const fee = Math.round((Number(p.amount_kobo) * Number(process.env.DEV_PLATFORM_FEE_PCT ?? 0)) / 100);
+  const fee = Math.round((Number(p.amount_kobo) * (await getFees()).developerPct) / 100);
   await db.rpc('wallet_credit', { p_user: sale.dev_projects.developer_id, p_amount: Number(p.amount_kobo) - fee, p_kind: 'property_sale', p_desc: `Buyer payment: ${sale.dev_projects.name}`, p_ref: `devpay:${p.id}` });
   void notify(sale.dev_projects.developer_id, 'payment_success', 'Buyer payment received', `${sale.buyer_name} paid ₦${(Number(p.amount_kobo) / 100).toLocaleString('en-NG')} (${i.label}).`, { saleId: sale.id });
   void notify(p.user_id, 'payment_success', 'Payment received', `${i.label}: receipt in your purchase.`, { saleId: sale.id });

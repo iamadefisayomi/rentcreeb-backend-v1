@@ -1,3 +1,4 @@
+import { getFees } from '../services/fees';
 import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { fillClauses, savedTemplate } from '../services/agreementTemplates';
@@ -78,7 +79,7 @@ r.get('/groups/:id', ...U, async (req, res) => {
     landlord: landlordP, agreement, exits, funding,
     myObligations: myOpen, myOutstandingKobo: myOpen.reduce((s, o) => s + Number(o.amount_kobo) - Number(o.paid_kobo), 0),
     openExpenses: (expenses as any[]).length, recentPosts: (posts as any[]).length,
-    renewal: g.renewal, placementFeeKobo: placementFeeKobo(),
+    renewal: g.renewal, placementFeeKobo: (await getFees()).cotenancyPlacementKobo,
   });
 });
 
@@ -172,6 +173,7 @@ r.post('/groups/:id/agreement', ...U, async (req, res) => {
     if (kind === 'agency_fee' || kind === 'agreement_fee') return listing?.creator_id ?? g.lead_id;
     return listing?.rent_payee === 'primary_tenant' ? (parties.find((p) => p.role === 'primary_tenant')?.user_id ?? g.lead_id) : (g.landlord_id ?? g.lead_id);
   };
+  await getFees();
   for (const m of parties.filter((x) => x.status === 'pending')) {
     const { count } = await db.from('co_tenancy_obligations').select('id', { count: 'exact', head: true }).eq('member_id', m.id).eq('required_for_activation', true).neq('status', 'cancelled');
     if (count) continue;

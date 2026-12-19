@@ -8,6 +8,7 @@ import { sendSms, smsEnabled, toIntl } from '../lib/sms';
 import { sign, verifySig } from './mailing';
 import { notify } from './notify';
 import { workspacePropertyIds } from './propertyOS';
+import { feesNow } from './fees';
 
 /**
  * User campaigns (migration 055). People can only message those they have a real relationship with:
@@ -18,7 +19,8 @@ import { workspacePropertyIds } from './propertyOS';
  */
 export const SOURCES = ['tenants', 'leads', 'contacts', 'buyers', 'dev_leads', 'customers'] as const;
 export type Source = typeof SOURCES[number];
-export const SMS_PRICE_KOBO = () => Math.max(0, Number(process.env.SMS_PRICE_KOBO ?? 500));
+/** Per SMS part (Admin → Fees & commissions). Read after `await getFees()` wherever it is charged. */
+export const SMS_PRICE_KOBO = () => feesNow().smsPriceKobo;
 export const MAX_RECIPIENTS = 2000;
 const WEB = () => env.WEB_BASE_URL;
 /** GSM-7 basic set (+ extension chars). Anything else (₦, curly quotes, emoji, accents) sends as UCS-2: 70 chars a part. */

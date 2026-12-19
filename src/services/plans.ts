@@ -1,6 +1,7 @@
 import { db } from '../lib/supabase';
 import { forbidden } from '../lib/errors';
 import { notify } from './notify';
+import { getFees } from './fees';
 
 /**
  * Plans for every role (migration 046, Commercial & Ecosystem Master Plan Section 30): what each plan allows
@@ -21,8 +22,6 @@ export type Plan = {
   limits: Limits | null; features: string[] | null; commission_pct: number | null; contact_sales: boolean;
 };
 const DAY = 86_400_000;
-/** The booking commission for hosts without a host plan (Casual Host). */
-export const DEFAULT_HOST_COMMISSION_PCT = 12;
 
 /** Which plan family a role buys. Shortlet hosting ('host') is a separate plan any lister can add. */
 export const audienceFor = (role: string): Audience | null =>
@@ -169,11 +168,11 @@ export async function assertCapacity(user: { id: string; role: string }, kind: '
   throw forbidden(`Your ${name} plan allows ${LIMIT_TEXT[kind](limit)} (you have ${used}). Upgrade your plan${extra} to add more.`, 'LISTING_LIMIT_REACHED');
 }
 
-/** Booking commission for a shortlet host: from their host plan, or 12% (Casual Host). */
+/** Booking commission for a shortlet host: from their host plan, else the free host plan, else the default (Admin → Fees & commissions). */
 export async function hostCommissionPct(hostId: string): Promise<number> {
   const sub = await currentSubscription(hostId, 'host');
   const pct = sub?.subscription_plans?.commission_pct ?? (await freePlan('host'))?.commission_pct;
-  return Number(pct ?? DEFAULT_HOST_COMMISSION_PCT);
+  return Number(pct ?? (await getFees()).shortletHostPct);
 }
 
 /**
