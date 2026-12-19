@@ -17,7 +17,7 @@ export type FeeDef = { key: FeeKey; label: string; unit: 'pct' | 'kobo'; max: nu
 
 export const FEE_DEFS: FeeDef[] = [
   { key: 'shortletHostPct', label: 'Shortlet host commission (no host plan rate)', unit: 'pct', max: 30, envDefault: () => env.SHORTLET_COMMISSION_PCT,
-    about: 'Taken from the host’s payout. Host plans set their own lower rate on the Subscriptions page; this applies when a host’s plan has none.' },
+    about: 'Taken from the host’s payout when the host has no paid host plan. Paid host plans set their own lower rate on the Subscriptions page.' },
   { key: 'shortletGuestPct', label: 'Shortlet guest service fee', unit: 'pct', max: 30, envDefault: () => env.SHORTLET_GUEST_FEE_PCT,
     about: 'Added on top of the stay price the guest pays (accommodation and extra guests, never cleaning or the deposit).' },
   { key: 'inspectionPct', label: 'Inspection fee commission', unit: 'pct', max: 50, envDefault: () => env.INSPECTION_PLATFORM_FEE_PCT,
@@ -81,3 +81,17 @@ export const forgetFees = () => { cache = null; };
 /** Clamp a patch to each fee's limits; unknown keys are refused by the caller. */
 export const cleanFee = (key: FeeKey, v: unknown) => clamp(FEE_DEFS.find((d) => d.key === key)!, v);
 export const renderDefaults = defaults;
+
+/** The rates the app and website show next to prices (part of the public GET /config). Hosts without a paid plan pay the free host plan's rate. */
+export async function publicRates() {
+  const f = await getFees();
+  const { data } = await db.from('subscription_plans').select('commission_pct, price_kobo, contact_sales').eq('audience', 'host').eq('active', true);
+  const rows = (data ?? []) as { commission_pct: number | null; price_kobo: number; contact_sales: boolean }[];
+  const free = rows.find((p) => !Number(p.price_kobo) && !p.contact_sales && p.commission_pct != null);
+  const hostPlanPcts = [...new Set(rows.filter((p) => Number(p.price_kobo) > 0 && p.commission_pct != null).map((p) => Number(p.commission_pct)))].sort((a, b) => b - a);
+  return {
+    shortletHostPct: free ? Number(free.commission_pct) : f.shortletHostPct, hostPlanPcts, shortletGuestPct: f.shortletGuestPct,
+    inspectionPct: f.inspectionPct, artisanJobPct: f.artisanJobPct, agentDealPct: f.agentDealPct, developerPct: f.developerPct,
+    rentCollectionPct: f.rentCollectionPct, utilityFeeKobo: f.utilityFeeKobo, cotenancyPlacementKobo: f.cotenancyPlacementKobo, smsPriceKobo: f.smsPriceKobo,
+  };
+}

@@ -36,6 +36,7 @@ import tenanciesRoutes from './routes/tenancies.routes';
 import rentsaveRoutes from './routes/rentsave.routes';
 import maintenanceRoutes from './routes/maintenance.routes';
 import { getSettings } from './services/settings';
+import { publicRates } from './services/fees';
 import { FEATURES, featureGate, featureState, hiddenSitePages } from './services/controls';
 import jobsRoutes from './routes/jobs.routes';
 import jobMarketRoutes from './routes/jobMarket.routes';
@@ -57,7 +58,6 @@ import seoRoutes from './routes/seo.routes';
 import agreementDocsRoutes from './routes/agreementDocs.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
-import { publicFees } from './routes/admin/fees';
 import webRoutes from './routes/web.routes';
 import supportRoutes from './routes/support.routes';
 import documentsRoutes from './routes/documents.routes';
@@ -156,6 +156,8 @@ export function createApp() {
       // Control centre (admin → Control centre): what the app and website should show.
       features,
       app: s.appRelease,
+      // RentCreeb's current rates (Admin → Money → Fees & commissions), shown next to prices.
+      fees: await publicRates().catch(() => null),
       site: { announcement: w.announcement, waitlistPopup: w.waitlistPopup, hiddenPages: hiddenSitePages(s.features, w), contact: w.contact, socials: w.socials,
         iosUrl: s.appRelease.iosUrl, androidUrl: s.appRelease.androidUrl },
     });
@@ -174,7 +176,6 @@ export function createApp() {
   v1.use('/reports', reportsRoutes);
   v1.use('/conversations', chatRoutes);
   v1.use('/calls', callsRoutes);
-  v1.use('/fees', publicFees); // RentCreeb's current rates, shown next to prices (public, read-only)
   v1.use('/payments', paymentsRoutes);
   v1.use('/subscriptions', subscriptionsRoutes);
   v1.use('/wallet', walletRoutes);

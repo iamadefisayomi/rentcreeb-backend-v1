@@ -1,10 +1,11 @@
-import { Router, type Router as R } from 'express';
+import type { Router as R } from 'express';
 import { z } from 'zod';
 import { db } from '../../lib/supabase';
 import { badRequest } from '../../lib/errors';
 import { setSetting } from '../../services/settings';
 import { FEE_DEFS, forgetFees, getFees, isFeeKey, renderDefaults, savedFees, type Fees } from '../../services/fees';
 import { getPricing } from '../../services/verificationPricing';
+import { clearPlanCache, freePlan } from '../../services/plans';
 import { audit } from './shared';
 
 /**
@@ -12,21 +13,31 @@ import { audit } from './shared';
  *   GET /fees   every RentCreeb income source: editable fees, plus host plan commissions, plan and ad prices and the
  *               ID check fee, which are edited on their own pages
  *   PUT /fees   { values: { <key>: number | null } } in % or naira; null = back to the Render setting
+ *
+ * The host commission for hosts without a paid plan lives on the free host plan (Casual Host) when it sets one, because
+ * that rate wins over the default. Editing it here edits that plan too, so there is one number.
  */
+const unwrapPlan = (x: { error: any }) => { if (x.error) throw x.error; return x; };
 const toDisplay = (unit: 'pct' | 'kobo', v: number) => (unit === 'kobo' ? v / 100 : v);
 
 export function mountFees(r: R) {
   r.get('/fees', async (_req, res) => {
-    const [fees, saved, defs, pricing, plans, products] = await Promise.all([
+    const [fees, saved, defs, pricing, plans, products, casual] = await Promise.all([
       getFees(true), savedFees(), Promise.resolve(renderDefaults()), getPricing().catch(() => null),
       db.from('subscription_plans').select('id, audience, name, price_kobo, yearly_price_kobo, commission_pct, active, contact_sales').order('audience').order('sort_order'),
       db.from('promotion_products').select('id, target, kind, name, price_kobo, duration_days, credits, active, contact_sales').order('target').order('sort_order'),
+      freePlan('host').catch(() => null),
     ]);
+    const onPlan = casual?.commission_pct != null;
     res.json({
-      fees: FEE_DEFS.map((d) => ({
-        key: d.key, label: d.label, about: d.about, unit: d.unit === 'pct' ? '%' : '₦', max: toDisplay(d.unit, d.max),
-        value: toDisplay(d.unit, fees[d.key]), renderDefault: toDisplay(d.unit, defs[d.key]), custom: !!saved[d.key],
-      })),
+      fees: FEE_DEFS.map((d) => {
+        const plan = d.key === 'shortletHostPct' && onPlan;
+        return {
+          key: d.key, label: plan ? `Shortlet host commission (${casual!.name}, no paid plan)` : d.label, about: d.about, unit: d.unit === 'pct' ? '%' : '₦', max: toDisplay(d.unit, d.max),
+          value: plan ? Number(casual!.commission_pct) : toDisplay(d.unit, fees[d.key]), renderDefault: toDisplay(d.unit, defs[d.key]), custom: plan ? Number(casual!.commission_pct) !== defs[d.key] : !!saved[d.key],
+          source: plan ? `${casual!.name} plan` : saved[d.key] ? 'Set here' : 'Render setting',
+        };
+      }),
       idCheckFeeKobo: pricing?.markupKobo ?? null,
       plans: plans.error ? [] : plans.data ?? [],
       products: products.error ? [] : products.data ?? [],
@@ -54,24 +65,19 @@ export function mountFees(r: R) {
     }
     forgetFees();
     const after = await getFees(true);
+    // Hosts without a paid plan are charged the free host plan's rate: keep it the same number.
+    let planChange: { plan: string; from: number | null; to: number } | null = null;
+    if ('shortletHostPct' in b.values) {
+      const casual = await freePlan('host').catch(() => null);
+      if (casual && casual.commission_pct != null && Number(casual.commission_pct) !== after.shortletHostPct) {
+        unwrapPlan(await db.from('subscription_plans').update({ commission_pct: after.shortletHostPct }).eq('id', casual.id).select('id').single());
+        clearPlanCache();
+        planChange = { plan: casual.name, from: Number(casual.commission_pct), to: after.shortletHostPct };
+      }
+    }
     const changed = FEE_DEFS.filter((d) => before[d.key] !== after[d.key] || !!saved[d.key] !== (d.key in next))
       .map((d) => ({ fee: d.key, from: toDisplay(d.unit, before[d.key]), to: toDisplay(d.unit, after[d.key]) }));
-    if (changed.length) await audit(req, 'fees.update', 'app_settings', 'fees', { changed });
+    if (changed.length || planChange) await audit(req, 'fees.update', 'app_settings', 'fees', { changed, hostPlan: planChange ?? undefined });
     res.json({ ok: true, changed });
   });
 }
-
-/** Public, read-only: the rates the app and website show next to prices (GET /api/v1/fees). */
-export const publicFees = Router();
-publicFees.get('/', async (_req, res) => {
-  const f = await getFees();
-  const { data } = await db.from('subscription_plans').select('commission_pct, price_kobo').eq('audience', 'host').eq('active', true);
-  const hostPlanPcts = [...new Set((data ?? []).filter((p: any) => Number(p.price_kobo) > 0 && p.commission_pct != null).map((p: any) => Number(p.commission_pct)))].sort((a, b) => b - a);
-  const free = (data ?? []).find((p: any) => !Number(p.price_kobo) && p.commission_pct != null);
-  res.set('Cache-Control', 'public, max-age=60');
-  res.json({
-    shortletHostPct: free ? Number((free as any).commission_pct) : f.shortletHostPct, hostPlanPcts, shortletGuestPct: f.shortletGuestPct,
-    inspectionPct: f.inspectionPct, artisanJobPct: f.artisanJobPct, agentDealPct: f.agentDealPct, developerPct: f.developerPct,
-    rentCollectionPct: f.rentCollectionPct, utilityFeeKobo: f.utilityFeeKobo, cotenancyPlacementKobo: f.cotenancyPlacementKobo, smsPriceKobo: f.smsPriceKobo,
-  });
-});

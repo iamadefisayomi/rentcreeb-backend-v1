@@ -9,6 +9,7 @@ import { moneyLimit } from '../middleware/moneyLimit';
 import { createPayment } from '../services/payments';
 import { notify } from '../services/notify';
 import { hostCommissionPct } from '../services/plans';
+import { publicRates } from '../services/fees';
 import { liveFor, sponsoredIds } from '../services/promotions';
 import { teamAccess } from '../services/teams';
 import {
@@ -335,6 +336,7 @@ host.get('/summary', async (req, res) => {
   const { data } = await db.from('shortlet_bookings').select('status, check_in, check_out, payout_status, host_payout_kobo, nights, confirmed_at').eq('host_id', req.user.id).limit(2000);
   const b = (data ?? []) as any[];
   const live = b.filter((x) => ['confirmed', 'completed'].includes(x.status));
+  const commissionPct = await hostCommissionPct(req.user.id);
   res.json({
     pendingRequests: b.filter((x) => x.status === 'pending_host').length,
     upcomingCheckIns: live.filter((x) => x.status === 'confirmed' && x.check_in >= today).length,
@@ -343,8 +345,8 @@ host.get('/summary', async (req, res) => {
     pendingPayoutKobo: live.filter((x) => ['awaiting_settlement', 'on_hold', 'scheduled'].includes(x.payout_status)).reduce((a, x) => a + Number(x.host_payout_kobo), 0),
     paidOutKobo: b.filter((x) => x.payout_status === 'paid').reduce((a, x) => a + Number(x.host_payout_kobo), 0),
     cancellations: b.filter((x) => x.status === 'cancelled').length,
-    // Host plan (services/plans): current booking commission and plan name.
-    commissionPct: await hostCommissionPct(req.user.id),
+    // Host plan (services/plans): current booking commission, and the lower rates paid host plans offer.
+    commissionPct, lowerWithPlanPcts: (await publicRates().catch(() => null))?.hostPlanPcts.filter((x) => x < commissionPct) ?? [],
   });
 });
 r.use('/host', host);

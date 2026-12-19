@@ -2341,8 +2341,8 @@
       var row = function (f) {
         return '<tr><td><b>' + esc(f.label) + '</b><br><span class="faint">' + esc(f.about) + '</span></td>' +
           '<td class="num"><b>' + esc(val(f)) + '</b>' + (f.value ? '' : ' ' + badge('Off', 'grey')) + '</td>' +
-          '<td>' + (f.custom ? badge('Set here', 'ok') + '<br><span class="faint">Render: ' + esc(def(f)) + '</span>' : '<span class="faint">Render setting</span>') + '</td>' +
-          '<td class="num"><button class="btn sm" data-fee="' + esc(f.key) + '">Edit</button>' + (f.custom ? ' <button class="btn sm ghost" data-reset="' + esc(f.key) + '">Reset</button>' : '') + '</td></tr>';
+          '<td>' + (f.source !== 'Render setting' ? badge(f.source, 'ok') + (f.custom ? '<br><span class="faint">Render: ' + esc(def(f)) + '</span>' : '') : '<span class="faint">Render setting</span>') + '</td>' +
+          '<td class="num"><button class="btn sm" data-fee="' + esc(f.key) + '">Edit</button>' + (f.custom && f.source === 'Set here' ? ' <button class="btn sm ghost" data-reset="' + esc(f.key) + '">Reset</button>' : '') + '</td></tr>';
       };
       var pct = j.fees.filter(function (f) { return f.unit === '%'; }), flat = j.fees.filter(function (f) { return f.unit !== '%'; });
       var cols = ['Income source', 'RentCreeb takes', 'Source', ''];
