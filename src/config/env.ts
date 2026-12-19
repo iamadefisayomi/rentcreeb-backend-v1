@@ -69,6 +69,10 @@ const schema = z.object({
 
   PAYSTACK_SECRET_KEY: z.string().min(1),
   PAYSTACK_CALLBACK_URL: z.string().optional(),
+  /** SEO (Admin → SEO): Google Search Console via a service account, and an optional PageSpeed Insights API key. */
+  GSC_SERVICE_ACCOUNT_JSON: z.string().optional(),
+  GSC_SITE_URL: z.string().optional(),
+  PSI_API_KEY: z.string().optional(),
 
   /** Utility payments (airtime, data, electricity, TV…) via VTpass. Unset keys = the feature shows as "coming soon". */
   VTPASS_BASE_URL: z.string().url().default('https://sandbox.vtpass.com/api').transform((u) => u.replace(/\/+$/, '')),

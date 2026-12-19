@@ -5,3 +5,4 @@ dist
 
 # Supabase CLI local cache (project link, versions)
 supabase/.temp/
+.local/

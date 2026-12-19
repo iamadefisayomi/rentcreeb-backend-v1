@@ -18,6 +18,7 @@ import { heldRoles, teamAccess } from '../services/teams';
 import { propertyAccess } from '../services/propertyOS';
 import { timingSafeEqual } from 'node:crypto';
 import { hasAgentColumns } from '../services/agentOS';
+import { listingIndexability } from '../services/seo';
 
 const r = Router();
 const LISTER_ROLES = ['agent', 'landlord', 'estate_manager'] as const;
@@ -167,8 +168,12 @@ r.get('/', async (req, res) => {
   const { from, to, page, limit } = paginate(req.query);
   const q = z.object({
     q: z.string().optional(), area: z.string().optional(), type: z.string().optional(),
+    /** Exact area name (location landing pages), so "Lekki" doesn't also match "Ibeju-Lekki". */
+    areaExact: z.string().max(80).optional(),
     minPrice: z.coerce.number().optional(), maxPrice: z.coerce.number().optional(),
     beds: z.coerce.number().optional(), baths: z.coerce.number().optional(),
+    /** Exactly this many bedrooms ("2 bedroom" landing pages); beds means at least. */
+    bedrooms: z.coerce.number().int().min(0).max(20).optional(),
     sort: z.enum(['newest', 'oldest', 'price_asc', 'price_desc']).default('newest'),
     /** Filter sheet (Figma 4474:7679): comma lists for types / amenities, plus toggles. */
     types: z.string().optional(), amenities: z.string().optional(), period: z.enum(['year', 'month']).optional(),
@@ -192,10 +197,12 @@ r.get('/', async (req, res) => {
   const filter = (qb: any) => {
     if (term) qb = qb.or(`title.ilike.%${term}%,address.ilike.%${term}%,area.ilike.%${term}%`);
     if (q.area) qb = qb.ilike('area', `%${q.area}%`);
+    if (q.areaExact) qb = qb.ilike('area', q.areaExact.replace(/[%_]/g, ''));
     if (q.type) qb = qb.eq('property_type', q.type);
     if (q.minPrice) qb = qb.gte('price_kobo', q.minPrice);
     if (q.maxPrice) qb = qb.lte('price_kobo', q.maxPrice);
     if (q.beds) qb = qb.gte('bedrooms', q.beds);
+    if (q.bedrooms !== undefined) qb = qb.eq('bedrooms', q.bedrooms);
     if (q.baths) qb = qb.gte('bathrooms', q.baths);
     if (list(q.types).length) qb = qb.in('property_type', list(q.types));
     if (arrayValues(list(q.amenities)).length) qb = qb.contains('amenities', arrayValues(list(q.amenities)));
@@ -448,6 +455,8 @@ r.get('/:id', optionalAuth, async (req, res) => {
     agent: { ...owner.data, listingsCount: listings.count ?? 0, responseTime: rt },
     reviewsSummary: { count: ratings.length, average: ratings.length ? +(ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : 0 },
     similar: similar.data,
+    // Whether search engines may index this listing's page (sold/let, paused, sample or excluded listings may not).
+    seo: await listingIndexability(p),
   });
 });
 

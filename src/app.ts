@@ -53,6 +53,7 @@ import importsRoutes from './routes/imports.routes';
 import copilotRoutes from './routes/copilot.routes';
 import bizDocsRoutes from './routes/bizDocs.routes';
 import agreementsRoutes from './routes/agreements.routes';
+import seoRoutes from './routes/seo.routes';
 import agreementDocsRoutes from './routes/agreementDocs.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import adminRoutes from './routes/admin.routes';
@@ -77,7 +78,11 @@ import { developmentsRouter, developerRouter, investorRouter } from './routes/de
 
 export function createApp() {
   const app = express();
-  app.set('trust proxy', 1);
+  // Render puts more than one private (10.x) proxy in front of the app, so "trust 1 hop" gave Render's own address as
+  // req.ip (measured 12-19): every app user shared one rate-limit bucket and payer IPs were useless. Trust only private
+  // network hops: req.ip is then the first public address, the one Render's edge saw connect. A client-sent
+  // X-Forwarded-For can't spoof it, because Render appends the real address after anything the client sent.
+  app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGINS === '*' ? true : env.CORS_ORIGINS.split(',') }));
   // Every request gets a correlation id (X-Request-Id, reused from the caller when sane): it is on each log line as reqId.
@@ -202,6 +207,7 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/campaigns', campaignsRoutes); // Business tools (055): email/SMS campaigns to people with a relationship, opt-outs, SMS from wallet
   v1.use('/accounting', accountingRoutes); // journal, P&L, exports, QuickBooks/Xero sync (off until keys)
   v1.use('/imports', importsRoutes); // bulk CSV/xlsx import with preview and undo
+  v1.use('/seo', seoRoutes); // public search data for the website: settings, redirects, inventory, guides (067)
   v1.use('/agreements/docs', agreementDocsRoutes); // signed agreements on other flows' records; signing link /s/<token> (065)
   v1.use('/agreements', agreementsRoutes); // templates by role, guarantor undertakings (signing link /g/<token>), tenancy notices (065)
   v1.use('/docs', bizDocsRoutes); // quotes and invoices for business roles (057); client view by token

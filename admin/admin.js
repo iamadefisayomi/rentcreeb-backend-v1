@@ -216,7 +216,7 @@
     ['Money', [['finance', 'Finance'], ['kpis', 'KPI dashboard'], ['payments', 'Payments', 'stuckPayments'], ['bookings', 'Bookings'], ['escrow', 'Protected payments'], ['withdrawals', 'Withdrawals', 'pendingWithdrawals'], ['subscriptions', 'Subscriptions & plans'], ['promotions', 'Promotions'], ['partners', 'Partners & referrals']]],
     ['Operations', [['tenancies', 'Tenancies'], ['maintenance', 'Maintenance tickets'], ['activity', 'App activity'], ['jobs', 'Jobs'], ['artisan-market', 'Artisan marketplace'], ['agent-market', 'Agent OS'], ['tenant-ops', 'Tenant OS'], ['property-ops', 'Property OS'], ['co-tenancy', 'Co-Tenancy'], ['business-tools', 'Business tools'], ['rentsave', 'RentKeepa']]],
     ['Mailing', [['mailing', 'Overview'], ['mail-campaigns', 'Campaigns'], ['mail-automations', 'Automations'], ['mail-contacts', 'Contacts'], ['mail-lists', 'Lists & sign-up form'], ['mail-templates', 'Templates']]],
-    ['Platform', [['web-analytics', 'Website analytics'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
+    ['Platform', [['web-analytics', 'Website analytics'], ['seo', 'SEO'], ['media', 'Files & images'], ['assistant', 'AI Assistant'], ['announcements', 'Announcements'], ['audit', 'Audit log']]],
   ];
   // Admin managers (role admin_manager) see only these sections; the API enforces the same limits (src/routes/admin/access.ts).
   var MANAGER_SECTIONS = ['career-applications', 'careers', 'overview', 'issues', 'maintenance', 'activity', 'web-analytics', 'verifications', 'listings', 'artisans', 'artisan-queue', 'agent-queue', 'tenant-cases', 'property-queue', 'reports', 'scam', 'reviews', 'support', 'feedback', 'users', 'trust', 'waitlist', 'bookings', 'tenancies', 'jobs', 'rentsave', 'co-tenancy'];
@@ -231,6 +231,7 @@
     'agent-market': 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6',
     'property-queue': 'M3 21h18M5 21V8l7-5 7 5v13M9 13h6M9 17h6',
     'web-analytics': 'M3 3v18h18M7 15l4-4 3 3 6-6',
+    seo: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5',
     'business-tools': 'M4 4h16v12H5.17L4 17.17V4zM8 8h8M8 12h5',
     'property-ops': 'M3 3v18h18M7 15l4-4 3 3 5-6',
     'tenant-cases': 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v4M12 15h.01',
@@ -1918,6 +1919,205 @@
     }).catch(fail);
     on('p-export', function () { download('/admin/payments/export' + qs(f), 'rentcreeb-payments.csv'); });
   };
+  // ═════════ SEO (full admins only) ═════════
+  var SEO_TABS = [['health', 'Health'], ['search', 'Search data'], ['guides', 'Guides'], ['pages', 'Page overrides'], ['redirects', 'Redirects'], ['settings', 'Settings']];
+  var SEV = { critical: 'bad', warning: 'warn', info: '' };
+  function seoNotReady(j) { return j && j.notReady ? '<div class="alert warn">Run migration 067 (067_seo.sql) to use this.</div>' : ''; }
+  PAGES.seo = function (r) {
+    var tab = r.q.tab || 'health';
+    shell('seo', 'SEO', 'How rentcreeb.com appears in Google and other search engines. Every figure is labelled with its source; nothing is estimated.');
+    var head = tabs(SEO_TABS, tab, function (t) { return '/seo?tab=' + t; });
+    if (tab === 'health') return seoHealth(head);
+    if (tab === 'settings') return seoSettings(head);
+    if (tab === 'pages') return seoPages(head);
+    if (tab === 'redirects') return seoRedirects(head);
+    if (tab === 'guides') return r.q.id ? guideEditor(r.q.id, head) : seoGuides(head);
+    if (tab === 'search') return seoSearch(head, Number(r.q.days || 28));
+    view(head);
+  };
+  function seoHealth(head) {
+    api('/admin/seo/health').then(function (j) {
+      var c = j.counts;
+      view(head + '<div class="grid cols-4">' +
+        '<div class="card stat"><span>Live public listings</span><b>' + num(c.liveListings) + '</b></div>' +
+        '<div class="card stat"><span>In search (sitemap)</span><b>' + num(c.indexableListings) + '</b><span class="faint">real, live, availability confirmed</span></div>' +
+        '<div class="card stat' + (c.sampleListings ? ' hot' : '') + '"><span>Sample listings on the site</span><b>' + num(c.sampleListings) + '</b><span class="faint">kept out of search</span></div>' +
+        '<div class="card stat"><span>Location/category pages indexed</span><b>' + num(c.indexedLandingPages) + ' / ' + num(c.landingPages) + '</b><span class="faint">needs ' + j.settings.indexThreshold + '+ listings</span></div></div>' +
+        '<div class="card"><h3>Checks</h3>' + table(['Severity', 'Check', 'What to do'], j.issues, function (i) {
+          return '<tr><td>' + badge(i.severity, SEV[i.severity]) + '</td><td>' + label(i.check) + '</td><td>' + esc(i.detail) + (i.ids && i.ids.length ? '<div class="faint">' + i.ids.slice(0, 8).map(function (id) { return '<a href="#/listings/' + esc(id) + '">' + esc(String(id).slice(0, 8)) + '</a>'; }).join(' · ') + (i.ids.length > 8 ? ' …' : '') + '</div>' : '') + '</td></tr>';
+        }, 'No problems found.') + '</div>' +
+        (j.notFound.length ? '<div class="card"><h3>"Page not found" in the last 30 days</h3><p class="faint">Source: RentCreeb website analytics. Add a redirect only where a real replacement page exists.</p>' + table(['Address', 'Visits', ''], j.notFound, function (n) {
+          return '<tr><td>' + esc(n.path) + '</td><td class="num">' + num(n.hits) + '</td><td><button class="btn sm" data-redir="' + esc(n.path) + '">Redirect…</button></td></tr>';
+        }) + '</div>' : '') + '<p class="faint">Checked ' + when(j.generatedAt) + '</p>');
+      bind('[data-redir]', function (p) { redirectDialog({ from_path: p }); });
+    }).catch(fail);
+  }
+  function seoSettings(head) {
+    api('/admin/seo/settings').then(function (j) {
+      var s = j.settings;
+      view(head + '<div class="card">' + kv([['Index threshold', num(s.indexThreshold) + ' listings'], ['Google verification', esc(s.gscVerification || '—')], ['Bing verification', esc(s.bingVerification || '—')], ['Google Analytics 4', esc(s.ga4Id || 'Off')],
+        ['Official profiles', (s.organizationSameAs || []).map(esc).join('<br>') || '—'], ['Extra robots.txt blocks', (s.extraDisallow || []).map(esc).join('<br>') || '—'], ['Homepage title', esc(s.homeTitle || 'Default')], ['Homepage description', esc(s.homeDescription || 'Default')]]) +
+        '<button class="btn" id="seo-edit">Edit settings</button></div>');
+      on('seo-edit', function () {
+        form({ title: 'SEO settings', wide: true, fields: [
+          { name: 'indexThreshold', label: 'Listings needed before a location/category page is indexed', type: 'number', value: s.indexThreshold, hint: 'Pages with fewer stay visible to visitors but out of Google, so thin pages do not hurt the site. 3 is a sensible minimum.' },
+          { name: 'gscVerification', label: 'Google Search Console verification code', value: s.gscVerification || '', hint: 'Only the content="…" value of the HTML tag Google gives you.' },
+          { name: 'bingVerification', label: 'Bing Webmaster verification code', value: s.bingVerification || '' },
+          { name: 'ga4Id', label: 'Google Analytics 4 measurement ID (G-…)', value: s.ga4Id || '', hint: 'Loads only for visitors who accept analytics cookies.' },
+          { name: 'organizationSameAs', label: 'Official RentCreeb profile links, one per line', type: 'textarea', value: (s.organizationSameAs || []).join('\n'), hint: 'Real accounts only (https://…). Socials set in the Control centre are added automatically.' },
+          { name: 'extraDisallow', label: 'Extra robots.txt blocked paths, one per line', type: 'textarea', value: (s.extraDisallow || []).join('\n'), hint: 'Rarely needed. To remove a page from Google, use a page override with "hide from search" instead.' },
+          { name: 'homeTitle', label: 'Homepage title (blank = default)', value: s.homeTitle || '' },
+          { name: 'homeDescription', label: 'Homepage description (blank = default)', type: 'textarea', value: s.homeDescription || '' }], confirm: 'Save' }).then(function (v) {
+          if (!v) return;
+          var lines = function (x) { return String(x || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean); };
+          act(api('/admin/seo/settings', { method: 'PUT', body: { indexThreshold: v.indexThreshold, gscVerification: v.gscVerification || null, bingVerification: v.bingVerification || null, ga4Id: v.ga4Id || null,
+            organizationSameAs: lines(v.organizationSameAs), extraDisallow: lines(v.extraDisallow), homeTitle: v.homeTitle || null, homeDescription: v.homeDescription || null } }), 'Saved. The website picks this up within a minute.');
+        });
+      });
+    }).catch(fail);
+  }
+  function seoPages(head) {
+    api('/admin/seo/pages').then(function (j) {
+      view(head + seoNotReady(j) + '<div class="card"><p class="faint">Replace the automatic title, description, share image or intro of one page, or hide it from search. Write for people: say what the page has, without stuffing keywords.</p>' +
+        '<button class="btn" id="seo-page-new">Add override</button>' + table(['Address', 'Title', 'Search', 'Updated', ''], j.pages, function (p) {
+          return '<tr><td>' + esc(p.path) + '</td><td>' + esc(p.title || '—') + '</td><td>' + (p.noindex ? badge('Hidden', 'warn') : badge('Shown', 'ok')) + '</td><td class="num">' + when(p.updated_at) + '</td><td><button class="btn sm" data-pedit="' + esc(p.path) + '">Edit</button> <button class="btn sm danger" data-pdel="' + esc(p.path) + '">Remove</button></td></tr>';
+        }, 'No overrides: every page uses its automatic metadata.') + '</div>');
+      var byPath = {}; j.pages.forEach(function (p) { byPath[p.path] = p; });
+      on('seo-page-new', function () { pageDialog({}); });
+      bind('[data-pedit]', function (p) { pageDialog(byPath[p]); });
+      bind('[data-pdel]', function (p) { if (confirm('Remove the override for ' + p + '?')) act(api('/admin/seo/pages', { method: 'DELETE', body: { path: p } }), 'Override removed'); });
+    }).catch(fail);
+  }
+  function seoRedirects(head) {
+    api('/admin/seo/redirects').then(function (j) {
+      view(head + seoNotReady(j) + '<div class="card"><p class="faint">Send an old address to its replacement (301 permanent, 302 temporary), or mark a page as gone for good (410). Destinations must be pages on rentcreeb.com.</p>' +
+        '<button class="btn" id="seo-redir-new">Add redirect</button>' + table(['From', 'To', 'Type', 'Active', ''], j.redirects, function (x) {
+          return '<tr><td>' + esc(x.from_path) + '</td><td>' + (x.status === 410 ? '<span class="faint">Gone</span>' : esc(x.to_path)) + '</td><td>' + x.status + '</td><td>' + (x.active ? badge('On', 'ok') : badge('Off')) + '</td><td><button class="btn sm" data-rtoggle="' + esc(x.id) + '" data-on="' + (x.active ? 1 : 0) + '">' + (x.active ? 'Turn off' : 'Turn on') + '</button> <button class="btn sm danger" data-rdel="' + esc(x.id) + '">Delete</button></td></tr>';
+        }, 'No redirects.') + '</div>');
+      on('seo-redir-new', function () { redirectDialog({}); });
+      bind('[data-rtoggle]', function (id, el) { act(api('/admin/seo/redirects/' + id, { method: 'PATCH', body: { active: el.dataset.on !== '1' } }), 'Updated'); });
+      bind('[data-rdel]', function (id) { if (confirm('Delete this redirect?')) act(api('/admin/seo/redirects/' + id, { method: 'DELETE' }), 'Deleted'); });
+    }).catch(fail);
+  }
+  function seoGuides(head) {
+    api('/admin/seo/articles').then(function (j) {
+      view(head + seoNotReady(j) + '<div class="card"><p class="faint">Guides appear at rentcreeb.com/guides. AI can suggest topics, outlines and wording, but a person must check every fact and mark the guide reviewed before it can be published.</p>' +
+        '<button class="btn" id="seo-guide-new">New guide</button> <button class="btn" id="seo-ai-topics">Suggest topics (AI)</button>' + table(['Title', 'Status', 'AI', 'Updated'], j.articles, function (a) {
+          return '<tr class="click" data-go="#/seo?tab=guides&id=' + esc(a.id) + '"><td>' + esc(a.title) + '<div class="faint">/guides/' + esc(a.slug) + '</div></td><td>' + statusBadge(a.status) + (a.status === 'scheduled' ? '<div class="faint">' + when(a.publish_at) + '</div>' : '') + '</td><td>' + (a.ai_assisted ? (a.reviewed_by ? badge('Reviewed', 'ok') : badge('Needs review', 'warn')) : '—') + '</td><td class="num">' + when(a.updated_at) + '</td></tr>';
+        }, 'No guides yet.') + '</div>');
+      bindGo();
+      on('seo-guide-new', function () { guideForm({}).then(function (v) { if (v) post('/admin/seo/articles', v).then(function (x) { toast('Draft saved'); location.hash = '#/seo?tab=guides&id=' + x.article.id; }).catch(function (e) { toast(e.message, true); }); }); });
+      on('seo-ai-topics', function () { aiDialog('topics', 'What should the guides be about?', 'e.g. renting safely in Lagos for first-time tenants'); });
+    }).catch(fail);
+  }
+  function seoSearch(head, days) {
+    view(head + '<p>' + [7, 28, 90].map(function (d) { return '<a class="btn sm' + (d === days ? ' primary' : '') + '" href="#/seo?tab=search&days=' + d + '">' + d + ' days</a>'; }).join(' ') + '</p><div id="seo-gsc" class="card">Loading Google Search Console…</div><div id="seo-org" class="card">Loading…</div>' +
+      '<div class="card"><h3>Page speed (Google PageSpeed Insights)</h3><p class="faint">Lab test of one page, plus Chrome real-user data when Google has enough visits. Takes up to a minute.</p><input class="input" id="psi-url" value="https://www.rentcreeb.com/" style="max-width:420px"> <button class="btn" id="psi-go">Test (mobile)</button><div id="psi-out"></div></div>');
+    api('/admin/seo/search-console' + qs({ days: days })).then(function (g) {
+      var el = $('#seo-gsc'); if (!el) return;
+      if (!g.connected) { el.innerHTML = '<h3>Google Search Console</h3><div class="alert warn">Not connected. Impressions, clicks, positions and search terms come only from Google, so nothing is shown until it is set up.</div><ol>' + (g.setup || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>'; return; }
+      if (g.error) { el.innerHTML = '<h3>Google Search Console</h3><div class="alert bad">' + esc(g.error) + '</div>'; return; }
+      var t = g.totals; var row = function (q) { return '<tr><td>' + esc(String(q.key).replace(/^https?:\/\/[^/]+/, '')) + '</td><td class="num">' + num(q.clicks) + '</td><td class="num">' + num(q.impressions) + '</td><td class="num">' + Number(q.position).toFixed(1) + '</td></tr>'; };
+      el.innerHTML = '<h3>Google Search Console</h3><p class="faint">Source: Google Search Console, ' + esc(g.from) + ' to ' + esc(g.to) + ' (Google reports with a 2–3 day delay).</p>' +
+        '<div class="grid cols-4"><div class="card stat"><span>Clicks</span><b>' + num(t.clicks) + '</b></div><div class="card stat"><span>Impressions</span><b>' + num(t.impressions) + '</b></div><div class="card stat"><span>Click rate</span><b>' + (t.ctr * 100).toFixed(1) + '%</b></div><div class="card stat"><span>Average position</span><b>' + (t.position ? t.position.toFixed(1) : '—') + '</b></div></div>' +
+        '<h3>Search terms</h3>' + table(['Search term', 'Clicks', 'Impressions', 'Position'], g.queries, row, 'No data yet.') +
+        '<h3>Pages</h3>' + table(['Page', 'Clicks', 'Impressions', 'Position'], g.pages, row, 'No data yet.') +
+        ((g.sitemaps || []).length ? '<h3>Sitemaps</h3>' + table(['Sitemap', 'Last read', 'Errors', 'Warnings'], g.sitemaps, function (s) { return '<tr><td>' + esc(s.path) + '</td><td class="num">' + when(s.lastDownloaded) + '</td><td class="num">' + num(s.errors) + '</td><td class="num">' + num(s.warnings) + '</td></tr>'; }) : '');
+    }).catch(function (e) { var el = $('#seo-gsc'); if (el) el.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+    api('/admin/seo/organic' + qs({ days: days })).then(function (o) {
+      var el = $('#seo-org'); if (!el) return;
+      var pages = (o.pages && (o.pages.rows || o.pages)) || [];
+      el.innerHTML = '<h3>Visits from search engines</h3><p class="faint">Source: ' + esc(o.source) + ', last ' + o.days + ' days. Visitors who arrived from Google, Bing and other search engines; visitors who refused analytics are not counted.</p>' +
+        (Array.isArray(pages) ? table(['Landing page', 'Views', 'Visitors'], pages.slice(0, 25), function (p) { return '<tr><td>' + esc(p.path || p.key || '') + '</td><td class="num">' + num(p.views || p.pageviews) + '</td><td class="num">' + num(p.visitors) + '</td></tr>'; }, 'No search-engine visits in this period.') : '') +
+        '<p><a class="btn sm" href="#/web-analytics">Open Website analytics →</a></p>';
+    }).catch(function (e) { var el = $('#seo-org'); if (el) el.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+    on('psi-go', function () {
+      var out = $('#psi-out'); out.innerHTML = '<p class="faint">Testing…</p>';
+      post('/admin/seo/pagespeed', { url: $('#psi-url').value.trim(), strategy: 'mobile' }).then(function (p) {
+        out.innerHTML = '<p class="faint">Source: ' + esc(p.source) + ' · ' + when(p.fetchedAt) + '</p>' + kv([['Scores', Object.keys(p.scores).map(function (k) { return label(k) + ' <b>' + p.scores[k] + '</b>'; }).join(' · ')],
+          ['Lab', 'LCP ' + esc(p.lab.lcp || '—') + ' · CLS ' + esc(p.lab.cls || '—') + ' · TBT ' + esc(p.lab.tbt || '—')],
+          ['Real users (Chrome)', p.field ? 'LCP ' + num(p.field.lcpMs) + ' ms · INP ' + num(p.field.inpMs) + ' ms · CLS ' + (p.field.cls != null ? p.field.cls.toFixed(2) : '—') : 'Not enough Chrome visits for Google to report']]);
+      }).catch(function (e) { out.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+    });
+  }
+  function pageDialog(p) {
+    form({ title: p.path ? 'Override ' + p.path : 'New page override', wide: true, fields: [
+      { name: 'path', label: 'Page address (e.g. /for-rent/lagos)', value: p.path || '', required: true },
+      { name: 'title', label: 'Title (blank = automatic; about 30–60 characters reads best)', value: p.title || '' },
+      { name: 'description', label: 'Description (blank = automatic; 50–160 characters)', type: 'textarea', value: p.description || '' },
+      { name: 'ogImage', label: 'Share image (https://…, 1200×630)', value: p.og_image || '' },
+      { name: 'intro', label: 'Intro shown under the heading (location and category pages)', type: 'textarea', value: p.intro || '', hint: 'Useful local facts only. No invented prices, claims or reviews.' },
+      { name: 'noindex', label: 'Hide this page from search engines', type: 'checkbox', value: !!p.noindex }], confirm: 'Save' }).then(function (v) {
+      if (v) act(api('/admin/seo/pages', { method: 'PUT', body: { path: v.path, title: v.title || null, description: v.description || null, ogImage: v.ogImage || null, intro: v.intro || null, noindex: !!v.noindex } }), 'Saved. Live on the website within a minute.');
+    });
+  }
+  function redirectDialog(x) {
+    form({ title: 'Redirect', fields: [
+      { name: 'fromPath', label: 'Old address', value: x.from_path || '', required: true, placeholder: '/old-page' },
+      { name: 'status', label: 'Type', type: 'select', value: '301', options: [['301', '301: moved permanently'], ['302', '302: temporary'], ['410', '410: gone for good (no replacement)']] },
+      { name: 'toPath', label: 'New address (not needed for 410)', value: '', placeholder: '/new-page' },
+      { name: 'note', label: 'Why (for the audit log)', value: '' }], confirm: 'Save' }).then(function (v) {
+      if (v) act(post('/admin/seo/redirects', { fromPath: v.fromPath, toPath: v.status === '410' ? null : (v.toPath || null), status: Number(v.status), note: v.note }), 'Redirect added');
+    });
+  }
+  function guideForm(a) {
+    return form({ title: a.id ? 'Edit guide' : 'New guide', wide: true, fields: [
+      { name: 'title', label: 'Title (shown on the page)', value: a.title || '', required: true, min: 5 },
+      { name: 'slug', label: 'Address: /guides/… (blank = from the title)', value: a.slug || '' },
+      { name: 'seoTitle', label: 'Search title (blank = the title; up to 60 characters)', value: a.seo_title || '' },
+      { name: 'description', label: 'Search description (needed to publish; 120–160 characters)', type: 'textarea', value: a.description || '' },
+      { name: 'excerpt', label: 'Summary for the guides list', type: 'textarea', value: a.excerpt || '' },
+      { name: 'bodyMd', label: 'Body (Markdown: ## headings, - lists, **bold**, [links](/for-rent))', type: 'textarea', value: a.body_md || '' },
+      { name: 'coverUrl', label: 'Cover image (upload in Files & images, then paste its https link)', value: a.cover_url || '' },
+      { name: 'coverAlt', label: 'Cover description for screen readers', value: a.cover_alt || '' },
+      { name: 'category', label: 'Category', value: a.category || 'guides' },
+      { name: 'tags', label: 'Tags, comma separated', value: (a.tags || []).join(', ') },
+      { name: 'relatedPaths', label: 'Related RentCreeb pages, one per line (e.g. /for-rent/lagos)', type: 'textarea', value: (a.related_paths || []).join('\n') },
+      { name: 'authorName', label: 'Author shown', value: a.author_name || 'RentCreeb team' },
+      { name: 'aiAssisted', label: 'AI helped write this (it then needs a human review before publishing)', type: 'checkbox', value: !!a.ai_assisted },
+      { name: 'noindex', label: 'Hide from search engines', type: 'checkbox', value: !!a.noindex }], confirm: 'Save draft' }).then(function (v) {
+      if (!v) return null;
+      return { title: v.title, slug: v.slug || undefined, seoTitle: v.seoTitle || null, description: v.description || null, excerpt: v.excerpt || null, bodyMd: v.bodyMd || '',
+        coverUrl: v.coverUrl || null, coverAlt: v.coverAlt || null, category: v.category || 'guides', authorName: v.authorName || 'RentCreeb team', aiAssisted: !!v.aiAssisted, noindex: !!v.noindex,
+        tags: String(v.tags || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean),
+        relatedPaths: String(v.relatedPaths || '').split('\n').map(function (t) { return t.trim(); }).filter(Boolean) };
+    });
+  }
+  function guideEditor(id, head) {
+    api('/admin/seo/articles/' + id).then(function (j) {
+      var a = j.article; var needsReview = a.ai_assisted && !a.reviewed_by; var st = a.seo_title || a.title;
+      view(head + '<p><a href="#/seo?tab=guides">← All guides</a></p><div class="card"><h3>' + esc(a.title) + '</h3>' +
+        (needsReview ? '<div class="alert warn">AI-assisted: check every fact, figure and law it mentions, remove any [CHECK: …] notes, then mark it checked.</div>' : '') +
+        kv([['Status', statusBadge(a.status) + (a.status === 'scheduled' ? ' ' + when(a.publish_at) : '')], ['Address', '/guides/' + esc(a.slug)],
+          ['Search title', esc(st) + ' <span class="faint">(' + st.length + ' characters)</span>'], ['Description', a.description ? esc(a.description) + ' <span class="faint">(' + a.description.length + ' characters)</span>' : '—'],
+          ['Length', num((a.body_md || '').split(/\s+/).filter(Boolean).length) + ' words'], ['Updated', when(a.updated_at)]]) +
+        '<p><button class="btn" id="g-edit">Edit</button> <button class="btn" id="g-ai-meta">Suggest title & description (AI)</button> <button class="btn" id="g-ai-improve">Suggest improvements (AI)</button>' +
+        (needsReview ? ' <button class="btn" id="g-reviewed">I have checked it</button>' : '') +
+        (a.status !== 'published' ? ' <button class="btn primary" id="g-publish">Publish now</button> <button class="btn" id="g-schedule">Schedule…</button>' : ' <button class="btn" id="g-unpublish">Unpublish</button>') +
+        (a.status !== 'archived' ? ' <button class="btn danger" id="g-archive">Archive</button>' : '') + '</p></div>' +
+        '<div class="card"><h3>Body</h3><pre style="white-space:pre-wrap">' + esc(a.body_md || '') + '</pre></div>');
+      var status = function (action, at, msg) { act(post('/admin/seo/articles/' + id + '/status', { action: action, at: at }), msg); };
+      on('g-edit', function () { guideForm(a).then(function (v) { if (v) act(api('/admin/seo/articles/' + id, { method: 'PATCH', body: v }), 'Saved'); }); });
+      on('g-reviewed', function () { status('reviewed', undefined, 'Marked checked'); });
+      on('g-publish', function () { if (confirm('Publish this guide on rentcreeb.com now?')) status('publish', undefined, 'Published'); });
+      on('g-unpublish', function () { status('unpublish', undefined, 'Back to draft'); });
+      on('g-archive', function () { if (confirm('Archive this guide? Its address will show "page not found".')) status('archive', undefined, 'Archived'); });
+      on('g-schedule', function () { form({ title: 'Schedule', fields: [{ name: 'at', label: 'Publish at', type: 'datetime-local', required: true }], confirm: 'Schedule' }).then(function (v) { if (v) status('schedule', new Date(v.at).toISOString(), 'Scheduled'); }); });
+      on('g-ai-meta', function () { aiDialog('meta', null, null, (a.title + '\n\n' + (a.body_md || '')).slice(0, 20000)); });
+      on('g-ai-improve', function () { aiDialog('improve', null, null, (a.title + '\n\n' + (a.body_md || '')).slice(0, 20000)); });
+    }).catch(fail);
+  }
+  function aiDialog(task, prompt, placeholder, input) {
+    var run = function (text) {
+      toast('Asking the AI…');
+      post('/admin/seo/ai', { task: task, input: text }).then(function (x) {
+        form({ title: 'AI suggestions', wide: true, html: '<div class="alert warn">' + esc(x.note) + '</div><pre style="white-space:pre-wrap">' + esc(typeof x.suggestion === 'string' ? x.suggestion : JSON.stringify(x.suggestion, null, 2)) + '</pre>', confirm: false });
+      }).catch(function (e) { toast(e.message, true); });
+    };
+    if (input) return run(input);
+    form({ title: 'AI suggestions', fields: [{ name: 'input', label: prompt, type: 'textarea', required: true, min: 3, placeholder: placeholder }], confirm: 'Suggest' }).then(function (v) { if (v) run(v.input); });
+  }
+
   PAGES['payment-events'] = function (r) {
     var page = Number(r.q.page || 1);
     shell('payments', 'Paystack webhook log', 'Every call to the webhook. Rejected = the signature did not match: someone other than Paystack tried to fake a payment. Card codes are never stored.', '<a class="btn sm" href="#/payments">← Payments</a>');

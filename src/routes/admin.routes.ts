@@ -22,6 +22,7 @@ import { mountControls } from './admin/controls';
 import { mountCareers } from './admin/careers';
 import { mountCareerApplications } from './admin/careerApplications';
 import { mountMonitoring } from './admin/monitoring';
+import { mountSeo } from './admin/seo';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 
 /**
@@ -56,6 +57,7 @@ mountCoTenancy(r); // Co-Tenancy (migration 058)
 mountOversight(r); // All issues inbox + maintenance tickets
 mountBusinessTools(r); // campaigns, imports, assistant, accounting usage (migration 055)
 mountWebAnalytics(r); // website analytics (migration 056)
+mountSeo(r); // SEO settings, redirects, guides, health, search performance (migration 067)
 mountMailing(r);
 mountAssistant(r);
 mountWaitlist(r);
