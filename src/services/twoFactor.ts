@@ -57,6 +57,23 @@ export async function startSignInChallenge(profile: any, sessionAccessToken: str
   };
 }
 
+/**
+ * Re-confirmation for a signed-in admin in the console, which signs in with Google only (so there is no password to
+ * ask for): a code to the two-factor address and a challenge that /2fa/verify swaps for a fresh session. The usual
+ * resend wait applies, so the button can't be used to flood an inbox.
+ */
+export async function startStepUpChallenge(profile: any) {
+  const method = profile.two_factor_method as TwoFactorMethod;
+  await sendTwoFactorCode(profile, method, 'login_2fa');
+  return {
+    twoFactorRequired: true as const,
+    challenge: makeLinkToken('2fa', profile.id, CHALLENGE_TTL),
+    method,
+    destination: destinationOf(profile, method),
+    expiresIn: CHALLENGE_TTL,
+  };
+}
+
 /** A fresh session for a user who has proved who they are (magic link created and redeemed here; nothing is emailed). */
 export async function sessionForEmail(email: string) {
   const { data, error } = await db.auth.admin.generateLink({ type: 'magiclink', email });

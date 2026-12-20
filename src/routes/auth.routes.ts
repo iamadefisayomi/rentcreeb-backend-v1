@@ -3,7 +3,7 @@ import { LEGAL_VERSION } from '../services/dataRights';
 import { z } from 'zod';
 import { env } from '../config/env';
 import { anonClient, db, unwrap } from '../lib/supabase';
-import { badRequest, conflict, HttpError, unauthorized } from '../lib/errors';
+import { badRequest, conflict, forbidden, HttpError, unauthorized } from '../lib/errors';
 import { passwordSchema, phoneSchema } from '../lib/common';
 import { issueOtp, verifyOtp } from '../lib/otp';
 import { sendSms } from '../lib/sms';
@@ -11,7 +11,18 @@ import { authenticate, forgetToken } from '../middleware/auth';
 import { logger } from '../lib/logger';
 import { assertLoginAllowed, recordLoginFailure, recordLoginSuccess } from '../lib/loginGuard';
 import { isWebUrl, verifyBetterAuthHash } from '../lib/webAuth';
-import { finishSignInChallenge, methodAvailable, maskEmail, maskPhone, destinationOf, resendSignInCode, sendTwoFactorCode, startSignInChallenge } from '../services/twoFactor';
+import {
+  finishSignInChallenge,
+  methodAvailable,
+  maskEmail,
+  maskPhone,
+  destinationOf,
+  resendSignInCode,
+  sendTwoFactorCode,
+  startSignInChallenge,
+  startStepUpChallenge,
+} from '../services/twoFactor';
+import { requireAdminConsole } from '../middleware/adminProxy';
 import { securityAlert } from '../services/notify';
 import { sendPasswordReset } from '../services/passwordReset';
 import { getSettings } from '../services/settings';
@@ -457,6 +468,14 @@ r.post('/2fa/disable', authenticate, async (req, res) => {
   const profile = unwrap(await db.from('profiles').update({ two_factor_method: null, two_factor_enabled_at: null, updated_at: new Date().toISOString() }).eq('id', req.user.id).select('*').single());
   void securityAlert(req.user.id, 'Two-factor authentication was turned off', 'Signing in now only needs your password. If this wasn\'t you, change your password and turn two-factor back on.');
   res.json({ enabled: false, profile });
+});
+
+/** Admin console: a code to re-confirm a sensitive action. Admins sign in there with Google, so there's no password. */
+r.post('/2fa/step-up', requireAdminConsole, authenticate, async (req, res) => {
+  const p = req.user as any;
+  if (!['admin', 'admin_manager'].includes(p.role)) throw forbidden('Only admins can do this');
+  if (!p.two_factor_method) throw forbidden('Turn on two-factor first', 'TWO_FACTOR_REQUIRED');
+  res.json(await startStepUpChallenge(p));
 });
 
 /** Sign-in step 2 (no session yet): the challenge from sign-in + the code → profile and session. */
