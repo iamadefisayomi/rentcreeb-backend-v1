@@ -243,12 +243,23 @@ const isAdminPage = (u: string, req: import('express').Request) => {
   } catch { return false; }
 };
 
+/** The admin console's Google callback (admin.rentcreeb.com in production, admin.localhost:3000 in development). */
+const CONSOLE_CALLBACK = `${(env.ADMIN_CONSOLE_URL ?? (env.NODE_ENV === 'production' ? 'https://admin.rentcreeb.com' : 'http://admin.localhost:3000')).replace(/\/+$/, '')}/auth/google/callback`;
+
 r.post('/oauth/start', async (req, res) => {
-  const b = z.object({
-    provider: z.enum(['google', 'facebook']), // facebook: enable the provider in Supabase Auth first
-    redirectTo: z.string().max(500).refine((u) => APP_REDIRECT.test(u) || isWebUrl(u) || isAdminPage(u, req), 'Unsupported redirect'),
-    codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
-  }).parse(req.body);
+  const b = z
+    .object({
+      provider: z.enum(['google', 'facebook']), // facebook: enable the provider in Supabase Auth first
+      redirectTo: z
+        .string()
+        .max(500)
+        .refine(
+          (u) => APP_REDIRECT.test(u) || isWebUrl(u) || isAdminPage(u, req) || u === CONSOLE_CALLBACK,
+          'Unsupported redirect',
+        ),
+      codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+    })
+    .parse(req.body);
   const url = new URL(`${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/authorize`);
   url.searchParams.set('provider', b.provider);
   url.searchParams.set('redirect_to', b.redirectTo);
@@ -258,11 +269,16 @@ r.post('/oauth/start', async (req, res) => {
 });
 
 r.post('/oauth/finish', async (req, res) => {
-  const b = z.object({
-    code: z.string().min(10).max(500), codeVerifier: z.string().regex(/^[A-Za-z0-9_~.-]{43,128}$/), source: z.enum(["app", "website", "admin"]).optional(),
-    /** The role picked before "Continue with Google" on the website sign-up page; applied to new accounts only. */
-    role: z.enum(['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor']).optional(),
-  }).parse(req.body);
+  const b = z
+    .object({
+      code: z.string().min(10).max(500),
+      codeVerifier: z.string().regex(/^[A-Za-z0-9_~.-]{43,128}$/),
+      /** admin: the legacy /admin page. console: the admin console, which also asks for the two-factor code. */
+      source: z.enum(['app', 'website', 'admin', 'console']).optional(),
+      /** The role picked before "Continue with Google" on the website sign-up page; applied to new accounts only. */
+      role: z.enum(['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor']).optional(),
+    })
+    .parse(req.body);
   const r1 = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/token?grant_type=pkce`, {
     method: 'POST', headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ auth_code: b.code, code_verifier: b.codeVerifier }),
@@ -273,7 +289,7 @@ r.post('/oauth/finish', async (req, res) => {
   // Admin dashboard: only a Google email whose account has an admin role in the database gets in. Nothing is created or
   // changed for anyone else, their session is revoked at once, and the page sends them to the website (details.redirect).
   // Google links to the admin's existing account when the email is the same.
-  if (b.source === 'admin') {
+  if (b.source === 'admin' || b.source === 'console') {
     const { data: admin } = await db.from('profiles').select('*').eq('id', u.id).maybeSingle();
     const sameEmail = !!u.email && !!admin?.email && String(admin.email).toLowerCase() === String(u.email).toLowerCase();
     if (!admin || !sameEmail || !['admin', 'admin_manager'].includes(admin.role) || admin.is_suspended) {
@@ -281,6 +297,9 @@ r.post('/oauth/finish', async (req, res) => {
       logger.warn({ userId: u.id, email: u.email }, 'admin google sign-in refused: not an admin');
       throw new HttpError(403, `${u.email ?? 'This Google account'} is not a RentCreeb admin.`, 'NOT_ADMIN', { redirect: env.WEB_BASE_URL });
     }
+    // The console treats Google as the first factor: an admin with two-factor still enters the code.
+    if (b.source === 'console' && admin.two_factor_method)
+      return res.json(await startSignInChallenge(admin, session.access_token));
     return res.json({
       profile: admin,
       session: { access_token: session.access_token, refresh_token: session.refresh_token, expires_in: session.expires_in, expires_at: session.expires_at, token_type: session.token_type },

@@ -14,6 +14,8 @@ const schema = z.object({
   WEB_CONTACT_EMAIL: z.string().email().default('enquiry@rentcreeb.com'),
   /** Extra website origins allowed as redirect targets (comma separated, e.g. Vercel preview URLs). */
   WEB_ORIGINS: z.string().optional(),
+  /** The admin console's address (website, admin host). Google sign-in may return only to its callback. */
+  ADMIN_CONSOLE_URL: z.string().url().optional(),
 
   SUPABASE_URL: z.string().url(),
   SUPABASE_ANON_KEY: z.string().min(1),

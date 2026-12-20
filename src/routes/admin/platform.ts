@@ -122,7 +122,27 @@ export function mountPlatform(r: Router) {
     res.json({ ...body, role: req.user.role });
   });
 
-  // ───────── Global search ─────────
+  /**
+   * Records a CSV export made in the admin console from the rows on screen (server-side exports audit themselves).
+   * Full admins only: managers can't make bulk exports (access.ts doesn't list this route for them).
+   */
+  r.post('/exports/log', async (req, res) => {
+    const b = z
+      .object({
+        section: z.string().trim().min(1).max(60),
+        rows: z.number().int().min(0).max(100_000),
+        filters: z.record(z.string(), z.string().max(200)).optional(),
+      })
+      .parse(req.body);
+    await audit(req, `export.${b.section}`, 'export', null, {
+      rows: b.rows,
+      filters: b.filters ?? {},
+      source: 'console',
+    });
+    res.status(204).end();
+  });
+
+    // ───────── Global search ─────────
   /**
    * Searches people (name, "first last", email, phone in any format, username), listings (title, address, area, city),
    * payments (reference), support tickets (subject), mailing contacts and, for an ID, bookings, tenancies and jobs.
