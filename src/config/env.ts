@@ -19,6 +19,11 @@ const schema = z.object({
   SUPABASE_ANON_KEY: z.string().min(1),
   /** Shared with the website's server (RENTCREEB_WEB_KEY there): rate limits follow the visitor, not the web server's IP. */
   WEB_SERVER_KEY: z.string().min(24).optional(),
+  /**
+   * Shared with the admin console's server (ADMIN_PROXY_KEY there). Set it to make /api/v1/admin answer only the
+   * console at admin.rentcreeb.com and to require two-factor for admins; leave unset while the legacy /admin is in use.
+   */
+  ADMIN_PROXY_KEY: z.string().min(32).optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   PASSWORD_RESET_REDIRECT_URL: z.string().min(1),
   /** Page that password-reset emails link to (app, website and admin resets all use it). */

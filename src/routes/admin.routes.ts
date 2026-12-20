@@ -25,6 +25,7 @@ import { mountMonitoring } from './admin/monitoring';
 import { mountSeo } from './admin/seo';
 import { mountFees } from './admin/fees';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
+import { requireAdminConsole, requireAdminTwoFactor } from '../middleware/adminProxy';
 
 /**
  * Admin API, used by the web dashboard served at /admin (backend/admin).
@@ -42,7 +43,7 @@ import { ADMIN_ROLES, limitManagers } from './admin/access';
  *   money:    finance, payments, bookings, escrow, withdrawals, subscriptions & plans, tenancies, RentKeepa, jobs
  */
 const r = Router();
-r.use(authenticate, requireRole(...ADMIN_ROLES), limitManagers);
+r.use(requireAdminConsole, authenticate, requireRole(...ADMIN_ROLES), requireAdminTwoFactor, limitManagers);
 r.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 mountPlatform(r);
