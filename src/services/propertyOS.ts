@@ -1,7 +1,7 @@
 import { db } from '../lib/supabase';
 import { forbidden, notFound } from '../lib/errors';
 import { notify } from './notify';
-import { getFees } from './fees';
+import { feeOn, getFees } from './fees';
 
 /**
  * Property OS (migration 054): the authorisation engine shared by landlords, managers and agents, plus the money maths
@@ -92,8 +92,7 @@ export async function remitRent(rp: { id: string }, t: { landlord_id: string; pr
   }
   // RentCreeb's rent collection fee (Admin → Fees & commissions; 0% unless switched on). Recorded as
   // amount − owner_credit − manager_fee on the rent payment, so no extra column is needed.
-  const rcPct = (await getFees()).rentCollectionPct;
-  const rcFee = rcPct > 0 ? Math.min(paidKobo - fee, Math.round((paidKobo * rcPct) / 100)) : 0;
+  const rcFee = Math.max(0, Math.min(paidKobo - fee, feeOn((await getFees()).rentCollection, paidKobo)));
   const ownerNet = paidKobo - fee - rcFee;
   if (ownerNet > 0) await db.rpc('wallet_credit', { p_user: ownerId, p_amount: ownerNet, p_kind: 'rent', p_desc: `Rent payment${p?.title ? `: ${p.title}` : ''}`, p_ref: `rent:${rp.id}` });
   if (managerId && fee > 0) await db.rpc('wallet_credit', { p_user: managerId, p_amount: fee, p_kind: 'management_fee', p_desc: `Management fee${p?.title ? `: ${p.title}` : ''}`, p_ref: `rentfee:${rp.id}` });

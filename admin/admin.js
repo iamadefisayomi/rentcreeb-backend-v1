@@ -2336,15 +2336,15 @@
   PAGES.fees = function () {
     shell('fees', 'Fees & commissions', 'RentCreeb\u2019s share of every income source. Changes apply to new transactions only.');
     api('/admin/fees').then(function (j) {
-      var val = function (f) { return f.unit === '%' ? f.value + '%' : naira(Math.round(f.value * 100)); };
-      var def = function (f) { return f.unit === '%' ? f.renderDefault + '%' : naira(Math.round(f.renderDefault * 100)); };
+      // Each fee is a percentage of something or a flat amount (f.text: "12% of the stay" / "₦5,000 per booking").
+      var def = function (f) { return f['default'].text; };
       var row = function (f) {
         return '<tr><td><b>' + esc(f.label) + '</b><br><span class="faint">' + esc(f.about) + '</span></td>' +
-          '<td class="num"><b>' + esc(val(f)) + '</b>' + (f.value ? '' : ' ' + badge('Off', 'grey')) + '</td>' +
-          '<td>' + (f.source !== 'Render setting' ? badge(f.source, 'ok') + (f.custom ? '<br><span class="faint">Render: ' + esc(def(f)) + '</span>' : '') : '<span class="faint">Render setting</span>') + '</td>' +
-          '<td class="num"><button class="btn sm" data-fee="' + esc(f.key) + '">Edit</button>' + (f.custom && f.source === 'Set here' ? ' <button class="btn sm ghost" data-reset="' + esc(f.key) + '">Reset</button>' : '') + '</td></tr>';
+          '<td><b>' + esc(f.text) + '</b>' + (f.value ? '' : ' ' + badge('Off', 'grey')) + (f.modes.length > 1 ? '<br><span class="faint">' + (f.mode === 'pct' ? 'Percentage' : 'Flat amount') + '</span>' : '') + '</td>' +
+          '<td>' + (f.source !== 'Default' ? badge(f.source, 'ok') + (f.custom ? '<br><span class="faint">Default: ' + esc(def(f)) + '</span>' : '') : '<span class="faint">Default</span>') + '</td>' +
+          '<td class="num"><button class="btn sm" data-fee="' + esc(f.key) + '">Edit</button>' + (f.custom && f.source === 'Changed by admin' ? ' <button class="btn sm ghost" data-reset="' + esc(f.key) + '">Reset</button>' : '') + '</td></tr>';
       };
-      var pct = j.fees.filter(function (f) { return f.unit === '%'; }), flat = j.fees.filter(function (f) { return f.unit !== '%'; });
+      var pct = j.fees.filter(function (f) { return f.group === 'commission'; }), flat = j.fees.filter(function (f) { return f.group !== 'commission'; });
       var cols = ['Income source', 'RentCreeb takes', 'Source', ''];
       var hostPlans = j.plans.filter(function (p) { return p.audience === 'host'; });
       var byAud = {}; j.plans.filter(function (p) { return p.active; }).forEach(function (p) { (byAud[p.audience] = byAud[p.audience] || []).push(p); });
@@ -2355,7 +2355,7 @@
       view('<div class="stack">' +
         '<div class="alert info">A new rate applies from the next payment. Bookings, jobs and deals already paid keep the rate they started with. Every change is recorded in the audit log.</div>' +
         section('Commissions', table(cols, pct, row)) +
-        section('Flat fees', table(cols, flat, row)) +
+        section('Other fees', table(cols, flat, row)) +
         '<h2 class="section-title">Set on other pages</h2><div class="grid cols-2">' +
         section('ID check fee', kv([['RentCreeb fee per check', j.idCheckFeeKobo == null ? '<span class="faint">unavailable</span>' : '<b>' + esc(naira(j.idCheckFeeKobo)) + '</b> on top of the provider\u2019s price']]) +
           '<div class="row" style="justify-content:flex-end"><a class="btn" href="#/controls?tab=pricing">Edit in Control centre</a></div>') +
@@ -2373,17 +2373,22 @@
       var save = function (values, msg) { return act(api('/admin/fees', { method: 'PUT', body: { values: values } }), msg).then(function () { PAGES.fees(); }).catch(function () {}); };
       bind('[data-fee]', function (k) {
         var f = byKey[k];
-        form({ title: f.label, body: f.about, fields: [{ name: 'v', label: f.unit === '%' ? 'Rate (%), 0 to ' + f.max : 'Amount (₦), 0 to ' + Number(f.max).toLocaleString('en-NG'), type: 'number', value: String(f.value), required: true,
-          hint: 'Render setting: ' + def(f) + '. Enter 0 to switch it off.' }], confirm: 'Save' }).then(function (v) {
+        var both = f.modes.length > 1;
+        var fields = [];
+        if (both) fields.push({ name: 'mode', label: 'Type', type: 'select', value: f.mode, options: [['pct', 'Percentage (' + f.pctOf + ')'], ['flat', 'Flat amount (' + f.flatPer + ')']] });
+        fields.push({ name: 'v', label: both ? 'Amount: % for a percentage, ₦ for a flat amount' : 'Amount (₦ ' + f.flatPer + ')', type: 'number', value: String(f.value), required: true,
+          hint: (both ? 'Percentage: 0 to ' + f.pctMax + '%. Flat: ₦0 to ₦' + Number(f.flatMax).toLocaleString('en-NG') + '. ' : 'Up to ₦' + Number(f.flatMax).toLocaleString('en-NG') + '. ') + 'Default: ' + def(f) + '. Enter 0 to switch it off.' });
+        form({ title: f.label, body: f.about, fields: fields, confirm: 'Save' }).then(function (v) {
           if (!v) return;
-          var n = Number(v.v);
-          if (!isFinite(n) || n < 0 || n > f.max) return toast('Enter a number from 0 to ' + f.max, true);
-          var o = {}; o[k] = n; save(o, f.label + ' saved');
+          var mode = both ? v.mode : f.modes[0];
+          var n = Number(v.v), max = mode === 'pct' ? f.pctMax : f.flatMax;
+          if (!isFinite(n) || n < 0 || n > max) return toast(mode === 'pct' ? 'Enter a percentage from 0 to ' + max : 'Enter an amount from ₦0 to ₦' + Number(max).toLocaleString('en-NG'), true);
+          var o = {}; o[k] = { mode: mode, value: n }; save(o, f.label + ' saved');
         });
       });
       bind('[data-reset]', function (k) {
         var f = byKey[k]; var o = {}; o[k] = null;
-        save(o, f.label + ' back to the Render setting (' + def(f) + ')');
+        save(o, f.label + ' back to the default (' + def(f) + ')');
       });
     }).catch(fail);
   };

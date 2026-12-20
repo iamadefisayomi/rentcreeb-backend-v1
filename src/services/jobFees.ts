@@ -1,5 +1,5 @@
 import { db } from '../lib/supabase';
-import { feesNow, getFees } from './fees';
+import { feeOn, feesNow, getFees, type Fee } from './fees';
 
 /**
  * Artisan marketplace commission (master plan §6): 8% of the eligible labour/service amount on completed, paid jobs.
@@ -29,10 +29,10 @@ async function baseMaterialsKobo(jobId: string, quote?: { breakdown?: any[] | nu
   return (lines ?? []).filter((l: any) => l?.kind === 'materials' || l?.kind === 'equipment').reduce((s: number, l: any) => s + Number(l.amountKobo ?? 0), 0);
 }
 
-/** RentCreeb's fee on a job amount: the artisan job commission (Admin → Fees & commissions) of (amount − materials), never negative. */
-export const jobFeeOn = (amountKobo: number, materials: number, pct = feesNow().artisanJobPct) =>
-  Math.round((Math.max(0, amountKobo - Math.min(materials, amountKobo)) * pct) / 100);
+/** RentCreeb's fee on a job amount: the artisan job commission (Admin → Fees & commissions) of (amount − materials), or a flat amount per job payment that never exceeds it. */
+export const jobFeeOn = (amountKobo: number, materials: number, fee: Fee | number = feesNow().artisanJob) =>
+  feeOn(typeof fee === 'number' ? { mode: 'pct', value: fee } : fee, Math.max(0, amountKobo - Math.min(materials, amountKobo)));
 
 export async function jobFee(jobId: string, amountKobo: number, quote?: { breakdown?: any[] | null } | null) {
-  return jobFeeOn(amountKobo, await materialsKobo(jobId, quote), (await getFees()).artisanJobPct);
+  return jobFeeOn(amountKobo, await materialsKobo(jobId, quote), (await getFees()).artisanJob);
 }

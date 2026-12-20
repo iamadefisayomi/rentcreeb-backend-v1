@@ -1,7 +1,7 @@
 import { db } from '../lib/supabase';
 import { forbidden } from '../lib/errors';
 import { notify } from './notify';
-import { getFees } from './fees';
+import { getFees, type Fee } from './fees';
 
 /**
  * Plans for every role (migration 046, Commercial & Ecosystem Master Plan Section 30): what each plan allows
@@ -168,11 +168,18 @@ export async function assertCapacity(user: { id: string; role: string }, kind: '
   throw forbidden(`Your ${name} plan allows ${LIMIT_TEXT[kind](limit)} (you have ${used}). Upgrade your plan${extra} to add more.`, 'LISTING_LIMIT_REACHED');
 }
 
-/** Booking commission for a shortlet host: from their host plan, else the free host plan, else the default (Admin → Fees & commissions). */
-export async function hostCommissionPct(hostId: string): Promise<number> {
+/**
+ * Booking commission for a shortlet host: a paid host plan's percentage; otherwise the no-plan host commission from
+ * Admin → Fees & commissions, which is either a flat amount per booking or a percentage (the free host plan's
+ * percentage when it sets one).
+ */
+export async function hostCommission(hostId: string): Promise<Fee> {
   const sub = await currentSubscription(hostId, 'host');
-  const pct = sub?.subscription_plans?.commission_pct ?? (await freePlan('host'))?.commission_pct;
-  return Number(pct ?? (await getFees()).shortletHostPct);
+  if (sub?.subscription_plans?.commission_pct != null) return { mode: 'pct', value: Number(sub.subscription_plans.commission_pct) };
+  const f = (await getFees()).shortletHost;
+  if (f.mode === 'flat') return f;
+  const free = await freePlan('host');
+  return { mode: 'pct', value: Number(free?.commission_pct ?? f.value) };
 }
 
 /**

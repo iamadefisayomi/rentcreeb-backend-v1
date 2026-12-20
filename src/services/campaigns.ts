@@ -20,7 +20,7 @@ import { feesNow } from './fees';
 export const SOURCES = ['tenants', 'leads', 'contacts', 'buyers', 'dev_leads', 'customers'] as const;
 export type Source = typeof SOURCES[number];
 /** Per SMS part (Admin → Fees & commissions). Read after `await getFees()` wherever it is charged. */
-export const SMS_PRICE_KOBO = () => feesNow().smsPriceKobo;
+export const SMS_PRICE_KOBO = () => feesNow().smsPrice.value;
 export const MAX_RECIPIENTS = 2000;
 const WEB = () => env.WEB_BASE_URL;
 /** GSM-7 basic set (+ extension chars). Anything else (₦, curly quotes, emoji, accents) sends as UCS-2: 70 chars a part. */

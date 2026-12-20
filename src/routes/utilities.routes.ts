@@ -92,7 +92,7 @@ r.post('/orders', async (req, res) => {
     customerName = v.customerName;
   }
 
-  const fee = feeFor(p.category, (await getFees()).utilityFeeKobo);
+  const fee = feeFor(p.category, (await getFees()).utility, amountKobo);
   // Unverified accounts can buy small amounts only (stolen cards are typically burnt on airtime / tokens).
   if (req.user.verification_status !== 'verified') {
     const { data: today } = await db.from('utility_orders').select('total_kobo').eq('user_id', req.user.id).in('status', ['awaiting_payment', 'processing', 'delivered'])

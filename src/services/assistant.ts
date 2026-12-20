@@ -11,7 +11,7 @@ import { notify } from './notify';
 import { ensureTicketConversation } from './supportChat';
 import { rentKeepaInsights } from './rentkeepa';
 import { aiEnabled, aiToolChat, type AiChatMessage, type AiTool } from '../lib/ai';
-import { getFees } from './fees';
+import { describeFee, getFees } from './fees';
 
 /**
  * RentCreeb Assistant: in-app help powered by Claude (Messages API, manual tool loop).
@@ -109,9 +109,9 @@ async function livePrompt() {
   ]);
   const fees = await getFees();
   const lines = [
-    `Inspection fee: set per listing by the owner; default ${naira(env.INSPECTION_FEE_KOBO)}. RentCreeb's fee on released inspection payments: ${fees.inspectionPct}%.`,
+    `Inspection fee: set per listing by the owner; default ${naira(env.INSPECTION_FEE_KOBO)}. RentCreeb's fee on released inspection payments: ${describeFee('inspection', fees.inspection)}.`,
     `Free cancellation: up to ${env.BOOKING_FREE_CANCEL_HOURS} hours before the inspection; later cancellations by the tenant cost ${env.BOOKING_CANCEL_CHARGE_PCT}% of the fee.`,
-    `Platform fee on artisan job payments: ${fees.artisanJobPct}% of labour (materials not charged). Shortlet host commission without a host plan: ${fees.shortletHostPct}%. VAT included in RentCreeb's own fees: ${env.VAT_PCT}%.`,
+    `Platform fee on artisan job payments: ${describeFee('artisanJob', fees.artisanJob)} (materials not charged). Shortlet host commission without a paid host plan: ${describeFee('shortletHost', fees.shortletHost)} (the free host plan's percentage applies when it sets one). VAT included in RentCreeb's own fees: ${env.VAT_PCT}%.`,
     `NIN verification attempts allowed: ${env.NIN_MAX_ATTEMPTS}.`,
     `Agent plans: ${(plans.data ?? []).map((p: any) => `${p.name} ${naira(p.price_kobo)}/month or ${naira(yearlyPrice(Number(p.price_kobo)))}/year, ${p.listing_limit ? `up to ${p.listing_limit} live listings` : 'unlimited listings'}`).join('; ') || 'see the Plans screen'}.`,
     settings?.maintenanceMode ? `The app is currently in maintenance mode: "${settings.maintenanceMessage}".` : '',

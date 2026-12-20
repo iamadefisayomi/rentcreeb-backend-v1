@@ -5,8 +5,8 @@ import { logger } from '../lib/logger';
 import { HttpError, badRequest, conflict } from '../lib/errors';
 import { paystack } from '../lib/paystack';
 import { notify } from './notify';
-import { hostCommissionPct } from './plans';
-import { getFees } from './fees';
+import { hostCommission } from './plans';
+import { feeOn, getFees, type Fee } from './fees';
 
 /**
  * Shortlet booking engine (migration 045). Pricing, availability, reservations, payment confirmation, cancellations
@@ -64,10 +64,10 @@ export type Quote = {
 };
 
 /** Price a stay. Throws a clear 400 when dates or guests break the listing's rules. Does NOT check availability. */
-/** The host's booking commission for a listing (their host plan; 12% without one). */
-async function commissionFor(propertyId: string) {
+/** The host's booking commission for a listing (their host plan, or the no-plan commission). */
+async function commissionFor(propertyId: string): Promise<Fee> {
   const { data } = await db.from('properties').select('owner_id').eq('id', propertyId).maybeSingle();
-  return data?.owner_id ? hostCommissionPct(data.owner_id) : (await getFees()).shortletHostPct;
+  return data?.owner_id ? hostCommission(data.owner_id) : (await getFees()).shortletHost;
 }
 
 export async function quote(s: Settings, checkIn: string, checkOut: string, guests: number, commissionPct?: number): Promise<Quote> {
@@ -93,12 +93,16 @@ export async function quote(s: Settings, checkIn: string, checkOut: string, gues
   const accommodationKobo = before - discountKobo;
   const extraGuestKobo = Math.max(0, guests - s.guests_included) * Number(s.extra_guest_fee_kobo) * nights;
   const cleaningKobo = Number(s.cleaning_fee_kobo);
-  // Guest service fee (off by default; Admin → Fees & commissions) and host commission are both a % of the stay
-  // (accommodation + extra guests), never cleaning or the deposit. The commission rate comes from the host's plan.
-  const serviceFeeKobo = pct(accommodationKobo + extraGuestKobo, (await getFees()).shortletGuestPct);
-  const rate = commissionPct ?? (await commissionFor(s.property_id));
+  // Guest service fee (off by default; Admin → Fees & commissions) and host commission: a % of the stay
+  // (accommodation + extra guests, never cleaning or the deposit) or a flat amount per booking. The guest fee is paid on
+  // top; a flat host commission never exceeds the stay. The commission comes from the host's plan.
+  const stayKobo = accommodationKobo + extraGuestKobo;
+  const serviceFeeKobo = feeOn((await getFees()).shortletGuest, stayKobo, false);
+  const commission: Fee = commissionPct != null ? { mode: 'pct', value: commissionPct } : await commissionFor(s.property_id);
   const depositKobo = Number(s.deposit_kobo);
-  const commissionKobo = pct(accommodationKobo + extraGuestKobo, rate);
+  const commissionKobo = feeOn(commission, stayKobo);
+  // Stored on the booking: the effective percentage, so a cancellation charges the same share of what the host keeps.
+  const rate = commission.mode === 'pct' ? commission.value : stayKobo ? Math.round((commissionKobo / stayKobo) * 10000) / 100 : 0;
   const hostGross = accommodationKobo + extraGuestKobo + cleaningKobo;
   const p = POLICIES[s.cancellation_policy];
   return {
@@ -271,7 +275,8 @@ export async function cancelBooking(b: any, by: 'guest' | 'host' | 'admin' | 'sy
   if (!claimed) throw conflict('This booking just changed. Refresh and try again.', 'CONFLICT');
 
   // Bookings priced before commissions were stored on them use today's default rate.
-  const fallbackPct = (await getFees()).shortletHostPct;
+  const hostFee = (await getFees()).shortletHost;
+  const fallbackPct = hostFee.mode === 'pct' ? hostFee.value : env.SHORTLET_COMMISSION_PCT;
   if (b.payment_status === 'paid') {
     // 1. Refund the guest (one Paystack refund for the whole amount due).
     if (pv.refundKobo > 0) {

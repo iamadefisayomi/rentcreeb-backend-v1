@@ -10,7 +10,7 @@ import { fullName, uuid } from '../lib/common';
 import { authenticate } from '../middleware/auth';
 import { createPayment } from '../services/payments';
 import {
-  AGREEMENT_TITLE, addPeriod, agreementClauses, coTenancyValues, agreementHash, dayBefore, exitSettlement, iso, logActivity, noticeDaysFor, placementFeeKobo,
+  AGREEMENT_TITLE, addPeriod, agreementClauses, coTenancyValues, agreementHash, dayBefore, exitSettlement, iso, logActivity, noticeDaysFor, placementFeeInfo, placementFeeKobo,
   refreshGroup, refreshListing, soft, tell, type AgreementFields,
 } from '../services/coTenancy';
 
@@ -79,7 +79,7 @@ r.get('/groups/:id', ...U, async (req, res) => {
     landlord: landlordP, agreement, exits, funding,
     myObligations: myOpen, myOutstandingKobo: myOpen.reduce((s, o) => s + Number(o.amount_kobo) - Number(o.paid_kobo), 0),
     openExpenses: (expenses as any[]).length, recentPosts: (posts as any[]).length,
-    renewal: g.renewal, placementFeeKobo: (await getFees()).cotenancyPlacementKobo,
+    renewal: g.renewal, ...(await getFees().then(() => { const i = placementFeeInfo(); return { placementFeeKobo: i.kobo, placementFeeLabel: i.label }; })),
   });
 });
 
@@ -183,7 +183,7 @@ r.post('/groups/:id/agreement', ...U, async (req, res) => {
       { kind: 'deposit', label: 'Security deposit', amount: Number(m.deposit_kobo) },
       { kind: 'agency_fee', label: 'Agency fee', amount: Number(listing?.agency_fee_kobo ?? 0) },
       { kind: 'agreement_fee', label: 'Agreement / legal fee', amount: Number(listing?.agreement_fee_kobo ?? 0) },
-      { kind: 'platform_fee', label: 'RentCreeb placement fee', amount: placementFeeKobo() },
+      { kind: 'platform_fee', label: 'RentCreeb placement fee', amount: placementFeeKobo(Number(m.share_kobo)) },
     ].filter((x) => x.amount > 0 && payee(x.kind) !== m.user_id);
     if (lines.length) await db.from('co_tenancy_obligations').insert(lines.map((x) => ({ group_id: g.id, member_id: m.id, user_id: m.user_id, payee_id: payee(x.kind), kind: x.kind, label: x.label, amount_kobo: x.amount, due_date: start, period_start: (x as any).period_start ?? null, period_end: (x as any).period_end ?? null, required_for_activation: true })));
   }

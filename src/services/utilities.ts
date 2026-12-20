@@ -3,7 +3,7 @@ import { logger } from '../lib/logger';
 import { env } from '../config/env';
 import { vtpass, vtpassReady, type VtPayResult } from '../lib/vtpass';
 import { notify } from './notify';
-import { feesNow } from './fees';
+import { feeOn, feesNow, type Fee } from './fees';
 
 /**
  * Utility payments: airtime, data, electricity, cable TV, internet and exam PINs, delivered through VTpass.
@@ -75,8 +75,10 @@ export const CATEGORIES: { id: Category; label: string; icon: string; blurb: str
   { id: 'education', label: 'Exam PINs', icon: 'school-outline', blurb: 'WAEC & JAMB' },
 ];
 export const provider = (serviceId: string) => PROVIDERS.find((p) => p.serviceId === serviceId);
-export const feeFor = (c: Category, base = feesNow().utilityFeeKobo) => (c === 'airtime' || c === 'data' ? 0 : base);
-export const catalog = () => ({ enabled: vtpassReady(), feeKobo: feesNow().utilityFeeKobo, categories: CATEGORIES.map((c) => ({ ...c, feeKobo: feeFor(c.id), providers: PROVIDERS.filter((p) => p.category === c.id) })) });
+/** The convenience fee on a bill (Admin → Fees & commissions): flat, or a % of the bill amount. Airtime and data are free. */
+export const feeFor = (c: Category, fee: Fee = feesNow().utility, amountKobo = 0) => (c === 'airtime' || c === 'data' ? 0 : feeOn(fee, amountKobo, false));
+const utilityFee = () => feesNow().utility;
+export const catalog = () => ({ enabled: vtpassReady(), feeKobo: utilityFee().mode === 'flat' ? utilityFee().value : 0, feePct: utilityFee().mode === 'pct' ? utilityFee().value : 0, categories: CATEGORIES.map((c) => ({ ...c, feeKobo: c.id === 'airtime' || c.id === 'data' || utilityFee().mode === 'pct' ? 0 : utilityFee().value, feePct: c.id === 'airtime' || c.id === 'data' || utilityFee().mode === 'flat' ? 0 : utilityFee().value, providers: PROVIDERS.filter((p) => p.category === c.id) })) });
 
 /** Nigerian phone → 080XXXXXXXX (VTpass format). Null when it isn't one. */
 export function normalizePhone(v: string) {

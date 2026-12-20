@@ -3,7 +3,7 @@ import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { env } from '../config/env';
 import { notify } from './notify';
-import { feesNow } from './fees';
+import { describeFee, feeOn, feesNow } from './fees';
 
 /**
  * Co-Tenancy (migration 058). Pure rules first (tested in tests/co-tenancy.test.ts), then the database helpers that
@@ -23,8 +23,13 @@ export const LIVE_LISTING = ['published', 'application_in_progress', 'reserved',
 export const OPEN_APPLICATION = ['submitted', 'pending_verification', 'under_review', 'viewing_requested', 'viewing_completed', 'pending_landlord_approval'] as const;
 export const MAX_OPEN_APPLICATIONS = 10;
 
-/** Read after `await getFees()` wherever it is charged (Admin → Fees & commissions). */
-export const placementFeeKobo = () => feesNow().cotenancyPlacementKobo;
+/**
+ * RentCreeb's placement fee for a new co-tenant (Admin → Fees & commissions): flat, or a % of their first rent share.
+ * Read after `await getFees()` wherever it is charged.
+ */
+export const placementFeeKobo = (rentShareKobo: number) => feeOn(feesNow().cotenancyPlacement, rentShareKobo, false);
+/** For listings: the flat amount (null when it is a %), and words that fit "a ___ placement fee" ("₦20,000" / "5% (of your first rent share)"). */
+export const placementFeeInfo = () => { const f = feesNow().cotenancyPlacement; return { kobo: f.mode === 'flat' ? f.value : null, label: !f.value ? null : f.mode === 'flat' ? describeFee('cotenancyPlacement', f, true) : `${f.value}% (of your first rent share)` }; };
 
 // ───────── Compatibility (illustrative, from disclosed preferences only) ─────────
 export type Prefs = {

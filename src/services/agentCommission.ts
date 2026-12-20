@@ -2,7 +2,7 @@ import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { notify } from './notify';
 import { refundEscrow } from './escrow';
-import { commissionFeePct } from './agentOS';
+import { commissionFee } from './agentOS';
 
 /**
  * Commission collection and settlement (migration 052; user decision: RentCreeb collects and splits).
@@ -17,7 +17,7 @@ export async function onCommissionPaid(p: { id: string; user_id: string; amount_
   const { data: ag } = await db.from('commission_agreements').select('*, property_transactions(id, agent_id, property_id)').eq('id', p.commission_agreement_id).maybeSingle();
   if (!ag) return;
   if (ag.escrow_id) return; // already funded (duplicate webhook)
-  const fee = Math.round((Number(p.amount_kobo) * (await commissionFeePct())) / 100);
+  const fee = await commissionFee(Number(p.amount_kobo));
   const { data: e } = await db.from('escrows').insert({ kind: 'commission', payment_id: p.id, payer_id: p.user_id, payee_id: (ag as any).property_transactions.agent_id,
     amount_kobo: p.amount_kobo, fee_kobo: fee, commission_agreement_id: ag.id }).select('id').single();
   await db.from('commission_agreements').update({ status: 'funded', escrow_id: e?.id ?? null }).eq('id', ag.id).is('escrow_id', null);

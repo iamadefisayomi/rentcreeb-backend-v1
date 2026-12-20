@@ -4,7 +4,7 @@ import { logger } from '../lib/logger';
 import { pct } from '../lib/common';
 import { env } from '../config/env';
 import { jobFee } from './jobFees';
-import { getFees } from './fees';
+import { feeOn, getFees } from './fees';
 
 /** Releases a held escrow to the payee's wallet (net of fee). Idempotent. */
 export async function releaseEscrow(escrowId: string) {
@@ -53,7 +53,7 @@ export async function reduceEscrow(escrowId: string, newAmountKobo: number) {
   const diff = Number(e.amount_kobo) - newAmountKobo;
   if (diff <= 0 || newAmountKobo <= 0) return;
   // Claim the change first (only one request can move it off the old amount), then refund. Stops double refunds.
-  const fee = e.job_id ? await jobFee(e.job_id, newAmountKobo) : Math.round((newAmountKobo * (await getFees()).artisanJobPct) / 100);
+  const fee = e.job_id ? await jobFee(e.job_id, newAmountKobo) : feeOn((await getFees()).artisanJob, newAmountKobo);
   const { data: claimed } = await db.from('escrows').update({ amount_kobo: newAmountKobo, fee_kobo: fee })
     .eq('id', escrowId).eq('status', 'held').eq('amount_kobo', e.amount_kobo).select('id').maybeSingle();
   if (!claimed) return;

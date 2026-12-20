@@ -10,7 +10,7 @@ import { ensureConversation } from '../services/conversations';
 import { propertyAccess } from '../services/propertyOS';
 import {
   LIVE_LISTING, MAX_OPEN_APPLICATIONS, MODELS, OPEN_APPLICATION, compatibility, defaultStructure, householdPrefs, landlordMustApprove, logActivity,
-  matchScore, moveInLines, placementFeeKobo, publishOutcome, refreshGroup, refreshListing, soft, splitCheck, tell,
+  matchScore, moveInLines, placementFeeInfo, placementFeeKobo, publishOutcome, refreshGroup, refreshListing, soft, splitCheck, tell,
 } from '../services/coTenancy';
 
 /**
@@ -151,12 +151,12 @@ r.get('/listings/:id', optionalAuth, async (req, res) => {
   const mine = req.user ? await soft(db.from('co_tenancy_applications').select('id, status, room_id, created_at').eq('listing_id', l.id).eq('applicant_id', req.user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(), null as any) : null;
   const rooms = [...(l.co_tenancy_rooms ?? [])].sort((a: any, b: any) => a.position - b.position);
   await getFees();
-  const fee = placementFeeKobo();
-  const costs = rooms.map((x: any) => ({ roomId: x.id, ...moveInLines({ roomRentKobo: Number(x.rent_kobo), depositKobo: Number(x.deposit_kobo), agencyFeeKobo: Number(l.agency_fee_kobo), agreementFeeKobo: Number(l.agreement_fee_kobo), frequency: l.frequency, placementFeeKobo: fee }) }));
+  const fee = placementFeeInfo();
+  const costs = rooms.map((x: any) => ({ roomId: x.id, ...moveInLines({ roomRentKobo: Number(x.rent_kobo), depositKobo: Number(x.deposit_kobo), agencyFeeKobo: Number(l.agency_fee_kobo), agreementFeeKobo: Number(l.agreement_fee_kobo), frequency: l.frequency, placementFeeKobo: placementFeeKobo(Number(x.rent_kobo)) }) }));
   const out: any = { ...l, co_tenancy_rooms: undefined, rooms, occupants, costs,
     address: insider ? l.address : null, permission_doc_path: undefined, permission_note: insider ? l.permission_note : undefined,
     listedBy: l.model === 'landlord_managed' ? 'landlord' : l.model === 'joint_acquisition' ? 'group' : 'tenant',
-    landlordApprovalRequired: landlordMustApprove(l), placementFeeKobo: fee,
+    landlordApprovalRequired: landlordMustApprove(l), placementFeeKobo: fee.kobo, placementFeeLabel: fee.label,
     compatibility: prefs ? compatibility(prefs, householdPrefs(l.household)) : null, match: prefs ? matchScore({ ...l, rooms }, prefs) : null,
     myApplication: mine, role: rel.creator ? 'creator' : rel.landlord ? 'landlord' : rel.member ? 'member' : null, hasPreferences: !!prefs };
   res.json({ listing: out });

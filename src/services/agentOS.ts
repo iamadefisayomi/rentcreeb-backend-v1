@@ -4,7 +4,7 @@ import { forbidden } from '../lib/errors';
 import { env } from '../config/env';
 import { notify } from './notify';
 import { entitlements } from './plans';
-import { getFees } from './fees';
+import { feeOn, getFees } from './fees';
 
 /**
  * Agent OS rules (migration 052, agent spec). Pure helpers plus small read/write services shared by the agent routes,
@@ -216,7 +216,8 @@ export function splitAmounts(totalKobo: number, splits: SplitIn[]) {
   return splits.map((x, i) => { const amt = i === splits.length - 1 ? left : Math.floor((totalKobo * x.pct) / 100); left -= amt; return { ...x, amountKobo: amt }; });
 }
 /** RentCreeb's fee on commissions it collects (env, default 0). Deducted from each beneficiary pro rata. */
-export const commissionFeePct = async () => (await getFees()).agentDealPct;
+/** RentCreeb's fee on a deal commission payment (Admin → Fees & commissions): a % of it or a flat amount, never more than it. */
+export const commissionFee = async (amountKobo: number) => feeOn((await getFees()).agentDeal, amountKobo);
 
 /** Migration 052 columns exist? Cached for 10 minutes, so search keeps working if the backend deploys first. */
 let colsCache: { at: number; ok: boolean } | null = null;

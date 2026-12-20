@@ -16,7 +16,7 @@ import { confirmPayment } from '../services/paymentProcessor';
 import { paystack } from '../lib/paystack';
 import { refundEscrow, releaseEscrow } from '../services/escrow';
 import { notify } from '../services/notify';
-import { getFees } from '../services/fees';
+import { feeOn, getFees } from '../services/fees';
 
 const r = Router();
 r.use(authenticate);
@@ -51,7 +51,7 @@ r.post('/', requireRole('tenant'), requireVerified, async (req, res) => {
   const amount = Number(p.inspection_fee_kobo ?? env.INSPECTION_FEE_KOBO);
   const booking = unwrap(await db.from('bookings').insert({
     property_id: propertyId, tenant_id: req.user.id, host_id: p.owner_id, scheduled_at: scheduledAt.toISOString(),
-    amount_kobo: amount, fee_kobo: pct(amount, (await getFees()).inspectionPct),
+    amount_kobo: amount, fee_kobo: feeOn((await getFees()).inspection, amount),
     ...(mode === 'virtual' ? { mode } : {}), // only sent when used, so in-person booking works before migration 022
   }).select().single());
   const payment = await createPayment(req.user, 'inspection', amount, { booking_id: booking.id }, { callbackUrl });

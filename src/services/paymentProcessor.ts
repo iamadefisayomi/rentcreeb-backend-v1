@@ -24,7 +24,7 @@ import { onPromotionPaid } from './promotions';
 import { onPaymentForReferral } from './referrals';
 import { onCoTenancyPaid } from './coTenancy';
 import { recordPaymentRisk } from './paymentRisk';
-import { getFees } from './fees';
+import { feeOn, getFees } from './fees';
 
 type VerifiedTx = Awaited<ReturnType<typeof paystack.verify>>;
 /** Purposes whose late payment can still be used as intended (a prepaid credit, consumed later). */
@@ -247,7 +247,7 @@ async function onJobTopup(p: any) {
     // Approved variation (extra work) paid: it joins the protected payment and gets its own invoice.
     const { data: v } = await db.from('job_variations').update({ status: 'paid' }).eq('id', p.variation_id).select('*').maybeSingle();
     const lines = [...((v?.materials ?? []) as any[]).map((m: any) => ({ item: m.item, amountKobo: Number(m.qty ?? 1) * Number(m.costKobo ?? 0), kind: 'materials' })), ...(v?.labour_kobo ? [{ item: 'Extra labour', amountKobo: Number(v.labour_kobo), kind: 'labour' }] : [])];
-    void issueInvoice({ jobId: p.job_id, artisanId: e.payee_id, customerId: p.user_id, lines, totalKobo: Number(p.amount_kobo), commissionKobo: Math.round((Number(v?.labour_kobo ?? p.amount_kobo) * (await getFees()).artisanJobPct) / 100), paidKobo: Number(p.amount_kobo), note: `Variation: ${v?.description ?? ''}` });
+    void issueInvoice({ jobId: p.job_id, artisanId: e.payee_id, customerId: p.user_id, lines, totalKobo: Number(p.amount_kobo), commissionKobo: await (async () => { const f = (await getFees()).artisanJob; return f.mode === 'pct' ? feeOn(f, Number(v?.labour_kobo ?? p.amount_kobo)) : 0; /* a flat job fee is charged once, on the job */ })(), paidKobo: Number(p.amount_kobo), note: `Variation: ${v?.description ?? ''}` });
     await notify(e.payee_id, 'revision_approved', 'Variation approved and paid', 'The extra work was approved and paid. It is released when the work is confirmed.', { jobId: p.job_id });
     return;
   }
