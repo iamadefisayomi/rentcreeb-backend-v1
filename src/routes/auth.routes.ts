@@ -254,8 +254,19 @@ const isAdminPage = (u: string, req: import('express').Request) => {
   } catch { return false; }
 };
 
-/** The admin console's Google callback (admin.rentcreeb.com in production, admin.localhost:3000 in development). */
-const CONSOLE_CALLBACK = `${(env.ADMIN_CONSOLE_URL ?? (env.NODE_ENV === 'production' ? 'https://admin.rentcreeb.com' : 'http://admin.localhost:3000')).replace(/\/+$/, '')}/auth/google/callback`;
+/**
+ * The admin console's Google callbacks: admin.rentcreeb.com always (so a NODE_ENV that isn't "production" on the
+ * server can't break sign-in), ADMIN_CONSOLE_URL when set, and admin.localhost:3000 outside production.
+ */
+const CONSOLE_CALLBACKS = new Set(
+  [
+    'https://admin.rentcreeb.com',
+    env.ADMIN_CONSOLE_URL,
+    env.NODE_ENV === 'production' ? undefined : 'http://admin.localhost:3000',
+  ]
+    .filter((o): o is string => !!o)
+    .map((o) => `${o.replace(/\/+$/, '')}/auth/google/callback`),
+);
 
 r.post('/oauth/start', async (req, res) => {
   const b = z
@@ -265,7 +276,7 @@ r.post('/oauth/start', async (req, res) => {
         .string()
         .max(500)
         .refine(
-          (u) => APP_REDIRECT.test(u) || isWebUrl(u) || isAdminPage(u, req) || u === CONSOLE_CALLBACK,
+          (u) => APP_REDIRECT.test(u) || isWebUrl(u) || isAdminPage(u, req) || CONSOLE_CALLBACKS.has(u),
           'Unsupported redirect',
         ),
       codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
