@@ -15,7 +15,8 @@ import { withdrawalsOnRiskHold } from '../services/paymentRisk';
 
 const DAY = 864e5;
 /** Wallet credits that are card money coming back: held like top-ups. */
-const CARD_ORIGIN_KINDS = ['topup', 'late_payment', 'utility_refund', 'shortlet_deposit_return'];
+// payment_refund: a card payment refunded to the wallet by staff (routes/admin/paymentActions.ts).
+const CARD_ORIGIN_KINDS = ['topup', 'late_payment', 'utility_refund', 'shortlet_deposit_return', 'payment_refund'];
 /** Payout account changes and fresh card top-ups wait this long before they can be withdrawn (stolen-card / takeover guard). */
 const HOLD_MS = DAY;
 

@@ -135,16 +135,18 @@ export function mountMoney(r: Router) {
     if (missingColumn(error)) ({ data: p } = await db.from('payments').select(`${PAY_COLS}, user_id`).eq('id', id).maybeSingle());
     if (!p) throw notFound('Payment not found');
     const pay: any = p;
-    const [escrows, notes, events, history, wallet] = await Promise.all([
+    const [escrows, notes, events, history, wallet, actions] = await Promise.all([
       db.from('escrows').select('*').eq('payment_id', id), notesFor('payment', id),
       db.from('payment_events').select('event, signature_ok, ip, outcome, error, received_at').eq('reference', pay.reference).order('received_at', { ascending: true }).limit(50),
       // The payer's last 30 days: how often they pay, fail, and how much.
       db.from('payments').select('status, amount_kobo').eq('user_id', pay.user_id).gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()).limit(2000),
       db.from('wallet_transactions').select('direction, amount_kobo, kind, description, created_at').eq('user_id', pay.user_id).order('created_at', { ascending: false }).limit(10),
+      // What staff did to it (refunds, invalidations, reviews, re-checks), newest first.
+      db.from('admin_actions').select('action, details, created_at, admin:profiles!admin_actions_admin_id_fkey(first_name, last_name)').eq('target_type', 'payment').eq('target_id', id).order('created_at', { ascending: false }).limit(20),
     ]);
     const h = history.data ?? [];
     res.json({
-      payment: p, escrows: escrows.data ?? [], notes, events: events.data ?? [], walletRecent: wallet.data ?? [],
+      payment: p, escrows: escrows.data ?? [], notes, events: events.data ?? [], walletRecent: wallet.data ?? [], actions: actions.data ?? [],
       payer30d: { payments: h.length, succeeded: h.filter((x: any) => x.status === 'success').length, failed: h.filter((x: any) => x.status === 'failed').length,
         paidKobo: h.filter((x: any) => x.status === 'success').reduce((t: number, x: any) => t + Number(x.amount_kobo), 0) },
     });

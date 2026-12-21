@@ -4,6 +4,7 @@ import { mountPlatform } from './admin/platform';
 import { mountPeople } from './admin/people';
 import { mountContent } from './admin/content';
 import { mountMoney } from './admin/money';
+import { mountPaymentActions } from './admin/paymentActions';
 import { mountKpis } from './admin/kpis';
 import { mountArtisanMarket } from './admin/artisanMarket';
 import { mountAgentOS } from './admin/agentOS';
@@ -50,6 +51,7 @@ mountPlatform(r);
 mountPeople(r);
 mountContent(r);
 mountMoney(r);
+mountPaymentActions(r);
 mountFees(r); // Fees & commissions: RentCreeb's rates for every income source
 mountKpis(r); // KPI dashboard (master plan §23)
 mountArtisanMarket(r); // artisan marketplace (migration 051)
