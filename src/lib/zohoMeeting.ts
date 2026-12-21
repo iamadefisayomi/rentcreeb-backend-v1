@@ -13,6 +13,8 @@ const SCOPES = ['ZohoMeeting.meeting.CREATE', 'ZohoMeeting.meeting.UPDATE', 'Zoh
 const PROVIDER = 'zoho_meeting';
 const ACCOUNTS = () => env.ZOHO_ACCOUNTS_URL.replace(/\/+$/, '');
 const API = () => env.ZOHO_MEETING_API_URL.replace(/\/+$/, '');
+/** Zoho Meeting requires X-ZSOURCE (organisation / company name) on every API call. */
+const ZSOURCE = { 'X-ZSOURCE': 'RentCreeb' };
 
 export const meetingConfigured = () => !!(env.ZOHO_MEETING_CLIENT_ID && env.ZOHO_MEETING_CLIENT_SECRET);
 const notConfigured = () => new HttpError(503, 'Zoho Meeting is not set up on the server yet (ZOHO_MEETING_CLIENT_ID / SECRET).', 'MEETING_NOT_CONFIGURED');
@@ -69,7 +71,7 @@ async function whoAmI(accessToken: string) {
   let zsoid = env.ZOHO_MEETING_ZSOID ?? null;
   let zuid = env.ZOHO_MEETING_PRESENTER_ZUID ?? null;
   let email: string | null = null;
-  const res = await fetch(`${API()}/user.json`, { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const res = await fetch(`${API()}/user.json`, { headers: { Authorization: `Zoho-oauthtoken ${accessToken}`, ...ZSOURCE }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
   const j: any = res ? await res.json().catch(() => ({})) : {};
   const u = j.userDetails ?? j.user ?? j;
   zsoid ??= u?.zsoid != null ? String(u.zsoid) : null;
@@ -140,7 +142,7 @@ async function call(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unkn
   const send = (form: boolean) =>
     fetch(url, {
       method,
-      headers: { Authorization: `Zoho-oauthtoken ${s.token}`, 'Content-Type': form ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'application/json;charset=UTF-8' },
+      headers: { Authorization: `Zoho-oauthtoken ${s.token}`, ...ZSOURCE, 'Content-Type': form ? 'application/x-www-form-urlencoded;charset=UTF-8' : 'application/json;charset=UTF-8' },
       body: body === undefined ? undefined : form ? new URLSearchParams({ JSONString: JSON.stringify(body) }) : JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
