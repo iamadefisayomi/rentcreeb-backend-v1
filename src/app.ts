@@ -6,7 +6,6 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { generalLimit, rateKey } from './middleware/webRateKey';
-import { packedStatic } from './middleware/packedStatic';
 import pinoHttp from 'pino-http';
 import { env } from './config/env';
 import { logger } from './lib/logger';
@@ -104,27 +103,13 @@ export function createApp() {
     res.set('Cache-Control', 'no-store').status(result === 'ok' ? 200 : 503).json({ ok: result === 'ok', database: result, latencyMs: Date.now() - t });
   });
 
-  // Logo in the header of mailing emails (services/mailing.ts). Served before the admin's helmet so webmail on other
+  // Logo in the header of every email (services/mailing.ts). Marked cross-origin so webmail on other
   // origins may load it (helmet's default Cross-Origin-Resource-Policy is same-origin).
   app.get('/admin/logo-email.png', (_req, res) => {
     res.set({ 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'public, max-age=604800' });
     res.sendFile(path.resolve(__dirname, '..', 'admin', 'logo-email.png'));
   });
-  // Admin dashboard (static files in backend/admin). It calls /api/v1/admin/* on this same origin, so no CORS.
-  // Own CSP: scripts/styles only from here; images from https (listing photos, avatars, evidence on the CDN).
-  app.use('/admin', helmet({
-    contentSecurityPolicy: { directives: {
-      defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:', 'https:'], // blob: = preview of a photo before it is sent
-      connectSrc: ["'self'"], frameAncestors: ["'none'"], formAction: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"],
-    } },
-    referrerPolicy: { policy: 'no-referrer' },
-  }), packedStatic(path.resolve(__dirname, '..', 'admin'), ['admin.js', 'admin.css']), // compressed (Brotli/gzip), about 5× smaller
-  express.static(path.resolve(__dirname, '..', 'admin'), {
-    index: 'index.html', maxAge: '5m',
-    // The page and its script are re-checked on every load (cheap 304s via ETag), so a deploy reaches admins at once
-    // instead of an old admin.js running for up to 5 minutes. Images and fonts keep the 5-minute cache.
-    setHeaders: (res, file) => { if (/\.(html|js|css)$/.test(file)) res.setHeader('Cache-Control', 'no-cache'); },
-  }));
+  // The admin dashboard is the console at admin.rentcreeb.com (website repo); this server only answers its API.
 
   // Website requests are counted per visitor, not per web-server IP (see middleware/webRateKey.ts).
   const general = rateLimit({ windowMs: 60_000, limit: generalLimit, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
