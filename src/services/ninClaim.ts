@@ -1,6 +1,7 @@
 import { db } from '../lib/supabase';
 import { conflict } from '../lib/errors';
 import { logger } from '../lib/logger';
+import { assertNotRecentlyClosed } from './closedIdentities';
 
 const CLAIMED = 'NIN_CLAIMED_ELSEWHERE';
 
@@ -20,7 +21,9 @@ async function closeRows(ids: string[]) {
  * A claim by an account that is not verified (a pending review, a failed try, or a stale "success" left behind after a
  * revoke) does not block: stale successes are closed here so the one-NIN unique index lets this account through.
  */
-export async function assertNinAvailable(ninHash: string, userId: string) {
+export async function assertNinAvailable(ninHash: string, userId: string, o: { staffOverride?: boolean } = {}) {
+  // A NIN from an account deleted in the last 3 months can't verify another account (staff may still approve).
+  if (!o.staffOverride) await assertNotRecentlyClosed({ ninHash });
   const { data } = await db.from('verifications').select('id, user_id').eq('nin_hash', ninHash).eq('status', 'success').neq('user_id', userId);
   const rows = data ?? [];
   if (!rows.length) return;

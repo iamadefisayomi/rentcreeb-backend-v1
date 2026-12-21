@@ -21,7 +21,7 @@
     "test:controls": "tsx --test tests/controls.test.ts",
     "test:payments": "tsx --test tests/payments.test.ts tests/seo.test.ts",
     "test:uploads": "tsx --test tests/uploads.test.ts",
-    "test:unit": "tsx --test tests/admin-access.test.ts tests/login-guard.test.ts tests/array-values.test.ts tests/agent-os.test.ts tests/artisan-market.test.ts tests/business-tools.test.ts tests/controls.test.ts tests/co-tenancy.test.ts tests/property-os.test.ts tests/tenant-os.test.ts tests/monitor.test.ts tests/uploads.test.ts tests/web-analytics.test.ts tests/agreement-templates.test.ts tests/payments.test.ts tests/seo.test.ts tests/fees.test.ts tests/bot-guard.test.ts tests/payment-actions.test.ts"
+    "test:unit": "tsx --test tests/admin-access.test.ts tests/login-guard.test.ts tests/array-values.test.ts tests/agent-os.test.ts tests/artisan-market.test.ts tests/business-tools.test.ts tests/controls.test.ts tests/co-tenancy.test.ts tests/property-os.test.ts tests/tenant-os.test.ts tests/monitor.test.ts tests/uploads.test.ts tests/web-analytics.test.ts tests/agreement-templates.test.ts tests/payments.test.ts tests/seo.test.ts tests/fees.test.ts tests/bot-guard.test.ts tests/payment-actions.test.ts tests/deleted-accounts.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

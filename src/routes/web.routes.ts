@@ -9,6 +9,7 @@ import { badRequest, conflict, HttpError } from '../lib/errors';
 import { passwordSchema } from '../lib/common';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { fromWebsite } from '../middleware/webRateKey';
+import { assertNotRecentlyClosed } from '../services/closedIdentities';
 import { ingest } from '../services/webAnalytics';
 import careersRoutes from './careers.routes';
 import { sendEmail } from '../lib/email';
@@ -70,6 +71,7 @@ r.post('/auth/register', limiter, async (req, res) => {
   }).parse(req.body);
   const { data: existing } = await db.from('profiles').select('id').ilike('email', like(b.email)).limit(1);
   if (existing?.length) throw conflict('An account with this email already exists. Sign in instead, or use "Forgot password".', 'ACCOUNT_EXISTS');
+  await assertNotRecentlyClosed({ email: b.email });
   if (b.username) {
     const { data: taken } = await db.from('profiles').select('id').ilike('username', b.username).limit(1);
     if (taken?.length) throw conflict('That username is taken', 'USERNAME_TAKEN');

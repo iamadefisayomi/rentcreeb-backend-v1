@@ -4,6 +4,7 @@ import { logger } from '../lib/logger';
 import { recordEvent, runJob } from '../lib/monitor';
 import { notify } from '../services/notify';
 import { purgeVerificationEvidence } from '../services/verificationEvidence';
+import { purgeEndedBlocks } from '../services/closedIdentities';
 import { sweepPendingChecks } from '../services/ninVerification';
 import { reviewPendingListings } from '../services/listingReview';
 import { processMailQueue } from '../services/mailing';
@@ -118,5 +119,7 @@ cron.schedule('*/2 * * * *', () => { void runJob('requeryProcessing', requeryPro
       const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
       await purgeVerificationEvidence((q) => q.neq('status', 'manual_review').lt('created_at', cutoff));
     } catch (err) { jobFailed('cron: verification evidence purge failed', err); }
+    // Rejoin blocks on deleted accounts' email / phone / NIN fingerprints are deleted once they end.
+    try { await purgeEndedBlocks(); } catch (err) { jobFailed('cron: closed account block purge failed', err); }
   }));
 }

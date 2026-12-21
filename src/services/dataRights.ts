@@ -1,8 +1,6 @@
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { sendEmail } from '../lib/email';
-import { deleteFromBunny } from '../lib/bunny';
-import { purgeVerificationEvidence } from './verificationEvidence';
 import { layout } from './mailing';
 
 /**
@@ -83,21 +81,22 @@ export async function emailDataExport(user: { id: string; email?: string | null;
 }
 
 /**
- * Erasure that goes with closing an account: identity evidence (selfie, NIN record photo and details, ID documents),
- * the NIN fingerprint (so the person could verify again later), payout bank details, uploaded documents and photos,
- * saved searches and notifications. Records other people or the law depend on (payments, tenancies, bookings) stay,
- * under the anonymised profile.
+ * What closing an account removes from the live app: identity evidence, the NIN fingerprint, payout bank details,
+ * uploaded documents, saved searches and notifications. A full copy is kept first in the forensic record for full
+ * admins (services/deletedRecords), and the private files stay in storage for it. Records other people depend on
+ * (payments, tenancies, bookings) stay, under the anonymised profile.
  */
 export async function eraseOnClose(uid: string) {
   const step = async (label: string, fn: () => Promise<unknown>) => { try { await fn(); } catch (err) { logger.error({ err, uid, step: label }, 'account erasure step failed'); } };
-  await step('identity evidence', () => purgeVerificationEvidence((q) => q.eq('user_id', uid), { includeNimc: true, limit: 100 }));
+  // The files stay in private storage for the forensic record (services/deletedRecords); the live rows let go of them.
+  await step('identity evidence', async () => {
+    await db.from('verifications').update({ selfie_path: null, document_path: null, nimc_files: null, nimc_record: null }).eq('user_id', uid);
+  });
   await step('nin fingerprint', async () => {
     const { data } = await db.from('verifications').select('id').eq('user_id', uid);
     for (const v of data ?? []) await db.from('verifications').update({ nin_hash: `erased:${v.id}`, metadata: { erased_at: new Date().toISOString() } }).eq('id', v.id);
   });
   await step('documents', async () => {
-    const { data } = await db.from('user_documents').select('id, storage_path').eq('user_id', uid);
-    for (const d of data ?? []) { if (d.storage_path) await deleteFromBunny(d.storage_path, true).catch(() => {}); }
     await db.from('user_documents').delete().eq('user_id', uid);
   });
   for (const t of ['bank_accounts', 'saved_searches', 'saved_properties', 'saved_collections', 'notifications', 'roommate_profiles', 'co_tenancy_preferences', 'tenant_utility_accounts'])

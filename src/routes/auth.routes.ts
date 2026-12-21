@@ -24,6 +24,7 @@ import {
 } from '../services/twoFactor';
 import { requireAdminConsole } from '../middleware/adminProxy';
 import { securityAlert } from '../services/notify';
+import { assertNotRecentlyClosed } from '../services/closedIdentities';
 import { sendPasswordReset } from '../services/passwordReset';
 import { getSettings } from '../services/settings';
 import { featureState, offMessage } from '../services/controls';
@@ -32,8 +33,21 @@ import { featureState, offMessage } from '../services/controls';
  * Sign-ups switched off in the admin Control centre: Supabase has already created the account during Google / Apple
  * sign-in, so a brand-new, never-onboarded account (made in the last 2 minutes) is removed again and refused.
  */
-async function refuseNewAccountIfSignupsOff(u: { id: string; created_at: string }, onboarded: boolean) {
+/** A new Google / Apple account whose email belonged to an account deleted in the last 3 months is removed again. */
+async function refuseRecentlyClosedEmail(u: { id: string; created_at: string; email?: string | null }) {
+  // Only a login created moments ago is ever removed here.
+  if (Date.now() - Date.parse(u.created_at) > 2 * 60 * 1000) return;
+  try {
+    await assertNotRecentlyClosed({ email: u.email });
+  } catch (e) {
+    await db.auth.admin.deleteUser(u.id).catch((err) => logger.warn({ err, userId: u.id }, 'could not remove refused social sign-up'));
+    throw e;
+  }
+}
+
+async function refuseNewAccountIfSignupsOff(u: { id: string; created_at: string; email?: string | null }, onboarded: boolean) {
   if (onboarded || Date.now() - Date.parse(u.created_at) > 2 * 60 * 1000) return;
+  await refuseRecentlyClosedEmail(u);
   const s = await getSettings();
   if (featureState(s.features, 'signups') === 'on') return;
   await db.auth.admin.deleteUser(u.id).catch((err) => logger.warn({ err, userId: u.id }, 'could not remove refused social sign-up'));
@@ -98,6 +112,7 @@ r.post('/register', async (req, res) => {
     throw new HttpError(500, 'Could not verify account details. Please try again.');
   }
   if (byEmail.data?.length) throw conflict('An account with this email already exists. Sign in instead, or use “Forgot password”.', 'ACCOUNT_EXISTS');
+  await assertNotRecentlyClosed({ email, phone: b.phone });
   if (byPhone.data?.length) throw conflict('This phone number is already linked to another account.', 'PHONE_IN_USE');
 
   // Create Supabase Auth user.
@@ -216,6 +231,7 @@ r.post('/social', async (req, res) => {
   if (error || !data.user || !data.session) {
     throw unauthorized('Social authentication failed');
   }
+  if (data.user.created_at === data.user.last_sign_in_at) await refuseRecentlyClosedEmail(data.user);
 
   // Your profiles table should be populated by your
   // existing Supabase auth.users profile trigger.
@@ -420,6 +436,7 @@ r.post('/phone/send-otp', authenticate, async (req, res) => {
   if (body.phone && body.phone !== req.user.phone) {
     const { data: taken } = await db.from('profiles').select('id').eq('phone', phone).neq('id', req.user.id).maybeSingle();
     if (taken) throw conflict('Phone number already in use');
+    await assertNotRecentlyClosed({ phone });
     await db.from('profiles').update({ phone, phone_verified: false }).eq('id', req.user.id);
   }
   await sendPhoneOtp(req.user.id, phone);

@@ -11,6 +11,7 @@ import { sendEmail } from '../../lib/email';
 import { logger } from '../../lib/logger';
 import { notify } from '../../services/notify';
 import { closeAccount } from '../../services/accounts';
+import { privateFilesOf, snapshotAccount } from '../../services/deletedRecords';
 import { presenceOf } from '../../services/presence';
 import { purgeVerificationEvidence } from '../../services/verificationEvidence';
 import { assertNinAvailable, releaseOtherClaims } from '../../services/ninClaim';
@@ -21,6 +22,12 @@ import { sendPasswordReset } from '../../services/passwordReset';
 const ROLES = ['tenant', 'landlord', 'estate_manager', 'artisan', 'agent', 'developer', 'investor', 'admin_manager', 'admin'] as const;
 const USER_COLS = 'id, first_name, last_name, email, phone, role, avatar_url, phone_verified, nin_verified, is_suspended, deleted_at, rating_avg, rating_count, created_at';
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/** The forensic records kept for a deleted account (summary only; the full record needs a full admin). */
+async function deletedRecordsFor(userId: string) {
+  const { data } = await db.from('deleted_account_records').select('id, kind, deleted_by, reason, created_at').eq('user_id', userId).order('created_at', { ascending: false });
+  return data ?? [];
+}
 
 function userFilters(query: unknown) {
   return z.object({
@@ -94,7 +101,7 @@ async function approveIdentity(req: Request, userId: string, verificationId: str
   }
   const realNin = v && !/^(manual|admin):/.test(String(v.nin_hash));
   if (realNin) {
-    try { await assertNinAvailable(v.nin_hash, userId); }
+    try { await assertNinAvailable(v.nin_hash, userId, { staffOverride: true }); }
     catch (e) { if ((e as any)?.code === 'NIN_IN_USE') throw conflict('This NIN is already linked to another verified account. Investigate before approving.', 'NIN_IN_USE'); throw e; }
   }
   if (v) await updateVerification(v.id, { status: 'success', ...review });
@@ -181,7 +188,50 @@ export function mountPeople(r: Router) {
       properties: properties.data ?? [], bookings: bookings.data ?? [], payments: payments.data ?? [],
       subscriptions: subs.data ?? [], tenancies: tenancies.data ?? [], jobs: jobs.data ?? [], tickets: tickets.data ?? [], reviewsAbout: reviewsAbout.data ?? [],
       reportsAgainst: reportsAgainst.data ?? [], reportsFiled, notes,
+      deletedRecords: profile.deleted_at ? await deletedRecordsFor(id) : [],
     });
+  });
+
+  // ───────── Deleted accounts: forensic records (migration 068). Full admins only (not manager allow-listed). ─────────
+  /** List / search: name, email or phone as they were when the account was deleted. */
+  r.get('/deleted-accounts', async (req, res) => {
+    const { from, to } = paginate(req.query);
+    const f = z.object({ q: z.string().trim().max(100).optional() }).parse(req.query);
+    let q: any = db.from('deleted_account_records').select('id, user_id, kind, deleted_by, by_admin, reason, name, email, phone, role, created_at', { count: 'exact' })
+      .order('created_at', { ascending: false }).range(from, to);
+    if (f.q) { const t = like(f.q.replace(/[,()*]/g, " ")); q = q.or(`name.ilike.%${t}%,email.ilike.%${t}%,phone.ilike.%${t}%`); }
+    const { data, count: total, error } = await q;
+    if (error) {
+      if (/does not exist|schema cache/i.test(error.message)) throw badRequest('Run migration 068_closed_account_block.sql to keep deleted-account records', 'MIGRATION_REQUIRED');
+      throw dbError(error);
+    }
+    res.json({ items: data ?? [], total: total ?? 0 });
+  });
+
+  /** The full record, with short-lived links to the kept identity files. Every view is audited. */
+  r.get('/deleted-accounts/:rid', async (req, res) => {
+    const rid = uuid.parse(req.params.rid);
+    const { data: rec } = await db.from('deleted_account_records').select('*').eq('id', rid).maybeSingle();
+    if (!rec) throw notFound('Record not found');
+    const sign = (p?: string | null) => { if (!p) return null; try { return signPrivateUrl(p, 600); } catch { return null; } };
+    const files = privateFilesOf(rec.snapshot).map((path) => ({ path, url: sign(path) }));
+    const [{ data: blocks }, { data: staff }] = await Promise.all([
+      db.from('closed_identities').select('kind, blocked_until, lifted_at').eq('closed_user_id', rec.user_id),
+      rec.by_admin ? db.from('profiles').select('id, first_name, last_name').eq('id', rec.by_admin).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
+    await audit(req, 'user.view_deleted_record', 'user', rec.user_id, { recordId: rid });
+    res.json({ record: { ...rec, file_paths: undefined }, files, blocks: blocks ?? [], deletedByAdmin: staff ?? null });
+  });
+
+  /** Let the email / phone / NIN of a deleted account be used again before the 3 months are up. */
+  r.post('/users/:id/lift-rejoin-block', async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const b = z.object({ reason: z.string().trim().min(3).max(300) }).parse(req.body);
+    const { data, error } = await db.from('closed_identities').update({ lifted_at: new Date().toISOString(), lifted_by: req.user.id })
+      .eq('closed_user_id', id).is('lifted_at', null).gt('blocked_until', new Date().toISOString()).select('kind');
+    if (error) throw dbError(error);
+    await audit(req, 'user.lift_rejoin_block', 'user', id, { reason: b.reason, lifted: (data ?? []).map((x) => x.kind) });
+    res.json({ lifted: data?.length ?? 0 });
   });
 
   /** Edit basic profile fields. Role changes to/from admin are allowed but never on your own account. */
@@ -306,7 +356,7 @@ export function mountPeople(r: Router) {
     const id = uuid.parse(req.params.id);
     const b = z.object({ confirm: z.literal('CLOSE'), reason: z.string().min(3).max(300), force: z.boolean().default(false) }).parse(req.body);
     if (id === req.user.id) throw badRequest('You cannot close your own account here');
-    await closeAccount(id, { force: b.force });
+    await closeAccount(id, { force: b.force, by: 'admin', adminId: req.user.id, reason: b.reason, ip: req.ip, userAgent: req.get('user-agent') });
     await audit(req, 'user.close', 'user', id, { reason: b.reason, force: b.force });
     res.status(204).end();
   });
@@ -324,16 +374,13 @@ export function mountPeople(r: Router) {
     if (!p) throw notFound('User not found');
     if (p.role === 'admin') throw badRequest('Change their role from Admin first, then delete the account');
 
-    // Uploaded files to remove once the rows are gone (collected first: the rows hold the paths).
-    const [media, artisanDocs, verifs] = await Promise.all([
-      db.from('property_media').select('url, properties!inner(owner_id)').eq('properties.owner_id', id),
-      db.from('artisan_documents').select('storage_path').eq('user_id', id),
-      db.from('verifications').select('selfie_path, document_path, nimc_files').eq('user_id', id),
-    ]);
+    // Public images to remove once the rows are gone (collected first: the rows hold the paths). Private files
+    // (identity evidence, documents) are kept for the forensic record.
+    const media = await db.from('property_media').select('url, properties!inner(owner_id)').eq('properties.owner_id', id);
     const publicFiles = [p.avatar_url, ...(media.data ?? []).map((m: any) => m.url)].filter(Boolean) as string[];
-    const privateFiles = [...(artisanDocs.data ?? []).map((d: any) => d.storage_path),
-      ...(verifs.data ?? []).flatMap((v: any) => [v.selfie_path, v.document_path, ...(Array.isArray(v.nimc_files) ? v.nimc_files.map((f: any) => f?.path) : [])])].filter(Boolean) as string[];
 
+    // Forensic record first (services/deletedRecords): the profile row is about to go. Stops here if not saved.
+    await snapshotAccount(id, { kind: 'deleted', by: 'admin', adminId: req.user.id, reason: b.reason, ip: req.ip, userAgent: req.get('user-agent') });
     const { data: removed, error } = await db.rpc('admin_delete_user', { p_uid: id });
     if (error) {
       const m = error.message || '';
@@ -346,7 +393,6 @@ export function mountPeople(r: Router) {
     res.json({ deleted: true, removed });
     // Best effort, after replying: storage deletes can be slow.
     for (const f of publicFiles) await deleteFromBunny(f).catch(() => {});
-    for (const f of privateFiles) await deleteFromBunny(f, true).catch(() => {});
   });
 
   // ───────── Identity verification review ─────────

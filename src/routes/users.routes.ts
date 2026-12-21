@@ -8,6 +8,7 @@ import { db, dbError, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { authenticate } from '../middleware/auth';
 import { phoneSchema } from '../lib/common';
+import { assertNotRecentlyClosed } from '../services/closedIdentities';
 import { NOTIFICATION_DEFAULTS, resolvePrefs, type NotificationPrefKey } from '../services/notify';
 import { heldRoles } from '../services/teams';
 
@@ -78,6 +79,7 @@ r.patch('/me', authenticate, async (req, res) => {
     if (phone?.success) {
       const { data: used } = await db.from('profiles').select('id').eq('phone', phone.data).neq('id', req.user.id).maybeSingle();
       if (used) throw conflict('This phone number is already linked to another account.', 'PHONE_IN_USE');
+      await assertNotRecentlyClosed({ phone: phone.data });
     }
     patch.phone = phone?.success ? phone.data : null; patch.phone_verified = false;
   }
@@ -90,7 +92,7 @@ r.patch('/me', authenticate, async (req, res) => {
  */
 r.delete('/me', authenticate, async (req, res) => {
   z.object({ confirm: z.literal('DELETE') }).parse(req.body ?? {});
-  await closeAccount(req.user.id);
+  await closeAccount(req.user.id, { by: 'user', ip: req.ip, userAgent: req.get('user-agent') });
   await db.auth.admin.signOut(req.headers.authorization!.slice(7), 'global');
   res.status(204).end();
 });
