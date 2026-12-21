@@ -8,6 +8,7 @@ import { badRequest, conflict, HttpError } from '../lib/errors';
 import { rateKey } from '../middleware/webRateKey';
 import { authenticate } from '../middleware/auth';
 import { logger } from '../lib/logger';
+import { deleteMeeting } from '../lib/zohoMeeting';
 import { listRoles, publicRoles } from '../services/careers';
 import {
   APPLICANT_STEPS, MODE_LABEL, STAGE_FOR_APPLICANT, addEvent, byToken, check, emailApplicant, emailTeam, fileUrl, lagosTime,
@@ -214,7 +215,8 @@ r.post('/applications/:token/withdraw', actLimit, async (req, res) => {
   const now = new Date().toISOString();
   await touch(app.id, { stage: 'withdrawn', stage_changed_at: now, unread_admin: (app.unread_admin ?? 0) + 1, ...(app.offer?.status === 'sent' ? { offer: { ...app.offer, status: 'declined', respondedAt: now } } : {}) });
   await addEvent(app.id, 'stage', `Withdrew the application.${reason ? `\n\n${reason}` : ''}`, { meta: { from: app.stage, to: 'withdrawn' }, visible: true });
-  check(await db.from('career_interviews').update({ status: 'cancelled', updated_at: now }).eq('application_id', app.id).eq('status', 'scheduled'));
+  const open = check(await db.from('career_interviews').update({ status: 'cancelled', updated_at: now }).eq('application_id', app.id).eq('status', 'scheduled').select('meeting_key')) as any[] | null;
+  for (const x of open ?? []) if (x.meeting_key) await deleteMeeting(x.meeting_key).catch((err) => logger.warn({ err }, 'could not delete the interview Zoho meeting'));
   await emailTeam(app.id, `Application withdrawn: ${app.name} – ${app.role_title}`, `${app.name} withdrew their application.${reason ? `\n\n"${reason}"` : ''}`, [], app.email);
   res.json({ ok: true });
 });

@@ -104,6 +104,7 @@ const MANAGER_ALLOW: Rule[] = [
   ['GET', /^\/rentsave(\/(?!export$)[^/]+)?$/], // the bulk export stays full-admin only
   ['POST', new RegExp(`^/rentsave/${ID}/message$`)],
   ['GET', /^\/waitlist$/],
+  ['GET', /^\/integrations\/zoho-meeting$/], // whether interviews can get a Zoho Meeting link
 ];
 
 export const isAdminRole = (role: string | undefined) => role === 'admin' || role === 'admin_manager';

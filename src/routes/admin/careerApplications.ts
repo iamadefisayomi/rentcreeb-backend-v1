@@ -9,6 +9,8 @@ import {
   removeFiles, signFiles, stageMessage, storeFile, touch, type Stage, type StoredFile,
 } from '../../services/careerApplications';
 import { audit } from './shared';
+import { logger } from '../../lib/logger';
+import { createMeeting, deleteMeeting, updateMeeting } from '../../lib/zohoMeeting';
 
 /**
  * Hiring (dashboard → Hiring → Applications), migration 061. Full admins only (not on the manager allow-list).
@@ -98,7 +100,10 @@ export function mountCareerApplications(r: Router) {
     await touch(app.id, { stage: b.stage, stage_changed_at: now, ...(closeOffer ? { offer: { ...app.offer, status: 'withdrawn', withdrawnAt: now, withdrawReason: 'Application closed' } } : {}) });
     const text = b.notify ? (b.message || stageMessage(b.stage as Stage, app.role_title)) : '';
     await addEvent(app.id, 'stage', `Moved from ${STAGE_LABEL[app.stage as Stage]} to ${STAGE_LABEL[b.stage as Stage]}`, { meta: { from: app.stage, to: b.stage }, adminId: req.user.id });
-    if (b.stage === 'rejected') check(await db.from('career_interviews').update({ status: 'cancelled', updated_at: now }).eq('application_id', app.id).eq('status', 'scheduled'));
+    if (b.stage === 'rejected') {
+      const open = check(await db.from('career_interviews').update({ status: 'cancelled', updated_at: now }).eq('application_id', app.id).eq('status', 'scheduled').select('meeting_key')) as any[] | null;
+      for (const x of open ?? []) if (x.meeting_key) await deleteMeeting(x.meeting_key).catch((err) => logger.warn({ err }, 'could not delete the interview Zoho meeting'));
+    }
     if (text) {
       await addEvent(app.id, 'message', text, { adminId: req.user.id, visible: true, meta: { stage: b.stage } });
       await emailApplicant(app, b.stage === 'rejected' ? `Your application: ${app.role_title}` : `Update on your application: ${app.role_title}`, text, { token: currentToken(app) });
@@ -137,7 +142,16 @@ export function mountCareerApplications(r: Router) {
     interviewers: z.string().trim().max(300).optional().transform((v) => v || null),
     message: z.string().trim().max(3000).optional(),
     notify: z.boolean().default(true),
+    /** Create a Zoho Meeting link (on the connected Zoho account) instead of typing one. */
+    zohoMeeting: z.boolean().default(false),
   });
+  const meetingTopic = (app: any, title: string) => `${title}: ${app.name} (${app.role_title})`;
+  /** A Zoho Meeting for this interview. The applicant gets the join link by our email; the host link stays with staff. */
+  const meetingFor = (app: any, iv: { title: string; scheduledAt: string; durationMin: number; interviewers?: string | null }) =>
+    createMeeting({
+      topic: meetingTopic(app, iv.title), startIso: iv.scheduledAt, durationMin: iv.durationMin,
+      agenda: `RentCreeb interview for ${app.role_title}.${iv.interviewers ? ` Interviewers: ${iv.interviewers}.` : ''}`,
+    });
   const inviteText = (iv: { title: string; scheduled_at: string; duration_min: number; mode: string; location: string | null }, role: string, extra?: string) =>
     `${extra ? extra + '\n\n' : ''}Please confirm that this time works for you on your application page, or ask us for another time.`;
   const inviteDetails = (iv: any): [string, string | null][] => [
@@ -149,10 +163,20 @@ export function mountCareerApplications(r: Router) {
     const b = interviewBody.parse(req.body);
     const app = await load(String(req.params.id));
     if (['hired', 'rejected', 'withdrawn'].includes(app.stage)) throw badRequest('This application is closed');
-    const iv = check(await db.from('career_interviews').insert({
-      application_id: app.id, title: b.title, scheduled_at: b.scheduledAt, duration_min: b.durationMin, mode: b.mode, location: b.location,
-      interviewers: b.interviewers, created_by: req.user.id,
-    }).select('*').single()) as any;
+    if (b.zohoMeeting && b.mode !== 'video') throw badRequest('A Zoho Meeting link is only for video calls');
+    const mt = b.zohoMeeting ? await meetingFor(app, b) : null;
+    if (mt) b.location = mt.joinLink;
+    let iv: any;
+    try {
+      iv = check(await db.from('career_interviews').insert({
+        application_id: app.id, title: b.title, scheduled_at: b.scheduledAt, duration_min: b.durationMin, mode: b.mode, location: b.location,
+        interviewers: b.interviewers, created_by: req.user.id,
+        ...(mt ? { meeting_key: mt.meetingKey, meeting_link: mt.joinLink, meeting_start_link: mt.startLink } : {}),
+      }).select('*').single());
+    } catch (err) {
+      if (mt) await deleteMeeting(mt.meetingKey).catch(() => undefined); // no orphan meeting in Zoho
+      throw err;
+    }
     const early = ['applied', 'screening'].includes(app.stage);
     await touch(app.id, early ? { stage: 'interview', stage_changed_at: new Date().toISOString() } : {});
     if (early) await addEvent(app.id, 'stage', `Moved from ${STAGE_LABEL[app.stage as Stage]} to Interview`, { meta: { from: app.stage, to: 'interview' }, adminId: req.user.id });
@@ -163,7 +187,7 @@ export function mountCareerApplications(r: Router) {
         `We would like to invite you to an interview for ${app.role_title}. Here are the details:` + '\n\n' + inviteText(iv, app.role_title, b.message),
         { token: currentToken(app), details: inviteDetails(iv), buttonLabel: 'Confirm or reschedule' });
     }
-    await audit(req, 'careers.interview', 'career_application', app.id, { scheduledAt: b.scheduledAt, notified: b.notify });
+    await audit(req, 'careers.interview', 'career_application', app.id, { scheduledAt: b.scheduledAt, notified: b.notify, zohoMeeting: !!mt });
     res.status(201).json({ interview: iv });
   });
 
@@ -189,6 +213,21 @@ export function mountCareerApplications(r: Router) {
     if (b.feedback !== undefined) patch.feedback = b.feedback;
     if (b.score !== undefined) patch.score = b.score;
     if (moved) { patch.applicant_response = 'pending'; patch.status = 'scheduled'; }
+    // Zoho Meeting: keep the meeting in step (moved, cancelled, no longer a video call), or create one when asked now.
+    const mode = b.mode ?? iv.mode;
+    const ending = b.status === 'cancelled' || mode !== 'video';
+    if (iv.meeting_key && ending) {
+      await deleteMeeting(iv.meeting_key).catch((err) => logger.warn({ err }, 'could not delete the interview Zoho meeting'));
+      Object.assign(patch, { meeting_key: null, meeting_start_link: null });
+      if (mode !== 'video') { patch.meeting_link = null; if (b.location === undefined && iv.location === iv.meeting_link) patch.location = null; }
+    } else if (iv.meeting_key && (moved || b.durationMin !== undefined || b.title !== undefined)) {
+      await updateMeeting(iv.meeting_key, { topic: meetingTopic(app, b.title ?? iv.title), startIso: b.scheduledAt ?? iv.scheduled_at, durationMin: b.durationMin ?? iv.duration_min });
+      if (b.location === '' || b.location === null) patch.location = iv.meeting_link; // the link stays while the meeting exists
+    } else if (b.zohoMeeting && !iv.meeting_key) {
+      if (mode !== 'video') throw badRequest('A Zoho Meeting link is only for video calls');
+      const m = await meetingFor(app, { title: b.title ?? iv.title, scheduledAt: b.scheduledAt ?? iv.scheduled_at, durationMin: b.durationMin ?? iv.duration_min, interviewers: b.interviewers ?? iv.interviewers });
+      Object.assign(patch, { meeting_key: m.meetingKey, meeting_link: m.joinLink, meeting_start_link: m.startLink, location: m.joinLink });
+    }
     const next = check(await db.from('career_interviews').update(patch).eq('id', iv.id).select('*').single()) as any;
     let summary = '';
     if (moved) summary = `${next.title} moved to ${lagosTime(next.scheduled_at)}`;

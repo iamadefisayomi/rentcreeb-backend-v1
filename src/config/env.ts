@@ -16,6 +16,17 @@ const schema = z.object({
   WEB_ORIGINS: z.string().optional(),
   /** The admin console's address (website, admin host). Google sign-in may return only to its callback. */
   ADMIN_CONSOLE_URL: z.string().url().optional(),
+  /**
+   * Zoho Meeting links for interviews (migration 070): a "Server-based Applications" client in the Zoho API console
+   * (api-console.zoho.com) with <admin console>/integrations/zoho/callback as its redirect URI. Accounts and Meeting
+   * hosts follow the Zoho data centre (US by default). ZSOID / PRESENTER_ZUID override what is read from Zoho.
+   */
+  ZOHO_MEETING_CLIENT_ID: z.string().optional(),
+  ZOHO_MEETING_CLIENT_SECRET: z.string().optional(),
+  ZOHO_ACCOUNTS_URL: z.string().url().default('https://accounts.zoho.com'),
+  ZOHO_MEETING_API_URL: z.string().url().default('https://meeting.zoho.com/api/v2'),
+  ZOHO_MEETING_ZSOID: z.string().optional(),
+  ZOHO_MEETING_PRESENTER_ZUID: z.string().optional(),
 
   SUPABASE_URL: z.string().url(),
   SUPABASE_ANON_KEY: z.string().min(1),
