@@ -6,6 +6,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { generalLimit, rateKey } from './middleware/webRateKey';
+import { botGuard, listingReads } from './middleware/botGuard';
 import pinoHttp from 'pino-http';
 import { env } from './config/env';
 import { logger } from './lib/logger';
@@ -153,7 +154,7 @@ export function createApp() {
   v1.use('/uploads', uploadsRoutes);
   v1.use('/notifications', notificationsRoutes);
   v1.use('/locations', locationsRoutes); // Nigeria states → LGAs → wards (public)
-  v1.use('/properties', propertiesRoutes);
+  v1.use('/properties', listingReads, propertiesRoutes);
   v1.use('/listings', listingTools);
   v1.use('/rent-rules', rentRules);
   v1.use('/bookings', bookingsRoutes);
@@ -177,7 +178,7 @@ v1.use('/developer', developerRouter);
 v1.use('/investor', investorRouter);
 v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, internet, exam PINs (VTpass)
   v1.use('/rentsave', rentsaveRoutes);
-  v1.use('/shortlets', shortletsRoutes);
+  v1.use('/shortlets', listingReads, shortletsRoutes);
   v1.use('/promotions', promotionsRoutes); // Paid promotions (migration 047)
   v1.use('/trust', trustRoutes); // Trust levels and Trust Centre (migration 048)
   v1.use('/teams', teamsRoutes); // Team seats (migration 049)
@@ -211,7 +212,8 @@ v1.use('/utilities', utilitiesRoutes); // airtime, data, electricity, TV, intern
   v1.use('/admin', adminRoutes);
   // Maintenance mode (env MAINTENANCE_MODE or the admin dashboard switch). Admins can still sign in and work.
   const MAINTENANCE_OPEN = /^\/(admin|auth\/(login|refresh|logout)|users\/me$|config$)/;
-  app.use('/api/v1', async (req, res, next) => {
+  // Scraping tools and crawlers are turned away (middleware/botGuard.ts).
+  app.use('/api/v1', botGuard, async (req, res, next) => {
     if (MAINTENANCE_OPEN.test(req.path)) return next();
     const s = await getSettings().catch(() => null);
     if (!s?.maintenanceMode) return next();

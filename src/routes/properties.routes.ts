@@ -25,6 +25,50 @@ const LISTER_ROLES = ['agent', 'landlord', 'estate_manager'] as const;
 // '*' so new listing columns (land / commercial, migration 012) appear without breaking search before the migration runs.
 const CARD = '*, property_media(url, media_type, position)';
 
+/**
+ * Listing columns only the lister and their team may see. CARD selects '*', so everything here would otherwise go out
+ * on public search results: the landlord contacts an agent sourced, internal notes and references, deal terms, the
+ * private-link token and moderation notes. Owner screens read them from their own endpoints (/mine, /:id/manage, Agent OS).
+ */
+const PRIVATE_LISTING_FIELDS = [
+  'owner_name',
+  'owner_phone',
+  'source_type',
+  'source_name',
+  'source_contact',
+  'sourced_at',
+  'internal_ref',
+  'private_token',
+  'ai_review',
+  'ai_reviewed_at',
+  'rejection_reason',
+  'authority_basis',
+  'authority_note',
+  'authority_reviewed_at',
+  'authority_expires_on',
+  'inspection_findings',
+  'acquisition_kobo',
+  'estimated_value_kobo',
+  'portfolio_id',
+  'team_id',
+  'listing_agent_id',
+  'confirm_reminded_at',
+  'collab_mode',
+  'collab_split_pct',
+  'collab_referral_fee_kobo',
+  'collab_show_details',
+  'collab_until',
+  'shortlet_referral_pct',
+  'quality_score',
+  'legacy_id',
+] as const;
+export function publicListing<T>(p: T): T {
+  if (!p || typeof p !== 'object') return p;
+  const out = { ...p } as Record<string, unknown>;
+  for (const k of PRIVATE_LISTING_FIELDS) delete out[k];
+  return out as T;
+}
+
 const mediaItem = z.object({ url: z.string().url(), type: z.enum(['image', 'video']).default('image') });
 const unitBody = z.object({
   id: uuid.optional(),
@@ -249,7 +293,7 @@ r.get('/', async (req, res) => {
   const live = await liveFor('listing', all.map((p) => p.id));
   const sponsoredSet = new Set(sponsored.map((x) => x.id));
   res.json({
-    properties: all.map((p: any) => ({ ...p, popular: (viewCount.get(p.id) ?? 0) >= 10, sponsored: sponsoredSet.has(p.id), promotion: live.get(p.id)?.kind ?? null })),
+    properties: all.map((p: any) => ({ ...publicListing(p), popular: (viewCount.get(p.id) ?? 0) >= 10, sponsored: sponsoredSet.has(p.id), promotion: live.get(p.id)?.kind ?? null })),
     page, limit, total: count ?? 0,
   });
 });
@@ -294,7 +338,7 @@ r.get('/saved', authenticate, async (req, res) => {
   for (const c of (cols.data ?? []) as any[]) for (const it of c.saved_collection_items ?? []) inCols.set(it.property_id, [...(inCols.get(it.property_id) ?? []), c.id]);
   res.json({
     properties: (saved.data ?? []).filter((d: any) => d.properties).map((d: any) => ({
-      ...d.properties, savedAt: d.created_at, savedPriceKobo: d.saved_price_kobo ?? d.properties.price_kobo,
+      ...publicListing(d.properties), savedAt: d.created_at, savedPriceKobo: d.saved_price_kobo ?? d.properties.price_kobo,
       available: d.properties.status === 'approved', collectionIds: inCols.get(d.properties.id) ?? [],
     })),
   });
@@ -451,10 +495,10 @@ r.get('/:id', optionalAuth, async (req, res) => {
   res.json({
     // Effective inspection fee (listing override or the platform default) so the booking summary can show it up front.
     // The private-link token and the AI review notes are for the owner only.
-    property: { ...p, ...(isOwner ? {} : { private_token: undefined, ai_review: undefined }), inspection_fee_kobo: Number(p.inspection_fee_kobo ?? env.INSPECTION_FEE_KOBO), property_media: (p.property_media ?? []).sort((a: any, b: any) => a.position - b.position) },
+    property: { ...(isOwner ? p : publicListing(p)), inspection_fee_kobo: Number(p.inspection_fee_kobo ?? env.INSPECTION_FEE_KOBO), property_media: (p.property_media ?? []).sort((a: any, b: any) => a.position - b.position) },
     agent: { ...owner.data, listingsCount: listings.count ?? 0, responseTime: rt },
     reviewsSummary: { count: ratings.length, average: ratings.length ? +(ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : 0 },
-    similar: similar.data,
+    similar: (similar.data ?? []).map(publicListing),
     // Whether search engines may index this listing's page (sold/let, paused, sample or excluded listings may not).
     seo: await listingIndexability(p),
   });
