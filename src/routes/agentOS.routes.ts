@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import { tourLinkField } from '../lib/tourLinks';
 import { randomBytes } from 'node:crypto';
 import { db, unwrap } from '../lib/supabase';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
@@ -190,7 +191,7 @@ const SOURCING = z.object({
   marketState: z.enum(['available', 'reserved', 'under_offer', 'rented', 'sold', 'unavailable']).optional(), publishAt: z.coerce.date().nullable().optional(),
   serviceChargeKobo: kobo.nullable().optional(), legalFeeKobo: kobo.nullable().optional(), negotiable: z.boolean().nullable().optional(), availableFrom: z.coerce.date().nullable().optional(),
   furnishing: z.enum(['unfurnished', 'semi_furnished', 'furnished']).nullable().optional(), condition: z.enum(['new', 'renovated', 'good', 'fair', 'needs_work']).nullable().optional(),
-  toilets: z.number().int().min(0).max(50).nullable().optional(), floorPlanUrls: z.array(z.string().url()).max(6).optional(), virtualTourUrl: z.string().url().nullable().optional(),
+  toilets: z.number().int().min(0).max(50).nullable().optional(), floorPlanUrls: z.array(z.string().url()).max(6).optional(), virtualTourUrl: tourLinkField,
   inspectionInstructions: z.string().max(1000).nullable().optional(), authorityExpiresOn: z.coerce.date().nullable().optional(),
   collabMode: z.enum(['none', 'referral', 'co_broke', 'open']).optional(), collabSplitPct: z.number().int().min(1).max(100).nullable().optional(), collabReferralFeeKobo: kobo.nullable().optional(),
   collabShowDetails: z.boolean().optional(), collabUntil: z.coerce.date().nullable().optional(), shortletReferralPct: z.number().int().min(1).max(50).nullable().optional(),

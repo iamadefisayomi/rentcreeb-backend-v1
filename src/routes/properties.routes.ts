@@ -1,4 +1,5 @@
 import { parseVideoLink, videoPreview } from '../lib/videoLinks';
+import { tourLinkField } from '../lib/tourLinks';
 import { applyFilters, boundsOf, filtersSchema, inPolygon } from '../lib/propertyFilters';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -115,6 +116,8 @@ const propertyBody = z.object({
     }
     return out;
   }),
+  /** 360° virtual tour: a Kuula or Matterport link (migration 052 column). */
+  virtualTourUrl: tourLinkField,
   /** Website listings (migration 023): rent / sale / short-let and the website-only details, stored as they are. */
   listedIn: z.enum(['for-rent', 'for-sale', 'short-let']).optional(),
   webDetails: z.record(z.unknown()).optional(),
@@ -155,7 +158,7 @@ const row = (b: z.infer<typeof propertyBody>) => ({
   caution_fee_kobo: b.cautionFeeKobo, agency_fee_kobo: b.agencyFeeKobo, security_features: b.securityFeatures,
   legal_fee_kobo: b.legalFeeKobo, service_charge_kobo: b.serviceChargeKobo, furnishing: b.furnishing, condition: b.condition, available_from: b.availableFrom,
   title_document: b.titleDocument, plot_count: b.plotCount, commercial_use: b.commercialUse,
-  video_urls: b.videoUrls,
+  video_urls: b.videoUrls, virtual_tour_url: b.virtualTourUrl,
   listed_in: b.listedIn, web_details: b.webDetails,
 });
 
