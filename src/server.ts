@@ -1,4 +1,5 @@
 
+import './lib/sentry'; // first: catches errors from startup on (needs SENTRY_DSN)
 import { startMonitoring } from './lib/monitor';
 import { createApp } from './app';
 import { env } from './config/env';

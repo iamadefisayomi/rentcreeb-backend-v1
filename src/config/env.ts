@@ -22,6 +22,8 @@ const schema = z.object({
    * hosts follow the Zoho data centre (US by default). ZSOID / PRESENTER_ZUID override what is read from Zoho.
    */
   ZOHO_MEETING_CLIENT_ID: z.string().optional(),
+  /** Error tracking (lib/sentry.ts, read straight from process.env): the backend project's DSN from sentry.io. */
+  SENTRY_DSN: z.string().url().optional(),
   ZOHO_MEETING_CLIENT_SECRET: z.string().optional(),
   ZOHO_ACCOUNTS_URL: z.string().url().default('https://accounts.zoho.com'),
   ZOHO_MEETING_API_URL: z.string().url().default('https://meeting.zoho.com/api/v2'),
