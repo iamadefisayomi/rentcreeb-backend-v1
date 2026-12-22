@@ -3,6 +3,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { fullName } from '../lib/common';
 import { logger } from '../lib/logger';
 import { notify } from './notify';
+import { appConnection } from '../lib/zohoAuth';
 import { agreementPdf, recallSignature, sendForSignature, signStatus, signedPdf, type Signer } from '../lib/zohoSign';
 
 /**
@@ -49,7 +50,8 @@ const view = (r: any) => r && ({ id: r.id, status: r.status, signers: (r.signers
 export async function esignStatus(type: SubjectType, id: string, uid: string) {
   const s = await load(type, id);
   if (!s.partyIds.includes(uid)) throw notFound('Agreement not found');
-  return { request: view(await latest(type, id)), canSend: s.issuerId === uid };
+  const available = (await appConnection('zoho_sign').catch(() => null))?.connected ?? false;
+  return { request: view(await latest(type, id)), canSend: available && s.issuerId === uid, available };
 }
 
 export async function esignSend(type: SubjectType, id: string, uid: string) {
