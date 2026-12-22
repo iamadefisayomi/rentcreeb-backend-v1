@@ -64,6 +64,7 @@ import documentsRoutes from './routes/documents.routes';
 import keepAliveRoutes from './routes/keep-alive.routes';
 import appErrorsRoutes from './routes/appErrors.routes';
 import whatsappWebhook from './routes/whatsappWebhook.routes';
+import esignRoutes from './routes/esign.routes';
 import mailRoutes from './routes/mail.routes';
 import assistantRoutes from './routes/assistant.routes';
 import tenancyExtrasRoutes from './routes/tenancyExtras.routes';
@@ -151,6 +152,7 @@ export function createApp() {
         iosUrl: s.appRelease.iosUrl, androidUrl: s.appRelease.androidUrl },
     });
   });
+  v1.use('/esign', esignRoutes); // Zoho Sign for agreements (migration 072)
   v1.use('/app-errors', appErrorsRoutes); // mobile app crash reports → Sentry
   v1.use('/auth', strict, authRoutes);
   v1.use('/users', usersRoutes);
