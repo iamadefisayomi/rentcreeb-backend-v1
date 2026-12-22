@@ -62,6 +62,7 @@ import webRoutes from './routes/web.routes';
 import supportRoutes from './routes/support.routes';
 import documentsRoutes from './routes/documents.routes';
 import keepAliveRoutes from './routes/keep-alive.routes';
+import appErrorsRoutes from './routes/appErrors.routes';
 import mailRoutes from './routes/mail.routes';
 import assistantRoutes from './routes/assistant.routes';
 import tenancyExtrasRoutes from './routes/tenancyExtras.routes';
@@ -148,6 +149,7 @@ export function createApp() {
         iosUrl: s.appRelease.iosUrl, androidUrl: s.appRelease.androidUrl },
     });
   });
+  v1.use('/app-errors', appErrorsRoutes); // mobile app crash reports → Sentry
   v1.use('/auth', strict, authRoutes);
   v1.use('/users', usersRoutes);
   v1.use('/verification', verificationRoutes);

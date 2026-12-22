@@ -41,12 +41,13 @@ if (dsn) {
 }
 
 /** Reports a server error with the route it happened on (path ids replaced by :id). */
-export function reportError(err: unknown, ctx: { method?: string; path?: string; userId?: string; status?: number; level?: 'error' | 'warning' } = {}) {
+export function reportError(err: unknown, ctx: { method?: string; path?: string; userId?: string; status?: number; level?: 'error' | 'warning'; tags?: Record<string, string> } = {}) {
   if (!dsn) return;
   Sentry.withScope((scope) => {
     scope.setLevel(ctx.level ?? 'error');
     if (ctx.path) scope.setTag('route', `${ctx.method ?? ''} ${ctx.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id').replace(/\/\d+(?=\/|$)/g, '/:n')}`.trim());
     if (ctx.status) scope.setTag('status', String(ctx.status));
+    for (const [k, v] of Object.entries(ctx.tags ?? {})) scope.setTag(k, v);
     if (ctx.userId && ID.test(ctx.userId)) scope.setUser({ id: ctx.userId });
     Sentry.captureException(err);
   });
