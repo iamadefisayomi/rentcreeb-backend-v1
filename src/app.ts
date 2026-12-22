@@ -63,6 +63,7 @@ import supportRoutes from './routes/support.routes';
 import documentsRoutes from './routes/documents.routes';
 import keepAliveRoutes from './routes/keep-alive.routes';
 import appErrorsRoutes from './routes/appErrors.routes';
+import whatsappWebhook from './routes/whatsappWebhook.routes';
 import mailRoutes from './routes/mail.routes';
 import assistantRoutes from './routes/assistant.routes';
 import tenancyExtrasRoutes from './routes/tenancyExtras.routes';
@@ -117,6 +118,7 @@ export function createApp() {
   const general = rateLimit({ windowMs: 60_000, limit: generalLimit, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
   const strict = rateLimit({ windowMs: 15 * 60_000, limit: 60, keyGenerator: rateKey, standardHeaders: true, legacyHeaders: false });
 
+  app.use('/webhooks/whatsapp', whatsappWebhook); // Meta WhatsApp Cloud API (STOP / START replies, delivery failures)
   app.use('/webhooks/ninja', ninjaWebhook); // NIN check results (ninja.ng Hosted KYC)
   app.use('/webhooks', webhookRouter);
   // Links inside emails (unsubscribe, tracking), the sign-up form and the Resend webhook. Own limits inside.

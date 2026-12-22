@@ -1,4 +1,5 @@
 import { anonClient, db } from '../lib/supabase';
+import { sendPhoneCode } from '../lib/phoneCode';
 import { HttpError, badRequest, unauthorized } from '../lib/errors';
 import { issueOtp, verifyOtp, type OtpPurpose } from '../lib/otp';
 import { makeLinkToken, readLinkToken } from '../lib/webAuth';
@@ -31,7 +32,7 @@ export async function sendTwoFactorCode(p: any, method: TwoFactorMethod, purpose
   const code = await issueOtp({ purpose, userId: p.id, phone: method === 'sms' ? p.phone : undefined, skipCooldown });
   const why = purpose === 'login_2fa' ? 'to sign in' : 'to change your two-factor settings';
   if (method === 'sms') {
-    await sendSms(p.phone, `RentCreeb: ${code} is your code ${why}. It expires in 10 minutes. Never share it with anyone, not even RentCreeb staff.`);
+    await sendPhoneCode(p.phone, code, `RentCreeb: ${code} is your code ${why}. It expires in 10 minutes. Never share it with anyone, not even RentCreeb staff.`);
   } else {
     const inner = `<p style="margin:0 0 12px">Hi ${esc(p.first_name || 'there')},</p>
       <p style="margin:0 0 16px">Use this code ${why}:</p>

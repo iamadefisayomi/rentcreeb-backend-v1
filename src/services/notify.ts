@@ -3,6 +3,7 @@ import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { sendEmail } from '../lib/email';
 import { sendSms } from '../lib/sms';
+import { sendWhatsappAlert, whatsappReady } from '../lib/whatsapp';
 import { layout } from './mailing';
 import { mailboxForType } from '../lib/mailboxes';
 
@@ -18,6 +19,8 @@ export const NOTIFICATION_DEFAULTS = {
   new_review: true, review_reminders: false,
   platform_updates: true, tips: false, promotions: false,
   channel_push: true, channel_email: true, channel_sms: false,
+  /** WhatsApp alerts (Meta Cloud API). Off until the person turns it on: that is their opt-in. */
+  channel_whatsapp: false,
 } as const;
 export type NotificationPrefKey = keyof typeof NOTIFICATION_DEFAULTS;
 
@@ -104,6 +107,15 @@ async function sendOffPlatform(userId: string, p: any, type: string, title: stri
         <p style="margin:0 0 16px">${esc(body).replace(/\n/g, '<br>')}</p>
         <p style="margin:0;font-size:12px;color:#6b7280">${security ? 'If this wasn\'t you, change your password now and contact RentCreeb Support.' : 'You get these emails because Email alerts are on in Settings → Notifications in the RentCreeb app.'}</p>`;
       await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }), mailboxForType(type) ? { sender: mailboxForType(type) } : {});
+    }
+    // WhatsApp first when they turned it on (cheaper, and read more than SMS); SMS only if WhatsApp didn't go out.
+    if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && prefs.channel_whatsapp && whatsappReady()) {
+      const key = `wa:${userId}:${new Date().toISOString().slice(0, 10)}`;
+      const n = smsSent.get(key) ?? 0;
+      if (n < SMS_PER_DAY || security) {
+        smsSent.set(key, n + 1);
+        if ((await sendWhatsappAlert(p.phone, title, body)).ok) return;
+      }
     }
     if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && (security || prefs.channel_sms)) {
       const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;

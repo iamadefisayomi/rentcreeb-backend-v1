@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { sendPhoneCode } from '../lib/phoneCode';
 import { LEGAL_VERSION } from '../services/dataRights';
 import { z } from 'zod';
 import { env } from '../config/env';
@@ -83,7 +84,7 @@ const registerSchema = z.object({
 
 async function sendPhoneOtp(userId: string, phone: string) {
   const code = await issueOtp({ purpose: 'phone_verify', userId, phone });
-  await sendSms(phone, `RentCreeb: your verification code is ${code}. It expires in 10 minutes.`);
+  await sendPhoneCode(phone, code, `RentCreeb: your verification code is ${code}. It expires in 10 minutes.`);
 }
 
 /** Sign up. Email confirmation is skipped — the phone OTP is the verification step. */
