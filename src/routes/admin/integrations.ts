@@ -4,6 +4,7 @@ import { env } from '../../config/env';
 import { badRequest } from '../../lib/errors';
 import { checkState, connectUrl, connection, disconnect, finishConnect, meetingConfigured } from '../../lib/zohoMeeting';
 import { assertFullAdmin } from './access';
+import { uptimeMonitors } from '../../lib/uptimeRobot';
 import { audit } from './shared';
 
 /**
@@ -22,6 +23,11 @@ const CALLBACKS = new Set(
 const redirectUri = z.string().max(300).refine((u) => CALLBACKS.has(u), 'Unsupported redirect');
 
 export function mountIntegrations(r: Router) {
+  /** UptimeRobot monitors and their uptime (read-only key). */
+  r.get('/integrations/uptime', async (_req, res) => {
+    res.json(await uptimeMonitors());
+  });
+
   r.get('/integrations/zoho-meeting', async (_req, res) => {
     res.json({ configured: meetingConfigured(), ...(await connection()) });
   });
