@@ -4,7 +4,7 @@ import { db, dbError, unwrap, unwrapMaybe } from '../../lib/supabase';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { paginate, uuid } from '../../lib/common';
 import { logger } from '../../lib/logger';
-import { notify } from '../../services/notify';
+import { notify, SECURITY_TYPE } from '../../services/notify';
 import { confirmPayment } from '../../services/paymentProcessor';
 import { refundEscrow, releaseEscrow } from '../../services/escrow';
 import { rentKeepaInsights } from '../../services/rentkeepa';
@@ -278,6 +278,33 @@ export function mountMoney(r: Router) {
     if (b.outcome === 'failed') await db.rpc('wallet_credit', { p_user: w.user_id, p_amount: w.amount_kobo, p_kind: 'withdrawal_reversal', p_desc: 'Withdrawal failed', p_ref: `wd-rev:${w.id}` });
     await notify(w.user_id, 'withdrawal_update', b.outcome === 'success' ? 'Withdrawal sent' : 'Withdrawal failed', b.outcome === 'success' ? `${naira(w.amount_kobo)} has been sent to your bank.` : `${naira(w.amount_kobo)} is back in your wallet. ${b.reason}`);
     await audit(req, `withdrawal.${b.outcome}`, 'withdrawal', id, { reason: b.reason, amountKobo: w.amount_kobo, userId: w.user_id });
+    res.status(204).end();
+  });
+
+  // ───────── Payout accounts whose name doesn't match the verified name (migration 071) ─────────
+  r.get('/payout-reviews', async (req, res) => {
+    const status = z.enum(['pending', 'rejected', 'approved']).catch('pending').parse(req.query.status);
+    const { data, error } = await db.from('bank_accounts')
+      .select(`user_id, bank_name, account_number, account_name, verified_name, name_check, review_status, reviewed_at, review_note, changed_at, created_at, user:profiles!bank_accounts_user_id_fkey(${PERSON})`)
+      .eq('review_status', status).order('changed_at', { ascending: false, nullsFirst: false }).limit(200);
+    if (error) {
+      if (missingColumn(error)) return void res.json({ items: [], migrated: false });
+      throw dbError(error);
+    }
+    res.json({ migrated: true, items: (data ?? []).map((b: any) => ({ ...b, account_number: '••••' + String(b.account_number).slice(-4) })) });
+  });
+  r.post('/payout-reviews/:userId', async (req, res) => {
+    const userId = uuid.parse(req.params.userId);
+    const b = z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().min(3).max(300) }).parse(req.body);
+    const row = unwrapMaybe(await db.from('bank_accounts')
+      .update({ review_status: b.decision, reviewed_by: req.user.id, reviewed_at: new Date().toISOString(), review_note: b.note })
+      .eq('user_id', userId).eq('review_status', 'pending').select('account_name, bank_name, account_number').maybeSingle()) as any;
+    if (!row) throw conflict('Only accounts waiting for review can be decided');
+    await notify(userId, SECURITY_TYPE, b.decision === 'approved' ? 'Bank account approved' : 'Bank account not approved',
+      b.decision === 'approved'
+        ? `You can now withdraw to ${row.account_name} (${row.bank_name ?? 'bank'} ••••${String(row.account_number).slice(-4)}).`
+        : `We can't send withdrawals to ${row.account_name}: it needs to be a bank account in your own name. ${b.note}`);
+    await audit(req, `payout_account.${b.decision}`, 'user', userId, { accountName: row.account_name, note: b.note });
     res.status(204).end();
   });
 

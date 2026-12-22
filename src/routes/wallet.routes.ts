@@ -12,6 +12,7 @@ import { env } from '../config/env';
 import { notify, SECURITY_TYPE } from '../services/notify';
 import { logger } from '../lib/logger';
 import { withdrawalsOnRiskHold } from '../services/paymentRisk';
+import { checkPayoutName } from '../services/payoutName';
 
 const DAY = 864e5;
 /** Wallet credits that are card money coming back: held like top-ups. */
@@ -73,7 +74,14 @@ r.put('/bank-account', payoutLimit, requireVerified, async (req, res) => {
   const recipient = await paystack.createRecipient({ name: resolved.account_name, accountNumber: b.accountNumber, bankCode: b.bankCode });
   const changed = !!prev && (prev.account_number !== b.accountNumber || prev.bank_code !== b.bankCode);
   const base = { user_id: req.user.id, bank_code: b.bankCode, bank_name: b.bankName, account_number: b.accountNumber, account_name: resolved.account_name, paystack_recipient_code: recipient.recipient_code };
-  let up = await db.from('bank_accounts').upsert({ ...base, ...(changed ? { changed_at: new Date().toISOString() } : {}) }).select('bank_name, account_number, account_name').single();
+  // The account must be in the person's own verified name; if not, it is saved but withdrawals wait for staff (migration 071).
+  const named = await checkPayoutName(req.user.id, resolved.account_name);
+  const review = { name_check: named.check, verified_name: named.verifiedName, review_status: named.check === 'mismatch' ? 'pending' : 'approved', reviewed_by: null, reviewed_at: null, review_note: null };
+  let up = await db.from('bank_accounts').upsert({ ...base, ...review, ...(changed ? { changed_at: new Date().toISOString() } : {}) }).select('bank_name, account_number, account_name, name_check, review_status').single();
+  if (up.error && /name_check|review_status|verified_name|reviewed_|review_note/.test(up.error.message)) {
+    logger.warn('bank_accounts name check columns missing: run migration 071');
+    up = await db.from('bank_accounts').upsert({ ...base, ...(changed ? { changed_at: new Date().toISOString() } : {}) }).select('bank_name, account_number, account_name').single();
+  }
   // Before migration 029 there is no changed_at column: save the account anyway (the hold just can't apply yet).
   if (up.error && /changed_at/.test(up.error.message)) { logger.warn('bank_accounts.changed_at missing: run migration 029'); up = await db.from('bank_accounts').upsert(base).select('bank_name, account_number, account_name').single(); }
   const row = unwrap(up);
@@ -81,7 +89,12 @@ r.put('/bank-account', payoutLimit, requireVerified, async (req, res) => {
     // If this wasn't them, they hear about it straight away, and withdrawals are paused for 24 h.
     await notify(req.user.id, SECURITY_TYPE, 'Payout account changed', `Withdrawals now go to ${resolved.account_name} (${b.bankName ?? 'bank'} ••••${b.accountNumber.slice(-4)}). For your safety, withdrawals are paused for 24 hours. If this wasn't you, contact support now.`, { wallet: true });
   }
-  res.json({ bankAccount: row, withdrawalsPausedUntil: changed ? new Date(Date.now() + HOLD_MS).toISOString() : null });
+  const nameReview = named.check === 'mismatch';
+  if (nameReview) {
+    logger.warn({ uid: req.user.id }, 'payout account name does not match the verified name: held for review');
+    await notify(req.user.id, SECURITY_TYPE, 'Bank account being checked', `${resolved.account_name} doesn't match your verified name, so our team will check this account before you can withdraw to it. This usually takes less than a day.`, { wallet: true });
+  }
+  res.json({ bankAccount: row, withdrawalsPausedUntil: changed ? new Date(Date.now() + HOLD_MS).toISOString() : null, nameReview });
 });
 
 /** Debit first (atomic, fails on insufficient funds), then transfer. Webhook reverses on failure. */
@@ -89,6 +102,8 @@ r.post('/withdraw', payoutLimit, requireVerified, async (req, res) => {
   const { amountKobo } = z.object({ amountKobo: kobo.min(100000) }).parse(req.body);
   const { data: bank } = await db.from('bank_accounts').select('*').eq('user_id', req.user.id).maybeSingle();
   if (!bank) throw badRequest('Add a bank account first', 'NO_BANK_ACCOUNT');
+  if (bank.review_status === 'pending') throw forbidden(`This bank account is in the name ${bank.account_name}, which doesn't match your verified name. Our team is checking it; withdrawals resume once it's approved (usually within a day). Contact support if you have questions.`, 'PAYOUT_NAME_REVIEW');
+  if (bank.review_status === 'rejected') throw forbidden('This bank account can\'t receive withdrawals because it isn\'t in your name. Add a bank account in your own name.', 'PAYOUT_NAME_REJECTED');
   if (bank.changed_at && Date.now() - Date.parse(bank.changed_at) < HOLD_MS) {
     const until = new Date(Date.parse(bank.changed_at) + HOLD_MS);
     throw forbidden(`Your payout account was changed recently. Withdrawals resume ${until.toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.`, 'PAYOUT_ACCOUNT_HOLD');
