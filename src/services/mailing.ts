@@ -2,7 +2,8 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { env } from '../config/env';
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
-import { emailEnabled, sendEmail, sendEmailBatch, type EmailMessage } from '../lib/email';
+import { emailEnabled, sendEmail, sendEmailBatch, setEmailDresser, type EmailMessage } from '../lib/email';
+import { cachedHouseDesign } from '../lib/messageControl';
 
 /**
  * Mailing list service (migration 018).
@@ -164,8 +165,9 @@ export function splitDesign(src: string | null | undefined): { design: Design; b
 const BTN_RADIUS = { rounded: '9px', pill: '999px', square: '3px' } as const;
 
 /** Branded, email-client-safe wrapper with preheader and footer. */
-export function layout(inner: string, o: { preheader?: string | null; kind: Kind; prefsUrl?: string; unsubUrl?: string; viewUrl?: string; design?: Design }) {
-  const d = o.design ?? {};
+export function layout(inner: string, o: { preheader?: string | null; kind: Kind; prefsUrl?: string; unsubUrl?: string; viewUrl?: string; design?: Design; house?: Design | false }) {
+  // The house design (console → Messages & alerts → Email design) sits under each email's own choices.
+  const d: Design = { ...(o.house === false ? {} : o.house ?? cleanDesign(cachedHouseDesign())), ...(o.design ?? {}) };
   const accent = d.accent ?? '#2563eb', bg = d.bg ?? '#f4f6fb', card = d.card ?? '#ffffff', text = d.text ?? '#111a33';
   const font = FONTS[d.font ?? 'arial'], width = d.width ?? 600, radius = d.radius ?? 14, btnRadius = BTN_RADIUS[d.button ?? 'rounded'];
   // Starter blocks and the editor's snippets use the default blue and 9px buttons inline; restyle them to this design.
@@ -183,7 +185,7 @@ export function layout(inner: string, o: { preheader?: string | null; kind: Kind
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${bg}"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="${width}" cellpadding="0" cellspacing="0" style="max-width:${width}px;width:100%">
 ${head || o.viewUrl ? `<tr><td style="padding:0 6px 16px;font:700 20px ${font};color:#0b1533;text-align:${d.header === 'none' ? 'right' : d.align === 'center' ? 'center' : 'left'}">${head}${o.viewUrl ? `<span style="${head ? 'float:right;' : ''}font:400 12px ${font}"><a href="${o.viewUrl}" style="color:#98a1b8">View in browser</a></span>` : ''}</td></tr>` : ''}
-<tr><td class="rc-card" style="background:${card};border-radius:${radius}px;padding:30px 28px;font:15px/1.6 ${font};color:${text};text-align:${d.align ?? 'left'}">${inner}</td></tr>
+<tr><td class="rc-card" style="background:${card};border-radius:${radius}px;padding:30px 28px;font:15px/1.6 ${font};color:${text};text-align:${d.align ?? 'left'}"><!--rc:content-->${inner}<!--/rc:content--></td></tr>
 <tr><td style="padding:18px 10px;font:12px/1.6 ${font};color:#98a1b8;text-align:center">${d.footer ? `${esc(d.footer)}<br>` : ''}${foot}<br>${esc(env.MAIL_COMPANY_ADDRESS)}</td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -627,3 +629,6 @@ export async function sendConfirmation(c: Pick<Contact, 'email' | 'first_name' |
 <p><a class="btn" href="${links.confirm(c.token)}">Yes, subscribe me</a></p><p style="color:#5b6680">If you didn't ask for this, ignore this email and you won't hear from us.</p>`;
   await sendEmail(c.email, 'Please confirm your subscription', layout(inner, { kind: 'service' }), { key: 'email.newsletter_confirm' });
 }
+
+// Plain automatic emails get this layout, and the admin's intro / sign-off text, as they are sent (lib/email).
+setEmailDresser({ layout: (inner) => layout(inner, { kind: 'service' }), text: (src, vars) => merge(textToHtml(src), vars) });

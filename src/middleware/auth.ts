@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { db } from '../lib/supabase';
 import { forbidden, HttpError, unauthorized } from '../lib/errors';
 import { markSeen } from '../services/presence';
+import { recordActive } from '../services/activity';
 
 type Role = Profile['role'];
 
@@ -51,6 +52,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   req.user = profile as Profile;
   req.webEmailConfirmed = v.webEmailConfirmed;
   markSeen(profile.id);
+  recordActive(profile);
   next();
 }
 

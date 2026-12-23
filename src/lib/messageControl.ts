@@ -96,6 +96,8 @@ export async function settings() {
 }
 export const refreshSettings = async () => { cache.at = 0; await settings(); };
 /** Staff-alert quiet period from the last loaded settings, without waiting (alerts must record at once). */
+/** The house email design (console → Email design): applied under every email's own design. Raw; mailing cleans it. */
+export const cachedHouseDesign = (): Record<string, unknown> => (cache.rows.get('_global')?.meta?.design as Record<string, unknown>) ?? {};
 export const cachedOpsCooldown = () => Number(cache.rows.get('_global')?.meta?.opsCooldownMin) || undefined;
 
 export async function setting(key: string): Promise<MessageSetting | undefined> { return (await settings()).rows.get(key); }
@@ -108,16 +110,17 @@ export async function globalSetting(): Promise<GlobalSetting> {
 export const fill = (tpl: string, vars: Record<string, string>) => tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => vars[k] ?? '');
 
 /** Should this email go out? Required ones always do. Returns the subject to use (the admin's wording, if any). */
-export async function emailGate(key: string | undefined, subject: string): Promise<{ send: boolean; reason?: string; subject: string }> {
+export async function emailGate(key: string | undefined, subject: string): Promise<{ send: boolean; reason?: string; subject: string; meta?: Record<string, any> }> {
   if (!key) return { send: true, subject };
   const def = messageDef(key);
   const s = await setting(key);
+  const meta = s?.meta;
   const subj = s?.subject?.trim() && key.startsWith('email.') ? fill(s.subject, { subject }) : subject;
   // Staff alerts are switched in monitor.raise (and never stopped by the email pause: that is when they matter).
-  if (def?.required || key === 'alert.security_alert' || key.startsWith('ops.')) return { send: true, subject: subj };
+  if (def?.required || key === 'alert.security_alert' || key.startsWith('ops.')) return { send: true, subject: subj, meta };
   if ((await globalSetting()).emailPaused) return { send: false, reason: 'All email paused by admin', subject: subj };
   if (s && !s.enabled) return { send: false, reason: 'Switched off by admin', subject: subj };
-  return { send: true, subject: subj };
+  return { send: true, subject: subj, meta };
 }
 
 /** Writes a delivery row (best effort; before 073 it does nothing). Recipients are kept for 90 days. */

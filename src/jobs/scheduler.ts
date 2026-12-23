@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { pollEsign } from '../services/esign';
 import { syncBooks } from '../services/booksSync';
 import { pruneMessageLog } from '../lib/messageControl';
+import { initFlows, pollSignups, processDueRuns, pruneFlowEvents, runScheduledFlows } from '../services/flows/engine';
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { recordEvent, runJob } from '../lib/monitor';
@@ -55,6 +56,12 @@ cron.schedule('*/2 * * * *', () => { void runJob('requeryProcessing', requeryPro
   cron.schedule('10 2 * * *', () => { void runJob('syncBooks', syncBooks); });
   // Automatic messages: delivery log kept 90 days (migration 073).
   cron.schedule('40 2 * * *', () => { void runJob('pruneMessageLog', pruneMessageLog); });
+  // Message flows (migration 074): due steps every minute, new sign-ups every 3, daily audiences on the hour.
+  initFlows();
+  cron.schedule('* * * * *', () => { void runJob('processFlowRuns', processDueRuns); });
+  cron.schedule('*/3 * * * *', () => { void runJob('pollSignups', pollSignups); });
+  cron.schedule('2 * * * *', () => { void runJob('runScheduledFlows', runScheduledFlows); });
+  cron.schedule('45 2 * * *', () => { void runJob('pruneFlowEvents', pruneFlowEvents); });
 
   // Every 10 min: expire unpaid bookings and stale OTPs. An unpaid booking can be paid later from My Bookings or the
   // property page for up to 24 hours, but never closer than 2 hours to the inspection (same rule as booking it).

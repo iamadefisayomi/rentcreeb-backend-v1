@@ -61,6 +61,25 @@ export function undeliverable(to: string) {
   return /\.(test|invalid|localhost|example)$/.test(domain) || /(^|\.)example\.(com|net|org)$/.test(domain);
 }
 
+/**
+ * Every automatic email gets the branded layout (with the house design), and the admin's text above / below the
+ * built-in content for that message (console → Automatic messages). Emails already laid out are left as they are.
+ */
+type Dresser = { layout: (inner: string) => string; text: (src: string, vars: Record<string, unknown>) => string };
+let dresser: Dresser | null = null;
+/** services/mailing registers its layout here when it loads (no import cycle between the two). */
+export function setEmailDresser(d: Dresser) { dresser = d; }
+
+async function dressUp(html: string, subject: string, meta?: Record<string, any>) {
+  if (!dresser) return html;
+  if (!/<html[\s>]/i.test(html)) html = dresser.layout(html);
+  if (meta?.intro || meta?.outro) {
+    const part = (t?: string) => (t?.trim() ? dresser!.text(t, { subject }) : '');
+    html = html.replace(/<!--rc:content-->([\s\S]*)<!--\/rc:content-->/, (_m, inner: string) => `<!--rc:content-->${part(meta.intro)}${inner}${part(meta.outro)}<!--/rc:content-->`);
+  }
+  return html;
+}
+
 /** Transactional email. Never throws (logs instead). */
 /** Never throws; resolves true when the provider accepted the email. */
 export async function sendEmail(to: string, subject: string, html: string, extra: Omit<EmailMessage, 'to' | 'subject' | 'html'> = {}): Promise<boolean> {
@@ -69,9 +88,10 @@ export async function sendEmail(to: string, subject: string, html: string, extra
   // Demo / test accounts (@rentcreeb.test, example.com…) can never receive mail: sending would only bounce and hurt
   // our sender reputation.
   if (undeliverable(to)) { logger.debug({ to, subject }, 'email skipped: reserved test domain'); return false; }
-  const gate = await emailGate(msgKey, subject).catch(() => ({ send: true, subject, reason: undefined }));
+  const gate: { send: boolean; subject: string; reason?: string; meta?: Record<string, any> } = await emailGate(msgKey, subject).catch(() => ({ send: true, subject }));
   if (!gate.send) { logMessage({ key, channel: 'email', recipient: to, subject, status: 'skipped', reason: gate.reason }); return false; }
   subject = gate.subject;
+  html = await dressUp(html, subject, key.startsWith('email.') ? gate.meta : undefined);
   if (!resend) { logger.debug({ to, subject }, '[DEV EMAIL skipped]'); logMessage({ key, channel: 'email', recipient: to, subject, status: 'skipped', reason: 'Email not set up (RESEND_API_KEY)' }); return false; }
   try {
     const { error } = await resend.emails.send(payload({ to, subject, html, ...rest }) as any);

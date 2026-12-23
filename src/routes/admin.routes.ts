@@ -27,6 +27,7 @@ import { mountSeo } from './admin/seo';
 import { mountFees } from './admin/fees';
 import { mountIntegrations } from './admin/integrations';
 import { mountMessages } from './admin/messages';
+import { mountFlows } from './admin/flows';
 import { ADMIN_ROLES, limitManagers } from './admin/access';
 import { requireAdminConsole, requireAdminTwoFactor } from '../middleware/adminProxy';
 
@@ -74,6 +75,7 @@ mountControls(r); // Control centre: feature switches, app updates, website sett
 mountCareers(r); // Careers: open roles on rentcreeb.com/careers (full admins)
 mountIntegrations(r); // Zoho Meeting for interviews (migration 070)
 mountMessages(r); // Automatic messages: every alert / email / staff alert under admin control (migration 073)
+mountFlows(r); // Custom messages and flows (migration 074)
 mountCareerApplications(r); // Hiring: applications → interviews → offer → onboarding (migration 061, full admins)
 mountMonitoring(r); // Monitoring: request metrics, business events, jobs, alerts (full admins)
 

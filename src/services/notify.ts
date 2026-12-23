@@ -4,9 +4,10 @@ import { logger } from '../lib/logger';
 import { sendEmail } from '../lib/email';
 import { sendSms } from '../lib/sms';
 import { sendWhatsappAlert, whatsappReady } from '../lib/whatsapp';
-import { layout } from './mailing';
+import { layout, render } from './mailing';
 import { mailboxForType } from '../lib/mailboxes';
 import { fill, globalSetting, logMessage, setting, type Channel } from '../lib/messageControl';
+import { emitAppEvent } from '../lib/events';
 
 const expo = new Expo();
 
@@ -66,6 +67,8 @@ export const resolvePrefs = (stored: unknown) => ({ ...NOTIFICATION_DEFAULTS, ..
  * The in-app inbox always records the notification; the user's preferences only decide whether it is pushed.
  */
 export async function notify(userId: string, type: string, title: string, body: string, data: Record<string, unknown> = {}) {
+  // Flows can start from any alert (console → Flows), whether or not the alert itself is switched off.
+  emitAppEvent(`alert.${type}`, userId, { ...data, title, body });
   try {
     // Console → Automatic messages: the admin can switch a type off, reword it, or pick its channels.
     // Security alerts can be reworded but always go out on every channel the person has.
@@ -86,7 +89,7 @@ export async function notify(userId: string, type: string, title: string, body: 
     if (!wanted) return;
     // Email / SMS in the background: the action that triggered this doesn't wait for them.
     void sendOffPlatform(userId, p, type, title, body, prefs, security, data.noSms === true, {
-      email: ch('email'), sms: ch('sms'), whatsapp: ch('whatsapp'),
+      email: ch('email'), sms: ch('sms'), whatsapp: ch('whatsapp'), emailHtml: rule?.meta?.emailHtml,
     });
     const token = p.expo_push_token;
     if (ch('push') !== false && (security || prefs.channel_push) && token && Expo.isExpoPushToken(token))
@@ -108,9 +111,18 @@ const SMS_TYPES = new Set([
 ]);
 const SMS_PER_DAY = 10;
 const smsSent = new Map<string, number>(); // "user:day" → count (resets daily; protects against runaway SMS cost)
+/** Shared daily SMS / WhatsApp allowance per person (alerts and flows together). True = may send one more. */
+export function takeTextQuota(userId: string, channel: 'sms' | 'whatsapp') {
+  const key = `${channel === 'whatsapp' ? 'wa:' : ''}${userId}:${new Date().toISOString().slice(0, 10)}`;
+  const n = smsSent.get(key) ?? 0;
+  if (n >= SMS_PER_DAY) return false;
+  smsSent.set(key, n + 1);
+  if (smsSent.size > 50_000) smsSent.clear();
+  return true;
+}
 
 async function sendOffPlatform(userId: string, p: any, type: string, title: string, body: string, prefs: Record<string, boolean>, security: boolean, noSms = false,
-  admin: { email?: boolean; sms?: boolean; whatsapp?: boolean } = {}) {
+  admin: { email?: boolean; sms?: boolean; whatsapp?: boolean; emailHtml?: string } = {}) {
   try {
     // Admin channel choice overrides the built-in list (email: everything but chat/calls; SMS/WhatsApp: SMS_TYPES).
     const g = await globalSetting().catch(() => ({ smsPaused: false }));
@@ -122,7 +134,13 @@ async function sendOffPlatform(userId: string, p: any, type: string, title: stri
         <p style="margin:0 0 8px;font-size:17px;font-weight:bold">${esc(title)}</p>
         <p style="margin:0 0 16px">${esc(body).replace(/\n/g, '<br>')}</p>
         <p style="margin:0;font-size:12px;color:#6b7280">${security ? 'If this wasn\'t you, change your password now and contact RentCreeb Support.' : 'You get these emails because Email alerts are on in Settings → Notifications in the RentCreeb app.'}</p>`;
-      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }), { key: `alert.${type}`, ...(mailboxForType(type) ? { sender: mailboxForType(type) } : {}) });
+      // The admin's own email template for this alert, if any: {{title}} and {{body}} carry the real details.
+      const html = admin.emailHtml?.trim()
+        ? render({ subject: title, preheader: body.slice(0, 90), kind: 'service', track: false,
+          html: admin.emailHtml.replace(/\{\{\s*title\s*\}\}/gi, esc(title)).replace(/\{\{\s*body\s*\}\}/gi, esc(body).replace(/\n/g, '<br>')) },
+          { email: p.email, first_name: p.first_name, last_name: null, attributes: {}, token: 'service' }).html
+        : layout(inner, { kind: 'service', preheader: body.slice(0, 90) });
+      await sendEmail(p.email, title, html, { key: `alert.${type}`, ...(mailboxForType(type) ? { sender: mailboxForType(type) } : {}) });
     }
     // WhatsApp first when they turned it on (cheaper, and read more than SMS); SMS only if WhatsApp didn't go out.
     if (!noSms && p.phone && p.phone_verified && smsType('whatsapp') && prefs.channel_whatsapp && whatsappReady()) {
