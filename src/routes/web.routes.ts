@@ -54,7 +54,7 @@ async function sessionFor(email: string) {
 async function sendConfirm(user: { id: string; email: string; name: string }, callbackURL?: string) {
   const token = makeLinkToken('confirm', user.id, 24 * 3600);
   const link = webLink('/api/auth/verify-email', { token, callbackURL: dest(callbackURL) });
-  await sendEmail(user.email, 'Verify your email address', emailHtml(user.name, 'Please click the button below to confirm your email address and finish creating your RentCreeb account.', link, 'Confirm email'));
+  await sendEmail(user.email, 'Verify your email address', emailHtml(user.name, 'Please click the button below to confirm your email address and finish creating your RentCreeb account.', link, 'Confirm email'), { key: 'email.verify' });
 }
 
 // ── Sign up (email + password) ──
@@ -138,7 +138,7 @@ r.post('/auth/change-email', authenticate, async (req, res) => {
   if (used?.length) throw conflict('Another account uses that email address', 'EMAIL_IN_USE');
   const token = makeLinkToken('email', req.user.id, 24 * 3600, '', newEmail);
   const link = webLink('/api/auth/change-email', { token, callbackURL: dest(callbackURL) });
-  await sendEmail(newEmail, 'Confirm your new email address', emailHtml(req.user.first_name ?? '', 'Click the button below to use this address for your RentCreeb account.', link, 'Confirm email change'));
+  await sendEmail(newEmail, 'Confirm your new email address', emailHtml(req.user.first_name ?? '', 'Click the button below to use this address for your RentCreeb account.', link, 'Confirm email change'), { key: 'email.change_email' });
   res.json({ status: true, message: 'Check your new inbox to confirm the change.' });
 });
 
@@ -214,13 +214,13 @@ r.post('/waitlist', limiter, async (req, res) => {
   // if it's switched off or mailing isn't set up. And a note to the RentCreeb inbox.
   // Either way, a delivered welcome moves them from "pending" to "contacted" in Admin → Waitlist.
   if (allowOutsideSend(b.email)) void sendWaitlistWelcome(row.id).then((done) => done ? undefined :
-    sendEmail(b.email, "🎉 You're on the RentCreeb waitlist!", emailHtml(first, "Thanks for joining the RentCreeb waitlist. We'll let you know as soon as it's ready for you.", env.WEB_BASE_URL, 'Visit RentCreeb'), { sender: 'hello' })
+    sendEmail(b.email, "🎉 You're on the RentCreeb waitlist!", emailHtml(first, "Thanks for joining the RentCreeb waitlist. We'll let you know as soon as it's ready for you.", env.WEB_BASE_URL, 'Visit RentCreeb'), { key: 'email.waitlist_welcome', sender: 'hello' })
       .then((sent) => sent ? markWaitlistContacted([row.id]) : undefined))
     .catch((err) => logger.warn({ err: err?.message }, 'waitlist welcome email failed'));
   void sendEmail(env.WEB_CONTACT_EMAIL, `New Waitlist Signup • ${b.name}`, plainHtml([
     ['Name', b.name], ['Email', b.email], ['Phone', b.phone], ['State', b.state ?? ''], ['LGA', b.lga ?? ''], ['City', b.city ?? ''],
     ['Interest', b.interest.join(', ')], ['I am', b.iAm], ['Message', b.message || 'None'],
-  ]), { replyTo: b.email });
+  ]), { key: 'email.waitlist_staff', replyTo: b.email });
   res.status(201).json({ success: true, data: { id: row.id, ...b, status: 'pending', createdAt: row.created_at } });
 });
 
@@ -241,11 +241,11 @@ r.post('/contact', limiter, async (req, res) => {
   await sendEmail(b.inbox ? MAILBOXES[b.inbox].address : env.WEB_CONTACT_EMAIL, `New message from ${b.name}`, plainHtml([
     ['Name', b.name], ['Email', b.email], ...(b.phone ? [['Phone', b.phone] as [string, string]] : []), ...(b.subject ? [['Subject', b.subject] as [string, string]] : []),
     ...(b.desiredDate || b.desiredTime ? [['Preferred time', `${b.desiredDate ?? ''} ${b.desiredTime ?? ''}`.trim()] as [string, string]] : []), ['Message', b.message],
-  ]), { replyTo: b.email });
+  ]), { key: 'email.contact_staff', replyTo: b.email });
   // The confirmation goes to an address nobody has verified, so it never repeats what was typed (the form can't be
   // used to send someone else a message "from RentCreeb"), and one address gets at most a few a day.
   if (allowOutsideSend(b.email))
-    await sendEmail(b.email, 'We got your message', emailHtml(first, 'Thanks for contacting RentCreeb. We received your message and will reply soon. If you did not contact us, you can ignore this email.', env.WEB_BASE_URL, 'Visit RentCreeb'), { sender: b.inbox ?? 'hello' });
+    await sendEmail(b.email, 'We got your message', emailHtml(first, 'Thanks for contacting RentCreeb. We received your message and will reply soon. If you did not contact us, you can ignore this email.', env.WEB_BASE_URL, 'Visit RentCreeb'), { key: 'email.contact_ack', sender: b.inbox ?? 'hello' });
   res.json({ success: true });
 });
 

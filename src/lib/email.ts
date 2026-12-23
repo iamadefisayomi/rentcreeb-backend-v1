@@ -2,6 +2,7 @@ import { Resend } from 'resend';
 import { env } from '../config/env';
 import { MAILBOXES, type Mailbox } from './mailboxes';
 import { logger } from './logger';
+import { emailGate, logMessage } from './messageControl';
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 export const emailEnabled = () => !!resend;
@@ -14,6 +15,8 @@ export type EmailMessage = {
   attachments?: { filename: string; content: string }[];
   /** Send from one of RentCreeb's mailboxes (lib/mailboxes) instead of EMAIL_FROM; replies go there too unless replyTo is set. */
   sender?: Mailbox;
+  /** Which automatic message this is (console → Automatic messages): the admin's on/off and wording apply, and it is logged. */
+  key?: string;
 };
 
 /** For user-supplied text put into an email's HTML: names, titles, notes. */
@@ -61,15 +64,21 @@ export function undeliverable(to: string) {
 /** Transactional email. Never throws (logs instead). */
 /** Never throws; resolves true when the provider accepted the email. */
 export async function sendEmail(to: string, subject: string, html: string, extra: Omit<EmailMessage, 'to' | 'subject' | 'html'> = {}): Promise<boolean> {
-  if (!resend) { logger.debug({ to, subject }, '[DEV EMAIL skipped]'); return false; }
+  const { key: msgKey, ...rest } = extra;
+  const key = msgKey ?? 'email.other';
   // Demo / test accounts (@rentcreeb.test, example.com…) can never receive mail: sending would only bounce and hurt
   // our sender reputation.
   if (undeliverable(to)) { logger.debug({ to, subject }, 'email skipped: reserved test domain'); return false; }
+  const gate = await emailGate(msgKey, subject).catch(() => ({ send: true, subject, reason: undefined }));
+  if (!gate.send) { logMessage({ key, channel: 'email', recipient: to, subject, status: 'skipped', reason: gate.reason }); return false; }
+  subject = gate.subject;
+  if (!resend) { logger.debug({ to, subject }, '[DEV EMAIL skipped]'); logMessage({ key, channel: 'email', recipient: to, subject, status: 'skipped', reason: 'Email not set up (RESEND_API_KEY)' }); return false; }
   try {
-    const { error } = await resend.emails.send(payload({ to, subject, html, ...extra }) as any);
-    if (error) { logger.error({ err: error, subject }, 'email failed'); return false; }
+    const { error } = await resend.emails.send(payload({ to, subject, html, ...rest }) as any);
+    if (error) { logger.error({ err: error, subject }, 'email failed'); logMessage({ key, channel: 'email', recipient: to, subject, status: 'failed', reason: error.message }); return false; }
+    logMessage({ key, channel: 'email', recipient: to, subject, status: 'sent' });
     return true;
-  } catch (err) { logger.error({ err }, 'email failed'); return false; }
+  } catch (err) { logger.error({ err }, 'email failed'); logMessage({ key, channel: 'email', recipient: to, subject, status: 'failed', reason: String((err as Error)?.message ?? err) }); return false; }
 }
 
 /** Up to 100 emails in one API call. Returns the provider id per message (same order) or throws. */

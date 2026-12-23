@@ -77,7 +77,7 @@ export async function emailDataExport(user: { id: string; email?: string | null;
     <p>As you asked, attached is a copy of the personal data RentCreeb holds about you (${tables} kinds of records), in a standard file (JSON) that you can open or move to another service.</p>
     <p>If anything in it is wrong, you can correct it in the app or reply to this email. You can also ask us to delete your account from Settings → Privacy Settings → Delete Account.</p>
     <p>If you did not ask for this, please contact support straight away.</p>`, { kind: 'service', preheader: 'Your RentCreeb data is attached' });
-  return sendEmail(user.email, 'Your RentCreeb data', html, { sender: 'privacy', attachments: [{ filename: name, content: file }] });
+  return sendEmail(user.email, 'Your RentCreeb data', html, { key: 'email.data_export', sender: 'privacy', attachments: [{ filename: name, content: file }] });
 }
 
 /**

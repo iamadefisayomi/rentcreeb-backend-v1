@@ -21,7 +21,7 @@ export async function sendPasswordReset(profileId: string, email: string, firstN
   const base = env.RESET_LINK_URL;
   const link = `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
   const when = new Date().toLocaleString('en-NG', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return sendEmail(email, 'Reset your RentCreeb password', passwordResetEmailHtml(firstName ?? '', email, link, when));
+  return sendEmail(email, 'Reset your RentCreeb password', passwordResetEmailHtml(firstName ?? '', email, link, when), { key: 'email.password_reset' });
 }
 
 /** The full email (also used to preview it). */

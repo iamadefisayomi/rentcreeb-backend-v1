@@ -39,7 +39,7 @@ export async function sendTwoFactorCode(p: any, method: TwoFactorMethod, purpose
       <p style="margin:0 0 16px;font-size:30px;letter-spacing:8px;font-weight:bold">${code}</p>
       <p style="margin:0 0 8px;font-size:13px;color:#6b7280">It expires in 10 minutes. Never share it with anyone, not even RentCreeb staff.</p>
       <p style="margin:0;font-size:13px;color:#6b7280">If this wasn't you, change your password now.</p>`;
-    await sendEmail(p.email, `${code} is your RentCreeb code`, layout(inner, { kind: 'service', preheader: `Your code ${why}` }));
+    await sendEmail(p.email, `${code} is your RentCreeb code`, layout(inner, { kind: 'service', preheader: `Your code ${why}` }), { key: 'email.code_2fa' });
   }
 }
 

@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { pollEsign } from '../services/esign';
 import { syncBooks } from '../services/booksSync';
+import { pruneMessageLog } from '../lib/messageControl';
 import { db } from '../lib/supabase';
 import { logger } from '../lib/logger';
 import { recordEvent, runJob } from '../lib/monitor';
@@ -52,6 +53,8 @@ cron.schedule('*/2 * * * *', () => { void runJob('requeryProcessing', requeryPro
   cron.schedule('*/15 * * * *', () => { void runJob('pollEsign', pollEsign); });
   // Zoho Books: yesterday's income as a journal, 03:10 Lagos (02:10 UTC).
   cron.schedule('10 2 * * *', () => { void runJob('syncBooks', syncBooks); });
+  // Automatic messages: delivery log kept 90 days (migration 073).
+  cron.schedule('40 2 * * *', () => { void runJob('pruneMessageLog', pruneMessageLog); });
 
   // Every 10 min: expire unpaid bookings and stale OTPs. An unpaid booking can be paid later from My Bookings or the
   // property page for up to 24 hours, but never closer than 2 hours to the inspection (same rule as booking it).

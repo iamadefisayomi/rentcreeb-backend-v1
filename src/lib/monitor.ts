@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
 import { logger } from './logger';
 import { sendEmail } from './email';
+import { cachedOpsCooldown, globalSetting, setting } from './messageControl';
 
 /**
  * In-process monitoring: request metrics, business events, scheduled-job runs and alerting.
@@ -180,22 +181,26 @@ const alertEmails = () => (env.ALERT_EMAILS ?? '').split(',').map((s) => s.trim(
 /** Logs the alert and, outside the rule's cooldown, emails it and posts it to the webhook. Never throws. */
 export async function raise(rule: string, severity: Severity, message: string, detail: Record<string, unknown> = {}) {
   const now = Date.now();
-  if ((lastSent.get(rule) ?? 0) > now - COOLDOWN_MIN * 60_000) return;
+  // Console → Automatic messages → Staff alerts: recipients, quiet period, and each rule on/off (off = log only).
+  const opsKey = `ops.${rule.replace(/^event:/, '')}`;
+  if ((lastSent.get(rule) ?? 0) > now - (cachedOpsCooldown() ?? COOLDOWN_MIN) * 60_000) return;
   lastSent.set(rule, now);
   const rec: AlertRecord = { at: new Date(now).toISOString(), rule, severity, message, detail, delivered: ['log'] };
   alertLog.push(rec); if (alertLog.length > 200) alertLog.shift();
   logger.error({ alert: true, rule, severity, detail }, `ALERT: ${message}`);
   const text = `[RentCreeb ${env.NODE_ENV}] ${severity.toUpperCase()}: ${message}`;
   try {
+    const [g, own] = await Promise.all([globalSetting().catch(() => null), setting(opsKey).catch(() => undefined)]);
+    if (own?.enabled === false) { rec.delivered.push('muted by admin'); return; }
     if (env.ALERT_WEBHOOK_URL) {
       const r = await fetch(env.ALERT_WEBHOOK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: `${text}\n${JSON.stringify(detail)}`, content: `${text}\n${JSON.stringify(detail)}`.slice(0, 1900) }), signal: AbortSignal.timeout(8000) });
       if (r.ok) rec.delivered.push('webhook');
     }
-    const to = alertEmails();
+    const to = g?.alertEmails?.length ? g.alertEmails : alertEmails();
     if (to.length) {
       const html = `<p><b>${esc(text)}</b></p><pre style="font-size:12px">${esc(JSON.stringify(detail, null, 2))}</pre><p>See admin → Monitoring.</p>`;
-      const sent = await Promise.all(to.map((e) => sendEmail(e, text.slice(0, 140), html).catch(() => false)));
+      const sent = await Promise.all(to.map((e) => sendEmail(e, text.slice(0, 140), html, { key: opsKey }).catch(() => false)));
       if (sent.some(Boolean)) rec.delivered.push('email');
     }
   } catch (err) { logger.warn({ err, rule }, 'alert delivery failed'); }

@@ -66,7 +66,7 @@ r.post('/tickets', async (req, res) => {
        <p><b>Category:</b> ${esc(b.category)}${b.severity ? ` · <b>Severity:</b> ${b.severity}` : ''}</p>
        <p>${esc(b.message).replace(/\n/g, '<br/>')}</p>
        <pre>${esc(JSON.stringify(b.meta ?? {}, null, 2))}</pre>
-       <p>Ticket ${ticket.id}</p>`).catch((err) => logger.error({ err }, 'support email failed'));
+       <p>Ticket ${ticket.id}</p>`, { key: 'email.support_new' }).catch((err) => logger.error({ err }, 'support email failed'));
   }
   // A data request is answered at once: the export is emailed to the account address and the ticket closed.
   if (b.kind === 'data_request' && req.user.email) {

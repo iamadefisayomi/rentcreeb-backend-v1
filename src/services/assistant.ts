@@ -457,9 +457,9 @@ export async function handOverToHuman(user: Profile, conversationId: string, rea
   await db.from('assistant_conversations').update({ status: 'handed_off', ticket_id: ticket.id, updated_at: new Date().toISOString() }).eq('id', conversationId);
   if (agent) {
     await notify(agent.admin_id, 'admin_message', 'New chat assigned to you', `${[user.first_name, user.last_name].filter(Boolean).join(' ') || 'A user'}: ${reason}`.slice(0, 160), { ticketId: ticket.id });
-    if (agent.profiles?.email) void sendEmail(agent.profiles.email, 'New support chat assigned to you', `<p><b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'A user')}</b> (${escapeHtml(user.role)}) asked for help:</p><p>${escapeHtml(reason)}</p><pre style="white-space:pre-wrap;font:13px/1.5 sans-serif">${transcript.replace(/</g, '&lt;')}</pre><p>Answer in the admin dashboard → Support.</p>`);
+    if (agent.profiles?.email) void sendEmail(agent.profiles.email, 'New support chat assigned to you', `<p><b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'A user')}</b> (${escapeHtml(user.role)}) asked for help:</p><p>${escapeHtml(reason)}</p><pre style="white-space:pre-wrap;font:13px/1.5 sans-serif">${transcript.replace(/</g, '&lt;')}</pre><p>Answer in the admin dashboard → Support.</p>`, { key: 'email.assistant_agent' });
   } else if (env.SUPPORT_EMAIL) {
-    void sendEmail(env.SUPPORT_EMAIL, `[Assistant handover] ${reason}`.slice(0, 150), `<p>No agent was online. Ticket ${ticket.id} is waiting in the Support queue.</p><pre style="white-space:pre-wrap">${transcript.replace(/</g, '&lt;')}</pre>`);
+    void sendEmail(env.SUPPORT_EMAIL, `[Assistant handover] ${reason}`.slice(0, 150), `<p>No agent was online. Ticket ${ticket.id} is waiting in the Support queue.</p><pre style="white-space:pre-wrap">${transcript.replace(/</g, '&lt;')}</pre>`, { key: 'email.assistant_handover' });
   }
   return { ticketId: ticket.id as string, conversationId: supportConversationId, agent: (agent?.profiles?.first_name as string | undefined) ?? null, alreadyHandedOff: false };
 }

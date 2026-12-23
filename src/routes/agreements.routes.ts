@@ -188,7 +188,7 @@ r.post('/guarantors/:gid/send', ...A, async (req, res) => {
   if (g.guarantor_email && emailEnabled()) {
     emailed = await sendEmail(g.guarantor_email, `Guarantor undertaking to sign for ${g.fields?.tenant_name ?? 'a tenant'}`,
       `<p>Hello ${esc(g.guarantor_name)},</p><p>${esc(landlord)} asks you to stand as guarantor for <b>${esc(g.fields?.tenant_name)}</b>'s tenancy of ${esc(g.fields?.property_address)}. Your liability is limited to <b>₦${esc(g.fields?.liability_cap)}</b>.</p>` +
-      `<p><a href="${esc(link)}" style="background:#2E62FF;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Read and sign</a></p><p style="color:#666;font-size:12px">Only sign if you know the tenant and agree to the terms. RentCreeb never asks you to pay to sign.</p>`)
+      `<p><a href="${esc(link)}" style="background:#2E62FF;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Read and sign</a></p><p style="color:#666;font-size:12px">Only sign if you know the tenant and agree to the terms. RentCreeb never asks you to pay to sign.</p>`, { key: 'email.guarantor' })
       .catch(() => false);
   }
   if (g.tenant_id) await notify(g.tenant_id, 'lease_agreement', 'Guarantor undertaking sent', `${g.guarantor_name} has been asked to sign your guarantor undertaking.`, { tenancyId: g.tenancy_id, guarantorId: g.id });

@@ -141,7 +141,7 @@ r.post('/:id/send', ...A, async (req, res) => {
     const link = signLink(token);
     let reached = false;
     if (s.phone) reached = (await sendSms(s.phone, `RentCreeb: ${from} asks you to read and sign "${d.title}". Open: ${link}`).catch(() => null))?.ok ?? false;
-    if (s.email && emailEnabled()) reached = (await sendEmail(s.email, `${from} sent you an agreement to sign`, `<p>Hello ${esc(s.name)},</p><p>${esc(from)} asks you to read and sign <b>${esc(d.title)}</b>.</p><p><a href="${esc(link)}" style="background:#2E62FF;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Read and sign</a></p><p style="color:#666;font-size:12px">Only sign if you agree to the terms. RentCreeb never asks you to pay to sign.</p>`).catch(() => false)) || reached;
+    if (s.email && emailEnabled()) reached = (await sendEmail(s.email, `${from} sent you an agreement to sign`, `<p>Hello ${esc(s.name)},</p><p>${esc(from)} asks you to read and sign <b>${esc(d.title)}</b>.</p><p><a href="${esc(link)}" style="background:#2E62FF;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Read and sign</a></p><p style="color:#666;font-size:12px">Only sign if you agree to the terms. RentCreeb never asks you to pay to sign.</p>`, { key: 'email.agreement_signer' }).catch(() => false)) || reached;
     if (reached) sent.push(s.name);
   }
   await finishIfSigned(d.id);

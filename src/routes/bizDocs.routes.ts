@@ -105,7 +105,7 @@ r.post('/:id/send', ...A, async (req, res) => {
       `<p><a href="${esc(shareLink(d.public_token))}" style="background:#2E62FF;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">View ${d.kind === 'quote' ? 'quotation' : 'invoice'}</a></p>` +
       `<p style="color:#888;font-size:12px">Payment is arranged directly with ${esc(from)}; RentCreeb does not collect payment for this document.</p>`,
       // From the billing address under the issuer's name; the client's reply goes to the issuer.
-      { sender: 'billing', fromName: `${from.replace(/rent\s*creeb/gi, '').replace(/[^\p{L}\p{N} &'.,-]/gu, '').trim().slice(0, 50) || 'A business'} via RentCreeb`, ...(req.user.email ? { replyTo: req.user.email } : {}) });
+      { key: 'email.bizdoc', sender: 'billing', fromName: `${from.replace(/rent\s*creeb/gi, '').replace(/[^\p{L}\p{N} &'.,-]/gu, '').trim().slice(0, 50) || 'A business'} via RentCreeb`, ...(req.user.email ? { replyTo: req.user.email } : {}) });
     emailed = true;
   }
   res.json({ document: withLink(upd), shareUrl: shareLink(d.public_token), emailed });

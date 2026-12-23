@@ -625,5 +625,5 @@ export async function topLinks(campaignId: string) {
 export async function sendConfirmation(c: Pick<Contact, 'email' | 'first_name' | 'token'>) {
   const inner = `<h1>Confirm your subscription</h1><p>Hi ${esc(c.first_name || 'there')}, please confirm you want to get emails from RentCreeb.</p>
 <p><a class="btn" href="${links.confirm(c.token)}">Yes, subscribe me</a></p><p style="color:#5b6680">If you didn't ask for this, ignore this email and you won't hear from us.</p>`;
-  await sendEmail(c.email, 'Please confirm your subscription', layout(inner, { kind: 'service' }));
+  await sendEmail(c.email, 'Please confirm your subscription', layout(inner, { kind: 'service' }), { key: 'email.newsletter_confirm' });
 }

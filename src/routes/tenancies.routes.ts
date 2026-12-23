@@ -80,7 +80,7 @@ r.post('/', requireRole(...MANAGERS), requireVerified, async (req, res) => {
     const where = `${prop.title}${unit ? `, Unit ${unit.label}` : ''}`;
     const link = env.APP_BASE_URL;
     if (b.tenantEmail) await sendEmail(b.tenantEmail, 'You’ve been invited to RentCreeb',
-      `<p>Hi ${escapeHtml(b.tenantName ?? 'there')},</p><p>Your landlord added you as a tenant at <b>${escapeHtml(where)}</b> on RentCreeb.</p><p>Download the app and sign up with this email to pay rent, track receipts and request repairs: <a href="${link}">${link}</a></p>`);
+      `<p>Hi ${escapeHtml(b.tenantName ?? 'there')},</p><p>Your landlord added you as a tenant at <b>${escapeHtml(where)}</b> on RentCreeb.</p><p>Download the app and sign up with this email to pay rent, track receipts and request repairs: <a href="${link}">${link}</a></p>`, { key: 'email.tenant_invite' });
     if (b.tenantPhone) await sendSms(b.tenantPhone, `RentCreeb: you've been added as a tenant at ${where}. Sign up with this number to pay rent and request repairs: ${link}`);
   }
   res.status(201).json({ tenancy: t, invited: !account });

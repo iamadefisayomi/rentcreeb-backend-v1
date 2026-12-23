@@ -84,7 +84,7 @@ async function purgeEvidence(userId: string) {
 async function emailUser(userId: string, subject: string, text: string, sender: Mailbox = 'support') {
   const { data: p } = await db.from('profiles').select('email, first_name').eq('id', userId).maybeSingle();
   if (!p?.email) return;
-  await sendEmail(p.email, subject, `<p>Hi ${escHtml(p.first_name || 'there')},</p><p>${escHtml(text).replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`, { sender });
+  await sendEmail(p.email, subject, `<p>Hi ${escHtml(p.first_name || 'there')},</p><p>${escHtml(text).replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`, { key: 'email.admin_message', sender });
 }
 
 /** Mark a user as NIN-verified, from a specific review (or none). Refuses if the NIN already belongs to another verified account. */

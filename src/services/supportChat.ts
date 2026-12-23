@@ -97,7 +97,7 @@ export async function onUserSupportMessage(ticketId: string, preview: string, fr
   await db.from('support_tickets').update({ awaiting: 'staff', last_message_at: now, updated_at: now, ...(t.status === 'resolved' ? { status: 'open' } : {}) }).eq('id', ticketId);
   if (env.SUPPORT_EMAIL) {
     const who = `${from.first_name ?? ''} ${from.last_name ?? ''}`.trim() || from.email || 'A user';
-    void sendEmail(env.SUPPORT_EMAIL, `Re: [${t.kind}] ${t.subject}`, `<p><b>${esc(who)}</b> replied on ticket ${t.id}:</p><p>${esc(preview).replace(/\n/g, '<br/>')}</p><p>Answer in the admin dashboard → Support.</p>`);
+    void sendEmail(env.SUPPORT_EMAIL, `Re: [${t.kind}] ${t.subject}`, `<p><b>${esc(who)}</b> replied on ticket ${t.id}:</p><p>${esc(preview).replace(/\n/g, '<br/>')}</p><p>Answer in the admin dashboard → Support.</p>`, { key: 'email.support_reply_staff' });
   }
 }
 
@@ -106,6 +106,6 @@ async function emailUser(t: Ticket, subject: string, inner: string) {
     const { data: p } = await db.from('profiles').select('email, first_name').eq('id', t.user_id).maybeSingle();
     if (!p?.email) return;
     await sendEmail(p.email, `${subject}: ${t.subject}`,
-      `<p>Hi ${esc(p.first_name || 'there')},</p>${inner}<p style="color:#5b6680">Reply in the RentCreeb app (Messages → RentCreeb Support) to continue the conversation, or reply to this email.</p>`, { sender: 'support' });
+      `<p>Hi ${esc(p.first_name || 'there')},</p>${inner}<p style="color:#5b6680">Reply in the RentCreeb app (Messages → RentCreeb Support) to continue the conversation, or reply to this email.</p>`, { key: 'email.support_update_user', sender: 'support' });
   } catch (err) { logger.warn({ err }, 'support email to user failed'); }
 }

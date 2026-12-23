@@ -6,6 +6,7 @@ import { sendSms } from '../lib/sms';
 import { sendWhatsappAlert, whatsappReady } from '../lib/whatsapp';
 import { layout } from './mailing';
 import { mailboxForType } from '../lib/mailboxes';
+import { fill, globalSetting, logMessage, setting, type Channel } from '../lib/messageControl';
 
 const expo = new Expo();
 
@@ -66,7 +67,15 @@ export const resolvePrefs = (stored: unknown) => ({ ...NOTIFICATION_DEFAULTS, ..
  */
 export async function notify(userId: string, type: string, title: string, body: string, data: Record<string, unknown> = {}) {
   try {
-    await db.from('notifications').insert({ user_id: userId, type, title, body, data });
+    // Console → Automatic messages: the admin can switch a type off, reword it, or pick its channels.
+    // Security alerts can be reworded but always go out on every channel the person has.
+    const rule = await setting(`alert.${type}`).catch(() => undefined);
+    const isSecurity = type === SECURITY_TYPE;
+    if (rule && !rule.enabled && !isSecurity) return;
+    if (rule?.subject?.trim()) title = fill(rule.subject, { title, body }).slice(0, 200) || title;
+    if (rule?.body?.trim()) body = fill(rule.body, { title, body }).slice(0, 2000) || body;
+    const ch = (c: Channel) => (isSecurity ? undefined : rule?.channels?.[c]);
+    if (ch('inApp') !== false) await db.from('notifications').insert({ user_id: userId, type, title, body, data });
     const { data: p } = await db.from('profiles').select('first_name, email, phone, phone_verified, expo_push_token, notification_prefs').eq('id', userId).maybeSingle();
     if (!p) return;
     const prefs = resolvePrefs(p.notification_prefs);
@@ -76,9 +85,11 @@ export async function notify(userId: string, type: string, title: string, body: 
     const wanted = security || (prefs.all && !(gate && !prefs[gate]));
     if (!wanted) return;
     // Email / SMS in the background: the action that triggered this doesn't wait for them.
-    void sendOffPlatform(userId, p, type, title, body, prefs, security, data.noSms === true);
+    void sendOffPlatform(userId, p, type, title, body, prefs, security, data.noSms === true, {
+      email: ch('email'), sms: ch('sms'), whatsapp: ch('whatsapp'),
+    });
     const token = p.expo_push_token;
-    if ((security || prefs.channel_push) && token && Expo.isExpoPushToken(token))
+    if (ch('push') !== false && (security || prefs.channel_push) && token && Expo.isExpoPushToken(token))
       // `type` rides along so the app can route a tapped push the same way as an in-app notification.
       await expo.sendPushNotificationsAsync([{ to: token, title, body, data: { ...data, type }, sound: 'default' }]);
   } catch (err) {
@@ -98,32 +109,40 @@ const SMS_TYPES = new Set([
 const SMS_PER_DAY = 10;
 const smsSent = new Map<string, number>(); // "user:day" → count (resets daily; protects against runaway SMS cost)
 
-async function sendOffPlatform(userId: string, p: any, type: string, title: string, body: string, prefs: Record<string, boolean>, security: boolean, noSms = false) {
+async function sendOffPlatform(userId: string, p: any, type: string, title: string, body: string, prefs: Record<string, boolean>, security: boolean, noSms = false,
+  admin: { email?: boolean; sms?: boolean; whatsapp?: boolean } = {}) {
   try {
-    if (p.email && (security || (prefs.channel_email && !NO_EMAIL.has(type)))) {
+    // Admin channel choice overrides the built-in list (email: everything but chat/calls; SMS/WhatsApp: SMS_TYPES).
+    const g = await globalSetting().catch(() => ({ smsPaused: false }));
+    const textOk = security || !g.smsPaused;
+    const smsType = (c: 'sms' | 'whatsapp') => (admin[c] ?? SMS_TYPES.has(type)) && textOk;
+    if (p.email && admin.email !== false && (security || (prefs.channel_email && (admin.email === true || !NO_EMAIL.has(type))))) {
       const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
       const inner = `<p style="margin:0 0 12px">Hi ${esc(p.first_name || 'there')},</p>
         <p style="margin:0 0 8px;font-size:17px;font-weight:bold">${esc(title)}</p>
         <p style="margin:0 0 16px">${esc(body).replace(/\n/g, '<br>')}</p>
         <p style="margin:0;font-size:12px;color:#6b7280">${security ? 'If this wasn\'t you, change your password now and contact RentCreeb Support.' : 'You get these emails because Email alerts are on in Settings → Notifications in the RentCreeb app.'}</p>`;
-      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }), mailboxForType(type) ? { sender: mailboxForType(type) } : {});
+      await sendEmail(p.email, title, layout(inner, { kind: 'service', preheader: body.slice(0, 90) }), { key: `alert.${type}`, ...(mailboxForType(type) ? { sender: mailboxForType(type) } : {}) });
     }
     // WhatsApp first when they turned it on (cheaper, and read more than SMS); SMS only if WhatsApp didn't go out.
-    if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && prefs.channel_whatsapp && whatsappReady()) {
+    if (!noSms && p.phone && p.phone_verified && smsType('whatsapp') && prefs.channel_whatsapp && whatsappReady()) {
       const key = `wa:${userId}:${new Date().toISOString().slice(0, 10)}`;
       const n = smsSent.get(key) ?? 0;
       if (n < SMS_PER_DAY || security) {
         smsSent.set(key, n + 1);
-        if ((await sendWhatsappAlert(p.phone, title, body)).ok) return;
+        const wa = await sendWhatsappAlert(p.phone, title, body);
+        logMessage({ key: `alert.${type}`, channel: 'whatsapp', recipient: p.phone, subject: title, status: wa.ok ? 'sent' : 'failed' });
+        if (wa.ok) return;
       }
     }
-    if (!noSms && p.phone && p.phone_verified && SMS_TYPES.has(type) && (security || prefs.channel_sms)) {
+    if (!noSms && p.phone && p.phone_verified && smsType('sms') && (security || prefs.channel_sms)) {
       const key = `${userId}:${new Date().toISOString().slice(0, 10)}`;
       const n = smsSent.get(key) ?? 0;
       if (n >= SMS_PER_DAY && !security) return;
       smsSent.set(key, n + 1);
       if (smsSent.size > 50_000) smsSent.clear();
-      await sendSms(p.phone, `RentCreeb: ${title}. ${body}`.replace(/\s+/g, ' ').slice(0, 300));
+      const sms = await sendSms(p.phone, `RentCreeb: ${title}. ${body}`.replace(/\s+/g, ' ').slice(0, 300));
+      logMessage({ key: `alert.${type}`, channel: 'sms', recipient: p.phone, subject: title, status: sms.ok ? 'sent' : 'failed', reason: sms.ok ? null : String(sms.detail ?? sms.status ?? '') });
     }
   } catch (err) {
     logger.warn({ err, userId, type }, 'email/sms alert failed');

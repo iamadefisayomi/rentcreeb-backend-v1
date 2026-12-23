@@ -271,7 +271,7 @@ export function mountPlatform(r: Router) {
         if (e) { logger.error({ err: e }, 'announcement: audience page failed'); break; }
         for (const u of (data ?? []) as any[]) {
           await notify(u.id, 'announcement', b.title, b.body, { announcementId: row?.id });
-          if (b.email && u.email) await sendEmail(u.email, b.title, `<p>Hi ${String(u.first_name || 'there').replace(/[<>&"]/g, '')},</p><p>${b.body.replace(/[<>&"]/g, '').replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`);
+          if (b.email && u.email) await sendEmail(u.email, b.title, `<p>Hi ${String(u.first_name || 'there').replace(/[<>&"]/g, '')},</p><p>${b.body.replace(/[<>&"]/g, '').replace(/\n/g, '<br>')}</p><p>— The RentCreeb team</p>`, { key: 'email.broadcast' });
           sent++;
         }
         if (!data || data.length < 500) break;
