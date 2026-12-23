@@ -98,6 +98,10 @@ export const refreshSettings = async () => { cache.at = 0; await settings(); };
 /** Staff-alert quiet period from the last loaded settings, without waiting (alerts must record at once). */
 /** The house email design (console → Email design): applied under every email's own design. Raw; mailing cleans it. */
 export const cachedHouseDesign = (): Record<string, unknown> => (cache.rows.get('_global')?.meta?.design as Record<string, unknown>) ?? {};
+/** Alert types a switched-on flow has taken over (kept up to date by the flow engine). */
+let replaced = new Set<string>();
+export const setReplacedAlerts = (types: Set<string>) => { replaced = types; };
+export const replacedAlerts = () => replaced;
 export const cachedOpsCooldown = () => Number(cache.rows.get('_global')?.meta?.opsCooldownMin) || undefined;
 
 export async function setting(key: string): Promise<MessageSetting | undefined> { return (await settings()).rows.get(key); }

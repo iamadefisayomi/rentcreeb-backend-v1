@@ -59,6 +59,9 @@ export const stepSchema = z.discriminatedUnion('type', [
     body: z.string().max(1000).default(''),
     /** Optional link: a URL, or an app path like /wallet. */
     link: z.string().max(300).optional(),
+    /** Send as the triggering alert itself (same type and details): app taps open the same screen, and the
+     *  person's per-type notification settings apply. Used when a flow takes over a built-in alert. */
+    asTrigger: z.boolean().optional(),
     email: z.object({
       subject: z.string().max(200).default(''), preheader: z.string().max(200).nullable().optional(),
       html: z.string().max(100_000).default(''), from_name: z.string().max(80).nullable().optional(), reply_to: z.string().email().max(200).nullable().optional().or(z.literal('')),
@@ -91,6 +94,8 @@ export const optionsSchema = z.object({
   goal: groupSchema.nullable().default(null),
   /** Most people a segment / manual run enters at once. */
   maxPerRun: z.number().int().min(1).max(50_000).default(5000),
+  /** Event flows on an alert: while this flow is on, the built-in alert itself is not sent (the flow sends instead). */
+  replacesBuiltIn: z.boolean().default(false),
 }).default({});
 export type FlowOptions = z.infer<typeof optionsSchema>;
 
@@ -125,5 +130,7 @@ export function activationProblems(f: FlowBody): string[] {
     if (s.type === 'staff' && !s.subject.trim()) out.push(`${n}: the staff email needs a subject`);
   });
   if (f.trigger.type === 'date' && Date.parse(f.trigger.at) < Date.now() - 60_000) out.push('The send date is in the past');
+  if (f.options.replacesBuiltIn && !(f.trigger.type === 'event' && f.trigger.event.startsWith('alert.'))) out.push('Only a flow started by an app alert can replace that alert');
+  if (f.options.replacesBuiltIn && f.trigger.type === 'event' && f.trigger.event === 'alert.security_alert') out.push('Security alerts can’t be replaced');
   return out;
 }

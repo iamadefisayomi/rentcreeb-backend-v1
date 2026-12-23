@@ -6,9 +6,9 @@ import { escapeHtml, sendEmail } from '../../lib/email';
 import { sendSms } from '../../lib/sms';
 import { sendWhatsappAlert, whatsappReady } from '../../lib/whatsapp';
 import { onAppEvent, type AppEvent } from '../../lib/events';
-import { globalSetting, logMessage } from '../../lib/messageControl';
+import { globalSetting, logMessage, setReplacedAlerts } from '../../lib/messageControl';
 import { layout, render, type Content } from '../mailing';
-import { resolvePrefs, takeTextQuota } from '../notify';
+import { resolvePrefs, takeTextQuota, typeAllowed } from '../notify';
 import { audienceNow, loadPerson, matches, reachable, type Person, type RunCtx } from './audience';
 import { flowBodySchema, type Flow, type SendStep, type Step } from './schema';
 
@@ -34,7 +34,12 @@ export function parseFlow(row: any): Flow | null {
 export async function liveFlows(force = false) {
   if (force || Date.now() - cache.at > 20_000) {
     const { data, error } = await db.from('message_flows').select('*').in('status', ['active', 'paused']);
-    cache = { at: Date.now(), flows: error ? [] : ((data ?? []).map(parseFlow).filter(Boolean) as Flow[]) };
+    if (!error) {
+      cache = { at: Date.now(), flows: (data ?? []).map(parseFlow).filter(Boolean) as Flow[] };
+      // Built-in alerts handed over to a switched-on flow (services/notify then skips them).
+      setReplacedAlerts(new Set(cache.flows.filter((f) => f.status === 'active' && f.options.replacesBuiltIn && f.trigger.type === 'event' && f.trigger.event.startsWith('alert.'))
+        .map((f) => (f.trigger as { event: string }).event.slice(6)).filter((t) => t !== 'security_alert')));
+    } else cache = { at: Date.now(), flows: cache.flows };
   }
   return cache.flows;
 }
@@ -80,6 +85,7 @@ export function initFlows() {
   if (started) return;
   started = true;
   onAppEvent(onEvent);
+  void liveFlows(true).catch(() => undefined);
 }
 
 /** Segment / date / manual: everyone matching now. dryRun only counts. */
@@ -187,6 +193,7 @@ export async function processRun(run: any) {
 
 /** Minute job: runs whose wait is over. */
 export async function processDueRuns() {
+  await liveFlows().catch(() => undefined); // also keeps the taken-over alert list fresh
   const { data, error } = await db.from('message_flow_runs').select('*').eq('status', 'active').lte('next_at', new Date().toISOString()).order('next_at').limit(300);
   if (error) return;
   for (const run of data ?? []) await processRun(run).catch((err) => logger.warn({ err, run: run.id }, 'flow run failed'));
@@ -260,18 +267,21 @@ export async function deliver(flow: Pick<Flow, 'id' | 'name'>, step: SendStep, p
   const marketing = step.kind === 'marketing';
   if (marketing && !test && p.privacy_prefs?.marketing !== true) return [];
   const g = await globalSetting().catch(() => ({ emailPaused: false, smsPaused: false }));
-  const wants = (on: boolean) => test || (prefs.all !== false && on);
+  // "As the original alert": same notification type and details, and the person's per-type switch applies.
+  const asType = step.asTrigger && ctx.eventName?.startsWith('alert.') ? ctx.eventName.slice(6) : null;
+  const { title: _t, body: _b, ...eventData } = (ctx.event ?? {}) as Record<string, unknown>;
+  const wants = (on: boolean) => test || ((asType ? typeAllowed(prefs, asType) : prefs.all !== false) && on);
   const key = `flow.${flow.id}`;
   const link = absoluteLink(step.link ? fillText(step.link, v) : undefined);
   const sent: string[] = [];
 
   if (step.channels.inApp) {
-    const { error } = await db.from('notifications').insert({ user_id: p.id, type: 'announcement', title, body, data: { flowId: flow.id, ...(link ? { url: link } : {}) } });
+    const { error } = await db.from('notifications').insert({ user_id: p.id, type: asType ?? 'announcement', title, body, data: { ...(asType ? eventData : {}), flowId: flow.id, ...(link ? { url: link } : {}) } });
     if (!error) sent.push('in-app');
   }
   if (step.channels.push && wants(prefs.channel_push) && p.expo_push_token && Expo.isExpoPushToken(p.expo_push_token)) {
     try {
-      await expo.sendPushNotificationsAsync([{ to: p.expo_push_token, title, body, data: { type: 'announcement', flowId: flow.id, ...(link ? { url: link } : {}) }, sound: 'default' }]);
+      await expo.sendPushNotificationsAsync([{ to: p.expo_push_token, title, body, data: { ...(asType ? eventData : {}), type: asType ?? 'announcement', flowId: flow.id, ...(link ? { url: link } : {}) }, sound: 'default' }]);
       sent.push('push');
     } catch (err) { logger.warn({ err }, 'flow push failed'); }
   }

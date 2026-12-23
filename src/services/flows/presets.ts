@@ -3,7 +3,7 @@ import type { FlowBody } from './schema';
 /** Starter flows: copied into a new draft, then edited freely. Nothing here runs by itself. */
 const email = (subject: string, html: string) => ({ subject, preheader: null, html, from_name: null, reply_to: null });
 const ch = (c: Partial<Record<'inApp' | 'push' | 'email' | 'sms' | 'whatsapp', boolean>>) => ({ inApp: false, push: false, email: false, sms: false, whatsapp: false, ...c });
-const base = { audience: { match: 'all' as const, conditions: [] }, options: { reentry: 'once' as const, cooldownDays: 30, quietHours: { start: 21, end: 8 }, goal: null, maxPerRun: 5000 } };
+const base = { audience: { match: 'all' as const, conditions: [] }, options: { reentry: 'once' as const, cooldownDays: 30, quietHours: { start: 21, end: 8 }, goal: null, maxPerRun: 5000, replacesBuiltIn: false } };
 
 export const PRESETS: { key: string; name: string; about: string; flow: FlowBody }[] = [
   {

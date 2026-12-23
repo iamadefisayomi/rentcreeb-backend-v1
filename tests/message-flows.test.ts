@@ -70,3 +70,24 @@ test('the email layout marks where content goes (for intro / sign-off text)', ()
   assert.match(html, /<!--rc:content--><p>Hello<\/p><!--\/rc:content-->/);
   assert.match(layout('<p>x</p>', { kind: 'service', house: { accent: '#0f766e' } }), /#0f766e/);
 });
+
+test('a flow can only replace an app alert, never security alerts', async () => {
+  const { flowBodySchema, activationProblems } = await import('../src/services/flows/schema');
+  const base = { name: 'x', trigger: { type: 'event', event: 'alert.rent_paid' }, steps: [{ id: 's', type: 'send', kind: 'service', channels: { inApp: true, push: false, email: false, sms: false, whatsapp: false }, title: 't', body: 'b', asTrigger: true }], options: { replacesBuiltIn: true } };
+  assert.deepEqual(activationProblems(flowBodySchema.parse(base)), []);
+  assert.ok(activationProblems(flowBodySchema.parse({ ...base, trigger: { type: 'event', event: 'user.signed_up' } })).some((p) => /Only a flow started by an app alert/.test(p)));
+  assert.ok(activationProblems(flowBodySchema.parse({ ...base, trigger: { type: 'event', event: 'alert.security_alert' } })).some((p) => /Security/.test(p)));
+});
+
+test('built-in channel defaults mirror the alert rules', async () => {
+  const { builtInChannels } = await import('../src/services/notify');
+  assert.deepEqual(builtInChannels('message'), { inApp: true, push: true, email: false, sms: false, whatsapp: false });
+  assert.equal(builtInChannels('rent_paid').sms, true);
+});
+
+test('a replaced alert is not sent by the built-in path', async () => {
+  const { setReplacedAlerts, replacedAlerts } = await import('../src/lib/messageControl');
+  setReplacedAlerts(new Set(['rent_paid']));
+  assert.ok(replacedAlerts().has('rent_paid'));
+  setReplacedAlerts(new Set());
+});

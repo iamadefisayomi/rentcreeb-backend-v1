@@ -8,6 +8,7 @@ import { CATALOGUE, GROUPS, fill, globalSetting, messageDef, refreshSettings, se
 import { cleanDesign, layout, merge, render, textToHtml } from '../../services/mailing';
 import { assertFullAdmin } from './access';
 import { audit } from './shared';
+import { saveVersion } from '../../services/messageVersions';
 
 /**
  * Console → Automatic messages (migration 073): every alert, email and staff alert the platform sends on its own,
@@ -43,7 +44,7 @@ export function mountMessages(r: Router) {
       groups: GROUPS.map(([key, name]) => ({ key, name })),
       messages: CATALOGUE.map((m) => {
         const row = s.rows.get(m.key);
-        return { ...m, setting: row ? { enabled: row.enabled, channels: row.channels ?? {}, subject: row.subject, body: row.body, emailHtml: row.meta?.emailHtml ?? null, intro: row.meta?.intro ?? null, outro: row.meta?.outro ?? null, updatedAt: row.updated_at } : null,
+        return { ...m, setting: row ? { enabled: row.enabled, channels: row.channels ?? {}, subject: row.subject, body: row.body, emailHtml: row.meta?.emailHtml ?? null, intro: row.meta?.intro ?? null, outro: row.meta?.outro ?? null, deleted: row.meta?.deleted === true, updatedAt: row.updated_at } : null,
           stats: stats.get(m.key) ?? { sent: 0, failed: 0, skipped: 0 } };
       }),
       otherStats: stats.get('email.other') ?? { sent: 0, failed: 0, skipped: 0 },
@@ -59,7 +60,9 @@ export function mountMessages(r: Router) {
     assertFullAdmin(req, 'manage automatic messages');
     const design = cleanDesign(z.object({ design: z.record(z.string(), z.unknown()) }).parse(req.body).design);
     delete (design as any).kind;
-    const prev = (await settings()).rows.get('_global')?.meta ?? {};
+    const prevRow = (await settings()).rows.get('_global');
+    const prev = prevRow?.meta ?? {};
+    await saveVersion('setting:_global', 'email design', prevRow ?? null, req.user.id);
     const { error } = await db.from('message_settings').upsert({ key: '_global', enabled: true, meta: { ...prev, design }, updated_by: req.user.id, updated_at: new Date().toISOString() });
     if (notMigrated(error)) throw badRequest('Run migration 073_message_controls.sql first');
     if (error) throw error;
@@ -91,7 +94,9 @@ export function mountMessages(r: Router) {
       alertEmails: z.array(z.string().trim().toLowerCase().email().max(200)).max(10),
       opsCooldownMin: z.number().int().min(5).max(1440),
     }).parse(req.body);
-    const prev = (await settings()).rows.get('_global')?.meta ?? {};
+    const prevRow = (await settings()).rows.get('_global');
+    const prev = prevRow?.meta ?? {};
+    await saveVersion('setting:_global', 'global settings', prevRow ?? null, req.user.id);
     const { error } = await db.from('message_settings').upsert({ key: '_global', enabled: true, meta: { ...prev, ...b }, updated_by: req.user.id, updated_at: new Date().toISOString() });
     if (notMigrated(error)) throw badRequest('Run migration 073_message_controls.sql first');
     if (error) throw error;
@@ -134,8 +139,10 @@ export function mountMessages(r: Router) {
         ...(b.emailHtml !== undefined ? { emailHtml: b.emailHtml?.trim() || null } : {}),
         ...(b.intro !== undefined ? { intro: b.intro?.trim() || null } : {}),
         ...(b.outro !== undefined ? { outro: b.outro?.trim() || null } : {}),
+        ...(b.enabled === true ? { deleted: false } : {}),
       },
     };
+    await saveVersion(`setting:${key}`, 'edited', cur ?? null, req.user.id);
     const { error } = await db.from('message_settings').upsert(row);
     if (notMigrated(error)) throw badRequest('Run migration 073_message_controls.sql first');
     if (error) throw error;
@@ -147,6 +154,7 @@ export function mountMessages(r: Router) {
   r.delete('/automatic-messages/:key', async (req, res) => {
     assertFullAdmin(req, 'manage automatic messages');
     const key = KEY.parse(req.params.key);
+    await saveVersion(`setting:${key}`, 'reset to built-in', (await settings()).rows.get(key) ?? null, req.user.id);
     await db.from('message_settings').delete().eq('key', key);
     await refreshSettings();
     await audit(req, 'messages.reset', 'message_setting', null, { key });

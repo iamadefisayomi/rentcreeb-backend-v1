@@ -6,7 +6,7 @@ import { sendSms } from '../lib/sms';
 import { sendWhatsappAlert, whatsappReady } from '../lib/whatsapp';
 import { layout, render } from './mailing';
 import { mailboxForType } from '../lib/mailboxes';
-import { fill, globalSetting, logMessage, setting, type Channel } from '../lib/messageControl';
+import { fill, globalSetting, logMessage, replacedAlerts, setting, type Channel } from '../lib/messageControl';
 import { emitAppEvent } from '../lib/events';
 
 const expo = new Expo();
@@ -60,6 +60,11 @@ export const categoryOf = (type: string): NotificationCategory =>
 export const typesOf = (c: Exclude<NotificationCategory, 'account'>) => CATEGORY_TYPES[c];
 export const knownTypes = () => Object.values(CATEGORY_TYPES).flat();
 
+/** Would this person want this alert type pushed / emailed (their "all" switch and the per-type switch)? */
+export const typeAllowed = (prefs: Record<string, boolean>, type: string) => {
+  const gate = TYPE_PREF[type];
+  return prefs.all !== false && !(gate && !prefs[gate]);
+};
 export const resolvePrefs = (stored: unknown) => ({ ...NOTIFICATION_DEFAULTS, ...((stored as object) ?? {}) }) as Record<NotificationPrefKey, boolean>;
 
 /**
@@ -69,6 +74,8 @@ export const resolvePrefs = (stored: unknown) => ({ ...NOTIFICATION_DEFAULTS, ..
 export async function notify(userId: string, type: string, title: string, body: string, data: Record<string, unknown> = {}) {
   // Flows can start from any alert (console → Flows), whether or not the alert itself is switched off.
   emitAppEvent(`alert.${type}`, userId, { ...data, title, body });
+  // A switched-on flow has taken this alert over: it sends instead (security alerts can never be taken over).
+  if (type !== SECURITY_TYPE && replacedAlerts().has(type)) return;
   try {
     // Console → Automatic messages: the admin can switch a type off, reword it, or pick its channels.
     // Security alerts can be reworded but always go out on every channel the person has.
@@ -109,6 +116,8 @@ const SMS_TYPES = new Set([
   SECURITY_TYPE, 'payment_success', 'rent_paid', 'rent_reminder', 'late_fee', 'payment_released',
   'booking_confirmed', 'booking_cancelled', 'subscription_expiring', 'subscription_expired', 'shortlet_confirmed', 'shortlet_cancelled', 'shortlet_request',
 ]);
+/** What the built-in alert sends on, before admin overrides (used when a flow takes an alert over). */
+export const builtInChannels = (type: string) => ({ inApp: true, push: true, email: !NO_EMAIL.has(type), sms: SMS_TYPES.has(type), whatsapp: SMS_TYPES.has(type) });
 const SMS_PER_DAY = 10;
 const smsSent = new Map<string, number>(); // "user:day" → count (resets daily; protects against runaway SMS cost)
 /** Shared daily SMS / WhatsApp allowance per person (alerts and flows together). True = may send one more. */

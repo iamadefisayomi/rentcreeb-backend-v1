@@ -10,6 +10,7 @@ import { deliver, enrollAudience, parseFlow, refreshFlows } from '../../services
 import { PRESETS } from '../../services/flows/presets';
 import { CONDITION_FIELDS, ROLES, activationProblems, flowBodySchema, groupSchema, type FlowBody } from '../../services/flows/schema';
 import { assertFullAdmin } from './access';
+import { listVersions, saveVersion } from '../../services/messageVersions';
 import { audit } from './shared';
 
 /**
@@ -28,6 +29,13 @@ import { audit } from './shared';
  *   POST   /message-flows/runs/:runId/cancel
  */
 const missing = (e: any) => e && /message_flow/.test(e.message ?? '');
+const snap = (row: any) => ({ name: row.name, description: row.description, status: row.status, trigger: row.trigger, audience: row.audience, steps: row.steps, options: row.options });
+/** Another switched-on flow already replacing the same built-in alert? */
+async function takeoverClash(id: string, f: FlowBody) {
+  if (!f.options.replacesBuiltIn || f.trigger.type !== 'event') return null;
+  const { data } = await db.from('message_flows').select('id, name, trigger, options').eq('status', 'active').neq('id', id);
+  return (data ?? []).find((o: any) => o.options?.replacesBuiltIn && o.trigger?.type === 'event' && o.trigger?.event === (f.trigger as any).event) ?? null;
+}
 const need074 = () => badRequest('Run migration 074_message_flows.sql first');
 
 async function counts(ids: string[]) {
@@ -122,8 +130,13 @@ export function mountFlows(r: Router) {
       const problems = activationProblems(body);
       if (problems.length) throw badRequest(`This flow is on, so it must stay complete: ${problems[0]}`);
     }
+    if (row.status === 'active') {
+      const clash = await takeoverClash(row.id, body);
+      if (clash) throw badRequest(`“${clash.name}” already replaces this alert. Turn that one off first.`);
+    }
     const { error } = await db.from('message_flows').update({ ...body, updated_by: req.user.id, updated_at: new Date().toISOString() }).eq('id', row.id);
     if (error) throw error;
+    await saveVersion(`flow:${row.id}`, 'edited', snap(row), req.user.id);
     await refreshFlows();
     await audit(req, 'flows.update', 'message_flow', row.id, { name: body.name, status: row.status, steps: body.steps.length });
     res.json({ ok: true, problems: activationProblems(body) });
@@ -137,7 +150,10 @@ export function mountFlows(r: Router) {
       const f = parseFlow(row);
       const problems = f ? activationProblems(f) : ['The saved flow is not valid'];
       if (problems.length) throw badRequest(problems.join(' · '));
+      const clash = await takeoverClash(row.id, f!);
+      if (clash) throw badRequest(`“${clash.name}” already replaces this alert. Turn that one off first.`);
     }
+    await saveVersion(`flow:${row.id}`, `status: ${row.status} → ${status}`, snap(row), req.user.id);
     const now = new Date().toISOString();
     await db.from('message_flows').update({ status, updated_by: req.user.id, updated_at: now, ...(status === 'active' && !row.activated_at ? { activated_at: now } : {}) }).eq('id', row.id);
     // Off / archived: people part-way through stop here. Paused: they wait and carry on when it's back on.
@@ -164,6 +180,7 @@ export function mountFlows(r: Router) {
     assertFullAdmin(req, 'manage flows');
     const row = await load(uuid.parse(req.params.id));
     if (row.status === 'active') throw badRequest('Switch the flow off before deleting it');
+    await saveVersion(`flow:${row.id}`, 'deleted', { ...snap(row), status: 'draft' }, req.user.id);
     await db.from('message_flows').delete().eq('id', row.id);
     await refreshFlows();
     await audit(req, 'flows.delete', 'message_flow', row.id, { name: row.name });
@@ -196,6 +213,11 @@ export function mountFlows(r: Router) {
     if (!me) throw badRequest('Your profile could not be loaded');
     const sent = await deliver(f, step, me, { event: { title: 'Sample alert title', body: 'Sample alert text', amountKobo: 15_000_000 }, eventName: 'test', startedAt: new Date().toISOString() }, true);
     res.json({ sent });
+  });
+
+  r.get('/message-flows/:id/history', async (req, res) => {
+    assertFullAdmin(req, 'manage flows');
+    res.json(await listVersions(`flow:${uuid.parse(req.params.id)}`));
   });
 
   r.get('/message-flows/:id/runs', async (req, res) => {
